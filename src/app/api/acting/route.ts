@@ -1,0 +1,21 @@
+import { NextResponse } from "next/server";
+import { activeDelegation, audit } from "@/lib/service";
+import { ACTING, getCtx } from "@/lib/session";
+
+/** 가족(대리인)이 어르신 화면으로 전환하거나 내 화면으로 돌아온다 */
+export async function POST(req: Request) {
+  const ctx = await getCtx();
+  if (!ctx) return NextResponse.json({ error: "먼저 들어와 주세요." }, { status: 401 });
+  const { seniorId } = (await req.json().catch(() => ({}))) as { seniorId?: string | null };
+  const res = NextResponse.json({ ok: true });
+  if (!seniorId) {
+    res.cookies.delete(ACTING);
+    return res;
+  }
+  if (!activeDelegation(seniorId, ctx.me.id)) {
+    return NextResponse.json({ error: "허락받은 가족만 볼 수 있어요." }, { status: 403 });
+  }
+  audit(ctx.me.id, seniorId, "acting.start", "");
+  res.cookies.set(ACTING, seniorId, { httpOnly: true, sameSite: "lax", path: "/" });
+  return res;
+}
