@@ -6,9 +6,9 @@ import { api } from "./client";
 
 /** 서버에 요청을 보내고 화면을 새로 고치는 단추 */
 export function ActionButton({
-  path, method = "POST", data, children, className = "btn primary", goto, confirmText,
+  path, method = "POST", data, children, className = "btn primary", goto, confirmText, busyText = "잠시만요…",
 }: {
-  path: string; method?: string; data?: unknown; children: ReactNode; className?: string; goto?: string; confirmText?: string;
+  path: string; method?: string; data?: unknown; children: ReactNode; className?: string; goto?: string; confirmText?: string; busyText?: string;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -34,7 +34,7 @@ export function ActionButton({
           }
         }}
       >
-        {busy ? "잠시만요…" : children}
+        {busy ? busyText : children}
       </button>
       {err && <p className="error" role="alert">{err}</p>}
     </>

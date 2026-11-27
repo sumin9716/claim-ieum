@@ -1,6 +1,7 @@
 import { all, get, run, today } from "./db";
 import { addDays, detectGaps, type Detection } from "./rules";
-import { claimStatus, fetchTreatments, submitToInsurer } from "./silson24";
+import { ingestRelayed, knownReceipts } from "./ingest";
+import { claimStatus, pullDocuments, submitToInsurer } from "./silson24";
 import type { Claim, ClaimStatus, Delegation, Notification, Policy, Treatment, User } from "./types";
 import { won } from "./format";
 
@@ -124,6 +125,9 @@ export function decideDelegation(actor: User, id: string, action: string) {
 
 // ── 진료내역 동기화 · 미청구 탐지 ─────────────────────────
 export const policiesOf = (userId: string) => all<Policy>("SELECT * FROM policies WHERE userId = ?", userId);
+/** 실손24 가 보내 줬지만 OCR 로 읽지 못해 등록하지 못한 서류 수 */
+export const unreadableDocs = (userId: string) =>
+  get<{ n: number }>("SELECT COUNT(*) AS n FROM documents WHERE userId = ? AND source = 'silson24' AND status = 'rejected'", userId)!.n;
 export const treatmentsOf = (userId: string) =>
   all<Treatment>("SELECT * FROM treatments WHERE userId = ? ORDER BY date DESC", userId);
 
@@ -136,18 +140,29 @@ export function detect(userId: string): Detection {
   );
 }
 
-/** 실손24(모의)에서 진료내역을 불러와 저장하고, 새로 찾은 미청구가 있으면 본인과 가족에게 알린다. */
-export function syncTreatments(subject: User, actor: User) {
+/**
+ * 실손24(모의)가 연계 병원에서 받아 온 영수증 이미지를 OCR 로 읽어 진료내역으로 등록하고,
+ * 새로 찾은 미청구가 있으면 본인과 가족에게 알린다.
+ */
+export async function syncTreatments(subject: User, actor: User) {
   const before = detect(subject.id).gaps.length;
+  // 지난번에 읽지 못한 중계 서류는 지우고 이번에 다시 받아 읽는다
+  run("DELETE FROM documents WHERE userId = ? AND source = 'silson24' AND status = 'rejected'", subject.id);
+  const docs = pullDocuments(subject, actor, knownReceipts(subject.id));
   let added = 0;
-  for (const t of fetchTreatments(subject.id, today())) {
-    const r = run(
-      "INSERT OR IGNORE INTO treatments VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-      t.id, t.userId, t.date, t.hospital, t.hospitalType, t.kind, t.dept, t.diagnosis, t.covered, t.noncovered, t.linked,
-    );
-    added += Number(r.changes);
+  let unreadable = 0;
+  for (const doc of docs) {
+    const res = await ingestRelayed(subject, actor, doc.image);
+    if (res.status === "registered") added += 1;
+    else unreadable += 1;
   }
   run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", new Date().toISOString(), subject.id);
+  if (unreadable > 0) {
+    notify(
+      subject.id, "ocr", `서류 ${unreadable}장은 읽지 못했어요`,
+      "병원에서 온 영수증 가운데 글씨를 읽지 못한 것이 있어요. 놓친 보험금이 있을 수 있으니 우체국 창구에서 확인해 주세요.", "/home",
+    );
+  }
   const d = detect(subject.id);
   const found = d.gaps.length - before;
   if (found > 0) {
@@ -166,8 +181,8 @@ export function syncTreatments(subject: User, actor: User) {
       );
     }
   }
-  audit(actor.id, subject.id, "sync", `added=${added} gaps=${d.gaps.length}`);
-  return { added, found, detection: d };
+  audit(actor.id, subject.id, "sync", `docs=${docs.length} added=${added} unreadable=${unreadable} gaps=${d.gaps.length}`);
+  return { added, unreadable, found, detection: d };
 }
 
 // ── 청구 ────────────────────────────────────────────────
@@ -208,29 +223,25 @@ export interface Ctx {
   canClaim: boolean;
 }
 
-export function submitClaims(ctx: Ctx, treatmentIds: string[], photos: Record<string, string>) {
+export function submitClaims(ctx: Ctx, treatmentIds: string[]) {
   if (!ctx.canClaim) throw new AppError("조회만 허락받은 상태라 대신 청구할 수 없어요.", 403);
   if (!Array.isArray(treatmentIds) || treatmentIds.length === 0) throw new AppError("청구할 진료를 골라 주세요.");
   const gaps = detect(ctx.subject.id).gaps;
   const picked = treatmentIds.map((id) => {
     const gap = gaps.find((x) => x.treatment.id === id);
     if (!gap) throw new AppError("이미 청구했거나 청구할 수 없는 진료가 들어 있어요.", 409);
-    if (!gap.treatment.linked && !photos?.[id]) {
-      throw new AppError(`${gap.treatment.hospital} 건은 영수증 사진이 필요해요.`);
-    }
     return gap;
   });
-  const base = get<{ n: number }>("SELECT COUNT(*) AS n FROM claims")!.n;
   const at = new Date();
-  const receipts = picked.map((gap, i) => {
-    const receiptNo = submitToInsurer(at, base + i + 1);
+  const receipts = picked.map((gap) => {
+    const receiptNo = submitToInsurer(at);
     run(
       "INSERT INTO claims (id,userId,policyId,treatmentId,estAmount,receiptNo,submittedAt,submittedBy,account,docs) VALUES (?,?,?,?,?,?,?,?,?,?)",
       `c_${crypto.randomUUID().slice(0, 8)}`, ctx.subject.id, gap.policy.id, gap.treatment.id, gap.estimate.amount,
       receiptNo, at.toISOString(), ctx.me.id,
       // 보험금은 누가 청구하든 계약자 본인 계좌로만 지급한다
       ctx.subject.account,
-      gap.treatment.linked ? "전자 전송" : `사진 첨부: ${String(photos[gap.treatment.id]).slice(0, 80)}`,
+      gap.treatment.linked ? "실손24 전자 전송" : "영수증 사진 첨부(OCR)",
     );
     return receiptNo;
   });

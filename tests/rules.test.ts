@@ -6,7 +6,7 @@ const TODAY = "2026-11-27";
 const policy: Policy = { id: "p", userId: "u", insurer: "", product: "", gen: "gen2", startDate: "2012-03-05", status: "active" };
 const t = (o: Partial<Treatment>): Treatment => ({
   id: "t1", userId: "u", date: addDays(TODAY, -30), hospital: "의원", hospitalType: "clinic", kind: "outpatient",
-  dept: "", diagnosis: "", covered: 20000, noncovered: 0, linked: 1, ...o,
+  dept: "", diagnosis: "", covered: 20000, noncovered: 0, linked: 1, receiptNo: "", docId: "", confidence: 95, ...o,
 });
 
 describe("estimatePayout", () => {

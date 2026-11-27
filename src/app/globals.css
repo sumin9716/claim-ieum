@@ -107,3 +107,22 @@ legend { font-weight: 600; padding: 0; }
 .ask input { margin: 0; flex: 1; min-width: 0; }
 .ask .btn { width: auto; flex: none; }
 [hidden] { display: none !important; }
+
+.thumb { display: block; max-height: 150px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0 4px; }
+.thumb img, img.receipt { display: block; width: 100%; }
+img.receipt { border: 1px solid var(--line); border-radius: 10px; }
+.fields { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0; }
+.fields dt { color: var(--muted); font-size: 0.95rem; white-space: nowrap; }
+.fields dd { margin: 0; text-align: right; }
+
+/* 연계 기관(가상) 화면 — 청구이음과 다른 시스템임이 보이게 색을 달리한다 */
+.ext { --brand: #1d4f91; }
+.ext.hub { --brand: #5b3a8c; }
+.ext .bar { background: var(--brand); color: #fff; padding: 12px 16px; }
+.ext .bar a { color: #fff; font-size: 0.95rem; }
+.ext .bar h1 { margin: 4px 0 0; font-size: 1.35rem; }
+.table { width: 100%; border-collapse: collapse; font-size: 0.92rem; background: #fff; }
+.table th, .table td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; vertical-align: top; }
+.table th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

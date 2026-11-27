@@ -9,7 +9,7 @@ import { Speak } from "./Speak";
 
 export interface WizardItem {
   id: string; hospital: string; date: string; diagnosis: string;
-  paid: number; amount: number; daysLeft: number; linked: boolean;
+  paid: number; amount: number; daysLeft: number; linked: boolean; docId: string; confidence: number;
 }
 
 const STEPS = ["내용 확인", "서류", "받을 계좌", "동의", "완료"];
@@ -21,21 +21,19 @@ export function ClaimWizard({
 }) {
   const router = useRouter();
   const [step, setStep] = useState(0);
-  const [photos, setPhotos] = useState<Record<string, string>>({});
   const [agree, setAgree] = useState([false, false]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [receipts, setReceipts] = useState<string[]>([]);
 
   const total = items.reduce((s, i) => s + i.amount, 0);
-  const needPhoto = items.filter((i) => !i.linked);
-  const photosReady = needPhoto.every((i) => photos[i.id]);
+  const uploaded = items.filter((i) => !i.linked);
 
   const say = [
     `${subjectName} 님이 받을 수 있는 보험금 ${items.length}건을 청구합니다. 예상 금액은 모두 ${won(total)}입니다.`,
-    needPhoto.length
-      ? `${needPhoto.length}건은 병원 영수증 사진이 필요합니다. 사진 찍기 단추를 눌러 영수증을 찍어 주세요. 나머지는 병원에서 서류를 바로 보내 줍니다.`
-      : "서류는 병원에서 바로 보내 줍니다. 따로 준비하실 것이 없습니다.",
+    uploaded.length
+      ? `${uploaded.length}건은 올려 주신 영수증 사진을 함께 보냅니다. 나머지는 병원이 실손24로 서류를 바로 보냅니다. 따로 준비하실 것이 없습니다.`
+      : "서류는 병원이 실손24로 바로 보냅니다. 따로 준비하실 것이 없습니다.",
     `보험금은 ${subjectName} 님 본인 계좌로 들어옵니다.`,
     "아래 두 가지에 동의하시면 청구를 보냅니다.",
     "청구를 보냈습니다. 진행 상황은 청구 내역에서 볼 수 있습니다.",
@@ -46,7 +44,7 @@ export function ClaimWizard({
     setErr("");
     try {
       const r = await api<{ receipts: string[] }>("/api/claims", "POST", {
-        treatmentIds: items.map((i) => i.id), photos,
+        treatmentIds: items.map((i) => i.id),
       });
       setReceipts(r.receipts);
       setStep(4);
@@ -99,25 +97,15 @@ export function ClaimWizard({
             <li key={i.id} className="card">
               <strong>{i.hospital}</strong>
               {i.linked ? (
-                <p className="ok">✓ 병원이 실손24(모의)로 서류를 바로 보냅니다<br />
-                  <span className="muted">진료비 영수증 · 세부내역서{i.hospital.includes("약국") ? " · 처방전" : ""}</span>
-                </p>
+                <p className="ok">✓ 병원이 실손24(모의)로 서류를 바로 보냅니다</p>
               ) : (
-                <>
-                  <p>이 병원은 전자 전송이 안 돼서 <strong>영수증 사진</strong>이 필요해요.</p>
-                  <label className="btn secondary">
-                    <span aria-hidden>📷</span> {photos[i.id] ? "다시 찍기" : "영수증 사진 찍기"}
-                    <input
-                      type="file" accept="image/*" capture="environment" hidden
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) setPhotos((p) => ({ ...p, [i.id]: f.name }));
-                      }}
-                    />
-                  </label>
-                  {photos[i.id] && <p className="ok">✓ 사진을 받았어요 ({photos[i.id]})</p>}
-                </>
+                <p className="ok">✓ 올려 주신 영수증 사진을 함께 보냅니다</p>
               )}
+              <a className="thumb" href={`/api/documents/${i.docId}`} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={`/api/documents/${i.docId}`} alt={`${i.hospital} 영수증`} />
+              </a>
+              <p className="muted">진료비 영수증 · AI가 읽은 정확도 {i.confidence}%</p>
             </li>
           ))}
         </ul>
@@ -159,9 +147,7 @@ export function ClaimWizard({
 
       <div className="stack">
         {step < 3 && (
-          <button type="button" className="btn primary" disabled={step === 1 && !photosReady} onClick={() => setStep(step + 1)}>
-            {step === 1 && !photosReady ? "영수증 사진을 먼저 찍어 주세요" : "다음"}
-          </button>
+          <button type="button" className="btn primary" onClick={() => setStep(step + 1)}>다음</button>
         )}
         {step === 3 && (
           <button type="button" className="btn primary" disabled={busy || !agree.every(Boolean)} onClick={submit}>

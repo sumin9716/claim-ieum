@@ -10,7 +10,7 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
     .gaps.filter((g) => ids.has(g.treatment.id))
     .map((g) => ({
       id: g.treatment.id, hospital: g.treatment.hospital, date: g.treatment.date, diagnosis: g.treatment.diagnosis,
-      paid: g.estimate.paidByPatient, amount: g.estimate.amount, daysLeft: g.daysLeft, linked: Boolean(g.treatment.linked),
+      paid: g.estimate.paidByPatient, amount: g.estimate.amount, daysLeft: g.daysLeft, linked: Boolean(g.treatment.linked), docId: g.treatment.docId, confidence: g.treatment.confidence,
     }));
   if (!ctx.canClaim || items.length === 0) {
     return (

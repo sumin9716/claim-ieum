@@ -21,7 +21,7 @@ export default async function Gaps() {
         <h1>받을 돈</h1>
         <div className="card stack">
           <p>먼저 병원 진료내역을 불러와야 해요.</p>
-          <ActionButton path="/api/sync">진료내역 불러오기</ActionButton>
+          <ActionButton path="/api/sync" busyText="영수증을 읽고 있어요… (10초쯤 걸려요)">진료내역 불러오기</ActionButton>
         </div>
       </>
     );
@@ -59,7 +59,8 @@ export default async function Gaps() {
                     {g.policy.product} · {PLANS[g.policy.gen].label}<br />
                     급여 본인부담 {won(g.treatment.covered)} + 비급여 {won(g.treatment.noncovered)} = {won(g.estimate.paidByPatient)}<br />
                     여기서 본인이 내는 몫 {won(g.estimate.selfPay)}을 빼면 약 {won(g.estimate.amount)}이에요.<br />
-                    {koDate(g.deadline)}까지 청구할 수 있어요. {g.treatment.linked ? "서류는 병원이 바로 보내 줘요." : "영수증 사진이 필요해요."}
+                    {koDate(g.deadline)}까지 청구할 수 있어요. {g.treatment.linked ? "서류는 병원이 실손24로 보내 줬어요." : "올려 주신 영수증 사진으로 청구해요."}<br />
+                    <a href={`/api/documents/${g.treatment.docId}`} target="_blank" rel="noreferrer">영수증 보기</a> · AI가 읽은 정확도 {g.treatment.confidence}%
                   </p>
                 </details>
                 {ctx.canClaim && <Link className="btn secondary" href={`/claim?ids=${g.treatment.id}`}>청구하기</Link>}
@@ -78,6 +79,7 @@ export default async function Gaps() {
           </ul>
         </details>
       )}
+      {ctx.canClaim && <Link href="/upload" className="card linkcard">📷 목록에 없는 병원이 있나요? 영수증 사진 올리기 ›</Link>}
       <p className="muted">예상 금액은 세대별 실손보험 구조를 단순화한 모의 산식으로 계산했습니다. 실제 지급액은 약관과 심사 결과에 따라 달라집니다.</p>
     </>
   );
