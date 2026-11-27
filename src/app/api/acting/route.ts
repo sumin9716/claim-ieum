@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { activeDelegation, audit } from "@/lib/service";
+import { activeDelegation, audit } from "@/lib/core";
 import { ACTING, getCtx } from "@/lib/session";
 
 /** 가족(대리인)이 어르신 화면으로 전환하거나 내 화면으로 돌아온다 */

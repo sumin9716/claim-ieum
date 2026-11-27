@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getUser } from "@/lib/service";
+import { getUser } from "@/lib/core";
 import { ACTING, SID } from "@/lib/session";
 
 const opts = { httpOnly: true, sameSite: "lax" as const, path: "/" };

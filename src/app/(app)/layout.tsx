@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ActionButton, FontSize } from "@/components/Actions";
-import { unreadCount } from "@/lib/service";
+import { unreadCount } from "@/lib/core";
 import { requireCtx } from "@/lib/session";
 
 export const dynamic = "force-dynamic";

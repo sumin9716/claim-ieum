@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCtx } from "./session";
-import { AppError, type Ctx } from "./service";
+import { AppError, type Ctx } from "./core";
 
 /** 로그인 확인과 오류 변환을 한곳에서 처리하는 API 핸들러 래퍼 */
 export function handler<A extends unknown[]>(fn: (ctx: Ctx, ...args: A) => Promise<unknown> | unknown) {

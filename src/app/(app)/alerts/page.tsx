@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ActionButton } from "@/components/Actions";
-import { notificationsFor } from "@/lib/service";
+import { notificationsFor } from "@/lib/core";
 import { requireCtx } from "@/lib/session";
 
 export default async function Alerts() {

@@ -1,5 +1,5 @@
 import { handler } from "@/lib/http";
-import { markAllRead, notificationsFor } from "@/lib/service";
+import { markAllRead, notificationsFor } from "@/lib/core";
 
 export const GET = handler((ctx) => notificationsFor(ctx.me.id));
 export const POST = handler((ctx) => {

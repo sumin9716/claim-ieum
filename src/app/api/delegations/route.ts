@@ -1,5 +1,5 @@
 import { body, handler } from "@/lib/http";
-import { delegationsOf, requestDelegation } from "@/lib/service";
+import { delegationsOf, requestDelegation } from "@/lib/core";
 
 export const GET = handler((ctx) => delegationsOf(ctx.me.id));
 
