@@ -21,6 +21,8 @@ import { TRANSMITTABLE, type DocType, type VisitKind } from "../types";
 /** 통원 서류 기준 금액 (영수금액 = 환자가 낸 돈) */
 export const DOC_TIER_RECEIPT_ONLY = 30_000;
 export const DOC_TIER_PRESCRIPTION = 100_000;
+/** 입원: 이 금액 이하면 진단서를 입·퇴원확인서로 대신할 수 있다 (일부 안내 기준 — 보험사마다 다를 수 있다) */
+export const DOC_TIER_ADMISSION_CERT = 500_000;
 
 /** 지급 제외 사유가 많아 금액과 상관없이 진단명 확인 서류를 요구할 수 있는 진료과 (손해보험협회 표준의 예외) */
 export const DIAGNOSIS_CHECK_DEPTS = ["산부인과", "항문외과", "비뇨기과", "비뇨의학과", "피부과"] as const;
@@ -72,7 +74,9 @@ export function requiredDocs(input: DocInput): DocRequirements {
       req("admission", ["admission_cert"], "입·퇴원확인서",
         "병명과 입원한 기간을 확인하는 서류예요. 병원 창구에서 받아 사진으로 올려 주세요."),
     );
-    notes.push("입원비가 50만원을 넘으면 보험사가 진단서를 따로 달라고 할 수 있어요. 이 시연에서는 입·퇴원확인서로 대신해요.");
+    notes.push(paid > DOC_TIER_ADMISSION_CERT
+      ? "입원비가 50만원을 넘으면 보험사가 진단서를 따로 달라고 할 수 있어요. 이 시연에서는 입·퇴원확인서로 대신해요."
+      : "입원비가 50만원 이하라 진단서 대신 입·퇴원확인서를 내면 돼요.");
   } else if (kind === "pharmacy") {
     required.push(req("receipt", ["pharmacy_receipt"], "약제비 계산서·영수증", "약국에서 낸 약값을 확인하는 서류예요."));
     if (paid > DOC_TIER_RECEIPT_ONLY) {

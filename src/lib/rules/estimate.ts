@@ -20,7 +20,7 @@ import type { Estimate, EstimateLine, HospitalType, Policy, SkipReason, VisitKin
 import { deductionUnits, groupCases, type CaseGroup, type RuleCase } from "./grouping";
 import {
   HOSPITAL_TYPE_LABEL, NOTE_LIMIT_COMBO, RIDER_KEYS, RIDER_LABEL, ROUND_UNIT, planSpec,
-  type Confidence, type PlanSpec, type RiderKey,
+  type Confidence, type PlanSpec, type RiderKey, type RiderRule,
 } from "./plans";
 
 // ───────────────────────── 계약 판정 · 연간 누적 ─────────────────────────
@@ -57,11 +57,14 @@ export interface Usage {
   /** 입원: 상한 대상 자기부담 누계 · 보상받은 금액 */
   inpatientSelfPay: number;
   inpatientPaid: number;
+  /** 4세대: 입원 비급여로 보상받은 금액 (급여와 한도를 따로 센다. 이때 inpatientPaid 는 급여분만) */
+  inpatientNoncoveredPaid: number;
 }
 
 export const emptyUsage = (): Usage => ({
   manualPaid: 0, manualCount: 0, injectionPaid: 0, injectionCount: 0, mriPaid: 0,
   outpatientCount: 0, pharmacyCount: 0, noncoveredOutpatientCount: 0, inpatientSelfPay: 0, inpatientPaid: 0,
+  inpatientNoncoveredPaid: 0,
 });
 
 export function addUsage(a: Usage, b: Usage): Usage {
@@ -175,21 +178,25 @@ interface Comp {
   noncovered: boolean;
 }
 
-/** total 을 weights 비율로 나눈다. 절사 단위로 맞추고 남는 끝수는 여유가 있는 건에 몰아 합이 정확히 total 이 되게 한다 */
+/**
+ * total 을 weights 비율로 나눈다. 절사 단위로 맞추고, 버린 끝수는 끝수가 큰 건부터 돌려줘 합이 정확히 total 이 되게 한다.
+ * 가중치가 0 인 건에는 주지 않고, 되도록 건마다 자기 가중치(대상 금액)를 넘지 않게 한다.
+ */
 export function allocate(total: number, weights: readonly number[]): number[] {
-  const sum = weights.reduce((s, w) => s + w, 0);
+  const sum = weights.reduce((s, w) => s + Math.max(0, w), 0);
   const out = weights.map(() => 0);
   if (total <= 0 || sum <= 0) return out;
-  const raw = weights.map((w) => (total * w) / sum);
+  const raw = weights.map((w) => (total * Math.max(0, w)) / sum);
   let left = total;
   raw.forEach((r, i) => { out[i] = Math.floor(r / ROUND_UNIT) * ROUND_UNIT; left -= out[i]; });
-  // 버린 끝수가 큰 건부터 절사 단위만큼 돌려준다
-  const order = raw.map((r, i) => ({ i, rem: r - out[i] })).sort((a, b) => b.rem - a.rem || a.i - b.i);
-  for (let n = 0; left > 0 && n < order.length * 2; n++) {
+  const order = raw.map((r, i) => ({ i, rem: r - out[i] })).filter((o) => weights[o.i] > 0)
+    .sort((a, b) => b.rem - a.rem || a.i - b.i);
+  while (left > 0) {
     const step = Math.min(ROUND_UNIT, left);
     const pick = order.find((o) => out[o.i] + step <= weights[o.i]) ?? order[0];
     out[pick.i] += step;
     left -= step;
+    // 방금 받은 건은 맨 뒤로 보내 한 건에 몰리지 않게 한다
     order.push(order.splice(order.indexOf(pick), 1)[0]);
   }
   return out;
@@ -320,6 +327,47 @@ function inpatientComps(ctx: Ctx, idx: number[]): Comp[] {
   const B = C + N;
   if (B <= 0) return [];
 
+  /** 연간 자기부담 상한: 상한을 넘는 자기부담은 보험이 대신 낸다. 돌려주는 값은 더 받는 금액(×100) */
+  const capBonus = (self100: number): number => {
+    if (!rule.selfPayCap) return 0;
+    const room100 = 100 * Math.max(0, rule.selfPayCap.amount - usage.inpatientSelfPay);
+    used.inpatientSelfPay += Math.floor(Math.min(self100, room100) / 100);
+    if (self100 <= room100) return 0;
+    ctx.notes.add(`입원 자기부담이 한 해 ${won(rule.selfPayCap.amount)}을 넘으면 넘는 금액은 보상돼요.`);
+    return self100 - room100;
+  };
+  // 줄에 적힌 비율대로 뺀 금액이 아니므로 상한이 걸렸다는 것을 줄 이름에도 밝힌다
+  const capTail = () => ` — 한 해 상한 ${won(rule.selfPayCap!.amount)}까지만`;
+  const cutLabel = `연간 입원 한도 ${won(rule.annualLimit)} 초과`;
+
+  if (rule.split) {
+    // 4세대: 급여(주계약)와 비급여(특약)를 따로 계산하고 연간 한도도 따로 센다. 자기부담 상한은 급여에만 있다
+    const comps: Comp[] = [];
+    if (C > 0) {
+      const self100 = rule.pctCovered * C;
+      const bonus = capBonus(self100);
+      const payPre = settle(100 * C - self100 + bonus);
+      const pay = Math.min(payPre, Math.max(0, rule.annualLimit - usage.inpatientPaid));
+      used.inpatientPaid += pay;
+      comps.push({
+        id: "inpatient_covered", weights: weightsOf(ctx, idx, (p) => p.covered), base: C, payPre, pay,
+        cutLabel: pay < payPre ? `급여 ${cutLabel}` : null,
+        dedLabel: `입원 급여 자기부담 (${rule.pctCovered}%)` + (bonus > 0 ? capTail() : ""), noncovered: false,
+      });
+    }
+    if (N > 0) {
+      const payPre = settle(N * (100 - rule.pctNoncovered));
+      const pay = Math.min(payPre, Math.max(0, rule.annualLimit - usage.inpatientNoncoveredPaid));
+      used.inpatientNoncoveredPaid += pay;
+      comps.push({
+        id: "inpatient_noncovered", weights: weightsOf(ctx, idx, (p) => p.noncovered), base: N, payPre, pay,
+        cutLabel: pay < payPre ? `비급여 ${cutLabel}` : null,
+        dedLabel: `입원 비급여 자기부담 (${rule.pctNoncovered}%)`, noncovered: true,
+      });
+    }
+    return comps;
+  }
+
   let x100: number;
   let dedLabel: string;
   if (rule.method === "rate") {
@@ -329,31 +377,22 @@ function inpatientComps(ctx: Ctx, idx: number[]): Comp[] {
     x100 = 100 * B - Math.max(100 * rule.flat, rule.pctCovered * C + rule.pctNoncovered * N);
     dedLabel = `입원 자기부담 (${won(rule.flat)}과 ${pctText(rule.pctCovered, rule.pctNoncovered)} 가운데 큰 금액)`;
   } else {
+    // 정액을 급여에서 먼저 빼고 모자라면 비급여에서 뺀다 (노후실손 — 미검증, 모의 규칙)
     const dC = Math.min(C, rule.flat);
     const dN = Math.min(N, rule.flat - dC);
     x100 = (C - dC) * (100 - rule.pctCovered) + (N - dN) * (100 - rule.pctNoncovered);
     dedLabel = `입원 공제 (${won(rule.flat)}을 먼저 빼고, 남은 금액의 ${pctText(rule.pctCovered, rule.pctNoncovered)})`;
   }
   x100 = Math.max(0, x100);
+  const bonus = capBonus(100 * B - x100);
+  if (bonus > 0) dedLabel += capTail();
 
-  // 연간 자기부담 상한: 상한을 넘는 자기부담은 보험이 대신 낸다
-  if (rule.selfPayCap) {
-    const self100 = rule.selfPayCap.scope === "covered" ? rule.pctCovered * C : 100 * B - x100;
-    const room100 = 100 * Math.max(0, rule.selfPayCap.amount - usage.inpatientSelfPay);
-    if (self100 > room100) {
-      x100 += self100 - room100;
-      ctx.notes.add(`입원 자기부담이 한 해 ${won(rule.selfPayCap.amount)}을 넘으면 넘는 금액은 보상돼요.`);
-    }
-    used.inpatientSelfPay += Math.floor(Math.min(self100, room100) / 100);
-  }
-
-  const payPre = settle(x100);
-  const room = Math.max(0, rule.annualLimit - usage.inpatientPaid);
-  const pay = Math.min(payPre, room);
+  const payPre = settle(x100 + bonus);
+  const pay = Math.min(payPre, Math.max(0, rule.annualLimit - usage.inpatientPaid));
   used.inpatientPaid += pay;
   return [{
     id: "inpatient", weights: weightsOf(ctx, idx, (p) => p.covered + p.noncovered), base: B, payPre, pay,
-    cutLabel: pay < payPre ? `연간 입원 한도 ${won(rule.annualLimit)} 초과` : null, dedLabel, noncovered: false,
+    cutLabel: pay < payPre ? cutLabel : null, dedLabel, noncovered: false,
   }];
 }
 
@@ -391,15 +430,25 @@ function riderComps(ctx: Ctx): Comp[] {
   return comps;
 }
 
-/** 예상 보험금이 0 일 때의 사유 */
-function reasonOf(v: { pay: number; paid: number; excluded: number; riderMissing: number; pharmacyOut: number; cut: number }): SkipReason | null {
+/**
+ * 예상 보험금이 0 일 때의 사유. 여러 사유가 겹치면 가장 큰 몫을 고른다:
+ *  - 보장하지 않는 약값이 전부거나 가장 크면 pharmacy_not_covered
+ *  - 보상 제외·특약 미가입으로 빠진 금액이 남은 보상 대상 금액 이상이면 그것이 사유 (남은 소액이 공제 미만인 것은 부차적)
+ *      · 특약 미가입이 더 크면 rider_missing, 아니면 excluded_item
+ *      · 상품에 3대 비급여 보장이 아예 없으면(유병력자 실손) 가입할 특약이 없으므로 excluded_item 으로 센다
+ *  - 공제 뒤에는 받을 돈이 있었는데 연간 한도·횟수 때문에 0 이 됐으면 over_limit
+ *  - 나머지는 공제금액 미만(below_deductible)
+ */
+function reasonOf(v: {
+  pay: number; paid: number; excluded: number; riderMissing: number; pharmacyOut: number; cut: number; riderMode: RiderRule["mode"];
+}): SkipReason | null {
   if (v.pay > 0) return null;
   const eligible = v.paid - v.excluded - v.riderMissing - v.pharmacyOut;
-  // 보장하지 않는 약값이 전부거나 가장 큰 몫이면 그것이 사유다
   if (v.pharmacyOut > 0 && v.pharmacyOut >= Math.max(eligible, v.excluded, v.riderMissing)) return "pharmacy_not_covered";
-  // 보상 제외·특약 미가입으로 빠진 금액이 남은 금액보다 크면 그것이 사유다 (남은 소액이 공제 미만인 것은 부차적)
   const removed = v.excluded + v.riderMissing;
-  if (removed > 0 && removed >= eligible) return v.riderMissing > v.excluded ? "rider_missing" : "excluded_item";
+  if (removed > 0 && removed >= eligible) {
+    return v.riderMode === "rider" && v.riderMissing > v.excluded ? "rider_missing" : "excluded_item";
+  }
   if (v.cut > 0) return "over_limit";
   return "below_deductible";
 }
@@ -500,6 +549,7 @@ export function estimateGroup(
       estimate: toEstimate(r.lines, r.pay),
       skipReason: reasonOf({
         pay: r.pay, paid: p.paid, excluded: p.excluded, riderMissing: sumRider(p.riderMissing), pharmacyOut: p.pharmacyOut, cut: r.cut,
+        riderMode: spec.rider.mode,
       }),
       noncoveredPay: nonPay(i),
     };
@@ -513,6 +563,7 @@ export function estimateGroup(
     skipReason: reasonOf({
       pay: total.pay, paid: sum((p) => p.paid), excluded: sum((p) => p.excluded),
       riderMissing: sum((p) => sumRider(p.riderMissing)), pharmacyOut: sum((p) => p.pharmacyOut), cut: total.cut,
+      riderMode: spec.rider.mode,
     }),
     cases,
     used: ctx.used,

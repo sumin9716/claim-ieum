@@ -86,8 +86,10 @@ export interface InpatientRule {
   pctNoncovered: number;
   /** 연간 입원 자기부담 상한. scope covered: 급여 자기부담에만 (4세대) */
   selfPayCap: { amount: number; scope: "all" | "covered" } | null;
-  /** 연간 입원 보상 한도 */
+  /** 연간 입원 보상 한도. split 이면 급여·비급여 각각 */
   annualLimit: number;
+  /** true: 급여(주계약)와 비급여(특약)를 따로 계산하고 한도도 따로 센다 (4세대) */
+  split: boolean;
 }
 
 export interface RiderRule {
@@ -193,7 +195,7 @@ function gen23(o: {
     pharmacy: { mode: "separate", flat: FLAT_RX, perFillLimit: LIMIT_RX_GEN23, annualCount: COUNT_GEN23 },
     inpatient: {
       method: "rate", flat: 0, pctCovered: o.pctCovered, pctNoncovered: o.pctNoncovered,
-      selfPayCap: { amount: SELF_CAP_200, scope: "all" }, annualLimit: INPATIENT_LIMIT,
+      selfPayCap: { amount: SELF_CAP_200, scope: "all" }, annualLimit: INPATIENT_LIMIT, split: false,
     },
     rider: o.rider,
     confidence: o.confidence,
@@ -205,6 +207,7 @@ function gen23(o: {
 export const NOTE_LIMIT_COMBO = "통원 한도는 흔한 조합(외래 1회 25만원 · 처방 1건 5만원)으로 계산했어요. 가입한 상품에 따라 다를 수 있어요.";
 const NOTE_RIDER = "도수치료·비급여 주사·MRI는 특약에 가입했을 때만, 항목마다 따로 자기부담을 빼고 연간 한도 안에서 보상해요.";
 const NOTE_SENIOR_ORDER = "약관 확인 필요: 먼저 빼는 금액(통원 3만원 · 입원 30만원)을 급여에서 먼저 뺀다고 보고 계산했어요.";
+const NOTE_SENIOR_RIDER = "도수치료·비급여 주사·MRI도 다른 비급여와 똑같이 계산했어요. 가입한 상품에 따라 따로 한도가 있을 수 있어요.";
 const NOTE_VARIANT_UNKNOWN = "표준형인지 선택형인지 몰라 자기부담이 큰 표준형(20%)으로 계산했어요. 보험증권에서 확인해 주세요.";
 
 function build(plan: PlanKey, variant: Variant | null): PlanSpec {
@@ -251,7 +254,7 @@ function build(plan: PlanKey, variant: Variant | null): PlanSpec {
         inpatient: {
           method: "rate", flat: 0, pctCovered: 20, pctNoncovered: 30,
           // 연 200만원 상한은 급여 입원 자기부담에만 걸리고 비급여에는 상한이 없다 (비즈워치 2024.11.8 — 약관 원문 미확인)
-          selfPayCap: { amount: SELF_CAP_200, scope: "covered" }, annualLimit: INPATIENT_LIMIT,
+          selfPayCap: { amount: SELF_CAP_200, scope: "covered" }, annualLimit: INPATIENT_LIMIT, split: true,
         },
         // 4세대 3대 비급여의 1회 자기부담은 조사 파일에 따로 적혀 있지 않아 비급여 통원 공제식 max(3만원, 30%)을
         // 항목군마다 적용하고, 회당 20만원 한도 대신 연간 한도만 건다 (모의 규칙 — 약관 확인 필요)
@@ -273,11 +276,13 @@ function build(plan: PlanKey, variant: Variant | null): PlanSpec {
         inpatient: {
           method: "first", flat: 300_000, pctCovered: 20, pctNoncovered: 30,
           // 입원 자기부담 연 500만원 상한, 한도는 입·통원 합산 연 1억원(여기서는 입원에만 건다 — 모의 규칙)
-          selfPayCap: { amount: 5_000_000, scope: "all" }, annualLimit: 100_000_000,
+          selfPayCap: { amount: 5_000_000, scope: "all" }, annualLimit: 100_000_000, split: false,
         },
+        // 노후실손에도 3대 비급여 특약이 따로 있다는 자료가 있으나 수치를 확인하지 못했고, 계약(Policy)의 특약 칸은
+        // 3·4세대에서만 쓰기로 했으므로 일반 비급여와 똑같이 계산한다 (모의 규칙 — 약관 확인 필요)
         rider: RIDER_BASIC,
         confidence: "medium",
-        notes: [NOTE_SENIOR_ORDER],
+        notes: [NOTE_SENIOR_ORDER, NOTE_SENIOR_RIDER],
         caveats: [NOTE_SENIOR_ORDER],
       };
     case "simple":
@@ -292,7 +297,7 @@ function build(plan: PlanKey, variant: Variant | null): PlanSpec {
         inpatient: {
           method: "max", flat: 100_000, pctCovered: 30, pctNoncovered: 30,
           // 연간 자기부담 상한이 있는지 확인하지 못해 두지 않았다. 한도는 같은 질병당 5천만원을 연간으로 본다(모의 규칙)
-          selfPayCap: null, annualLimit: INPATIENT_LIMIT,
+          selfPayCap: null, annualLimit: INPATIENT_LIMIT, split: false,
         },
         rider: { mode: "none", flat: 0, pct: 0, limits: RIDER_LIMITS },
         confidence: "high",

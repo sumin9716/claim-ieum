@@ -115,8 +115,10 @@ export function assignGroupKeys(cases: readonly GroupSeed[]): Map<string, string
     const members = (root: string) => day.filter((c) => find(c.id) === root);
     const lonely = day.filter((c) => c.kind === "pharmacy" && !kcdGroup(c.kcd) && !c.rxNo && members(find(c.id)).length === 1);
     for (const p of lonely) {
-      const target = day.find((c) =>
+      const open = day.filter((c) =>
         c.kind === "outpatient" && find(c.id) !== find(p.id) && !members(find(c.id)).some((m) => m.kind === "pharmacy"));
+      // 처방전을 낸 외래(rxNo 가 있는 건)가 있으면 그쪽이 약국의 짝일 가능성이 높다
+      const target = open.find((c) => !!c.rxNo) ?? open[0];
       if (target) union(target.id, p.id);
     }
   }
