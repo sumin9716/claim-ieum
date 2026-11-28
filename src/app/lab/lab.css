@@ -1,0 +1,160 @@
+/*
+ * 서류 읽기(OCR) 실험실 전용 스타일. 틀은 가상 기관 화면(consoles.css 의 .console)을 그대로 쓰고 색만 달리한다.
+ * 420px(휴대전화)부터 1200px(업무 화면)까지: 좁으면 한 줄로 쌓고, 넓으면 왼쪽에 그림·오른쪽에 표를 둔다.
+ * 확신도·일치 여부는 색만으로 가르지 않는다 — 선 무늬·굵기, 기호(✓ ✕ –), 글을 함께 쓴다.
+ */
+.console.lab { --c: #0f5c63; --c-deep: #0a4247; --c-soft: #e3f1f2; }
+.console.lab section { scroll-margin-top: 12px; }
+.console.lab section + section { margin-top: 36px; padding-top: 12px; border-top: 2px solid var(--line); }
+
+.lab-jump { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 10px; font-size: 0.9rem; }
+.lab-jump a { color: var(--c); font-weight: 600; text-decoration: none; padding: 4px 10px; border: 1.5px solid var(--c); border-radius: 999px; background: #fff; }
+
+/* ── 실험대 ── */
+.lab-bench { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; }
+.lab-result { grid-column: 1 / -1; min-width: 0; }
+@media (min-width: 900px) {
+  .lab-bench { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+}
+.lab-pick h2, .lab-preview h2 { margin-top: 0; }
+.lab-form { margin-top: 12px; }
+.lab-form label { display: block; }
+.lab-form select, .lab-form input[type="file"] { width: 100%; max-width: 100%; }
+.lab-shot { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-end; margin-top: 14px; }
+.lab-label { display: block; font-size: 0.87rem; font-weight: 600; color: #333a44; margin-bottom: 3px; }
+.lab-seed { display: block; }
+.lab-seed .row { gap: 6px; }
+.lab-seed input { width: 96px !important; }
+.lab-shot-note { flex-basis: 100%; margin: 0; }
+.lab-go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; }
+.lab-go .btn { min-width: 160px; }
+.lab-preview { min-width: 0; }
+.lab-preview img { display: block; width: 100%; max-height: 420px; object-fit: contain; object-position: top center; border: 1px solid var(--line); border-radius: 8px; background: #f1f3f6; }
+@media (max-width: 899px) {
+  .lab-preview img { max-height: 260px; }
+}
+
+/* ── 결과 ── */
+.lab-out { margin-top: 6px; }
+.lab-out-head h2 { margin-bottom: 0; }
+.lab-verdict { background: #fff; border: 2px solid var(--line); border-left-width: 8px; border-radius: 10px; padding: 10px 14px; margin: 8px 0 12px; }
+.lab-verdict.ok { border-color: #1a8a4c; }
+.lab-verdict.warn { border-color: #c98a00; border-style: dashed; border-left-style: solid; }
+.lab-verdict.red { border-color: #b3261e; border-style: double; border-width: 4px 4px 4px 8px; }
+.lab-verdict-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.lab-verdict-top strong { font-size: 1.15rem; }
+.lab-truth { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.lab-verdict .notice { margin-top: 8px; }
+
+.lab-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 18px; }
+@media (min-width: 1000px) {
+  .lab-split { grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); align-items: start; }
+  /* 그림은 화면에 붙여 두고(표를 내려도 번호와 네모가 보이게), 그림 칸이 화면 높이를 넘지 않게 줄인다 */
+  .lab-view { position: sticky; top: 8px; max-height: calc(100vh - 16px); overflow-y: auto; }
+  .lab-view .lab-canvas-wrap { max-height: calc(100vh - 200px); }
+}
+.lab-view, .lab-data { min-width: 0; }
+.lab-data h3:first-child { margin-top: 0; }
+.lab-view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 8px; }
+.lab-check { display: inline-flex; align-items: center; gap: 5px; font-weight: 500 !important; white-space: nowrap; }
+
+.lab-canvas-wrap { border: 1px solid var(--line); border-radius: 8px; background: #f1f3f6; overflow: auto; max-height: 78vh; }
+.lab-canvas { position: relative; width: 100%; line-height: 0; }
+.lab-canvas-wrap.big .lab-canvas { width: 1400px; max-width: none; }
+.lab-canvas img { display: block; width: 100%; height: auto; }
+.lab-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.lab-canvas svg * { vector-effect: non-scaling-stroke; }
+.lab-canvas svg .line { fill: none; stroke: #6b7280; stroke-width: 1; stroke-dasharray: 2 2; pointer-events: auto; }
+.lab-canvas svg .hatch { stroke: #b3261e; stroke-width: 2; }
+.lab-canvas svg .box rect { fill: none; }
+.lab-canvas svg .box.hi rect { stroke: #0b6b3a; stroke-width: 1.5; }
+.lab-canvas svg .box.mid rect { stroke: #8a5a00; stroke-width: 3; stroke-dasharray: 9 5; }
+.lab-canvas svg .box.lo rect { stroke: #b3261e; stroke-width: 4; stroke-dasharray: 2 5; stroke-linecap: round; fill: url(#lab-hatch); fill-opacity: 0.35; }
+.lab-canvas svg .box.wrong line { stroke: #b3261e; stroke-width: 2.5; }
+.lab-canvas svg .box.on rect { stroke-width: 5; fill: rgba(255, 214, 10, 0.3); }
+.lab-pin {
+  position: absolute; transform: translate(-108%, -50%); min-width: 20px; height: 20px; padding: 0 4px; border-radius: 10px;
+  font: 700 11px/18px ui-monospace, Menlo, Consolas, monospace; text-align: center; cursor: pointer;
+  background: #fff; color: #0b6b3a; border: 1.5px solid #0b6b3a;
+}
+.lab-pin.mid { color: #6b4500; border: 2px dashed #8a5a00; }
+.lab-pin.lo { color: #b3261e; border: 2px dotted #b3261e; }
+.lab-pin.wrong { background: #b3261e; color: #fff; border: 1.5px solid #b3261e; }
+.lab-pin.on { outline: 3px solid #ffd60a; z-index: 2; }
+.lab-pin:focus-visible { outline: 3px solid #1a73e8; z-index: 3; }
+@media (max-width: 599px) {
+  /* 좁은 화면에서는 그림이 작아 번호가 글을 가린다 — 번호를 줄이고, 자세히 보려면 '크게 보기'를 쓴다 */
+  .lab-pin { min-width: 15px; height: 15px; padding: 0 2px; font-size: 9px; line-height: 12px; }
+}
+
+.lab-legend { list-style: none; padding: 0; margin: 8px 0 4px; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.83rem; color: #333a44; }
+.lab-legend li { display: flex; align-items: center; gap: 6px; }
+.lab-legend .k { display: inline-block; width: 26px; height: 14px; background: #fff; }
+.lab-legend .k.hi { border: 1.5px solid #0b6b3a; }
+.lab-legend .k.mid { border: 3px dashed #8a5a00; }
+.lab-legend .k.lo { border: 3px dotted #b3261e; background: repeating-linear-gradient(45deg, #fff 0 3px, #f0b9b9 3px 5px); }
+.lab-legend .k.wrong { border: 1.5px solid #b3261e; background:
+  linear-gradient(to top right, transparent calc(50% - 1px), #b3261e calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
+  linear-gradient(to bottom right, transparent calc(50% - 1px), #b3261e calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)), #fff; }
+.lab-meta { font-size: 0.9rem; margin: 4px 0 14px; }
+.lab-note { font-size: 0.84rem; margin: 6px 0 0; }
+
+/* ── 읽은 값 표 ── */
+.lab-fields tr.on { background: #fff8d6; }
+.lab-fields tr:focus-visible { outline: 3px solid #1a73e8; outline-offset: -3px; }
+.lab-fields tr.wrong td:first-child { box-shadow: inset 4px 0 0 #b3261e; }
+.lab-rows tr.wrong td:first-child { box-shadow: inset 4px 0 0 #b3261e; }
+.lab-raw { display: block; font-size: 0.8rem; overflow-wrap: anywhere; }
+@media (min-width: 720px) {
+  /* 날짜·번호가 중간에서 끊기지 않게 값 칸에 너비를 준다 */
+  .lab-fields td:nth-child(3) { min-width: 8.5em; }
+  .lab-fields td:nth-child(3) > strong.nw { white-space: nowrap; }
+  .lab-fields td:nth-child(6) { min-width: 6.5em; }
+}
+.lab-tagline { margin-left: 6px; }
+.lab-conf { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lab-conf .bar { display: inline-block; width: 44px; height: 8px; border-radius: 4px; background: #e3e7ed; overflow: hidden; }
+.lab-conf .bar i { display: block; height: 100%; background: #0b6b3a; }
+.lab-conf.mid .bar i { background: repeating-linear-gradient(90deg, #8a5a00 0 4px, #d9b25a 4px 7px); }
+.lab-conf.lo .bar i { background: repeating-linear-gradient(45deg, #b3261e 0 3px, #f0b9b9 3px 6px); }
+.lab-conf .n { font-weight: 700; min-width: 2ch; text-align: right; }
+.lab-conf .t { font-size: 0.8rem; color: var(--muted); }
+.lab-conf.lo .n, .lab-conf.lo .t { color: #b3261e; }
+.lab-origin.repaired, .lab-origin.derived { font-weight: 700; text-decoration: underline dotted; }
+.lab-origin { white-space: nowrap; }
+.lab-origin .mono { display: block; font-weight: 400; font-size: 0.8rem; }
+.lab-cmp { white-space: nowrap; font-weight: 600; }
+.lab-cmp.match { color: #0b6b3a; }
+.lab-cmp.wrong { color: #b3261e; }
+.lab-cmp.missing { color: #6b4500; }
+
+.lab-checks { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 5px; }
+.lab-checks li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 0.9rem; }
+.lab-checks .mark { font-weight: 700; white-space: nowrap; }
+.lab-checks .pass .mark { color: #0b6b3a; }
+.lab-checks .fail { border: 2px dashed #b3261e; background: #fdf3f2; }
+.lab-checks .fail .mark { color: #b3261e; }
+.lab-rows { font-size: 0.85rem !important; }
+.lab-rows th, .lab-rows td { white-space: nowrap; }
+.lab-rows td:nth-child(4) { white-space: normal; min-width: 11em; }
+
+.lab-more { margin: 10px 0; }
+.lab-more > summary { color: var(--c); }
+.lab-lines { margin: 4px 0; padding-left: 2.2em; font-size: 0.85rem; max-height: 320px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.lab-lines li { padding: 2px 6px 2px 0; border-bottom: 1px solid #edf0f4; overflow-wrap: anywhere; }
+.lab-lines .lab-conf { float: right; }
+
+/* ── 평가 요약 ── */
+.lab-rate { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.lab-rate .c-bar { width: 70px; flex: none; }
+.lab-cap { caption-side: top; text-align: left; font-size: 0.87rem; color: var(--muted); padding: 6px 8px; }
+.c-stat.lab-bad { border: 2px dashed #b3261e; background: #fdf3f2; }
+.c-stat.lab-bad b { color: #b3261e; }
+.lab-known { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; }
+.lab-known li { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.lab-known .muted { margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 719px) {
+  /* 카드로 바뀐 표에서 막대는 값 옆에 둔다 */
+  .lab-rate { justify-content: flex-end; }
+  .lab-rate .c-bar { width: 48px; }
+}

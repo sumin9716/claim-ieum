@@ -1,0 +1,8153 @@
+{
+  "version": 1,
+  "mode": "full",
+  "generatedAt": "2026-11-28T16:35:13.149Z",
+  "today": "2026-11-27",
+  "durationSec": 740.2,
+  "images": 326,
+  "env": {
+    "node": "v22.23.5",
+    "cpus": 4,
+    "ocrWorkers": 2,
+    "concurrency": 2,
+    "platform": "linux x64"
+  },
+  "thresholds": {
+    "minPageConfidence": 82,
+    "minTextHeight": 13,
+    "minFieldConfidence": 60
+  },
+  "sample": {
+    "fixtures": 27,
+    "hospital": 45,
+    "hospitalPopulation": 767,
+    "hospitalVisits": 288,
+    "seeds": [
+      101,
+      202
+    ],
+    "seedRule": "사진 단계마다 시드 101·202 두 가지를 서류 번호와 단계에 따라 번갈아 쓴다 (서류 한 장은 단계마다 한 번 찍힌다)",
+    "hospitalRule": "가상 병원 15곳의 수납 건 전체에서 뗄 수 있는 서류(카드 전표 제외)를 모두 늘어놓고, 서류 종류별 몫(영수증 7 : 세부내역 7 : 통원확인서 6 : 처방전 5 : 간이 영수증 4 : 약제비 영수증 4 : 입·퇴원확인서 3)을 정한 뒤, 종류 안에서는 '기관 종별 × 외래/입원/약국' 층을 건수가 많은 순서로 돌아가며 한 장씩 뽑는다. 층 안의 순서는 시드 고정 난수(ocr-eval:종류:층)로 섞고, 이미 뽑힌 수납 건과 이미 나온 질병분류기호는 되도록 피한다.",
+    "strata": [
+      {
+        "docType": "receipt",
+        "group": "clinic/outpatient",
+        "picked": 2,
+        "population": 53
+      },
+      {
+        "docType": "receipt",
+        "group": "hospital/outpatient",
+        "picked": 2,
+        "population": 24
+      },
+      {
+        "docType": "receipt",
+        "group": "general/outpatient",
+        "picked": 1,
+        "population": 9
+      },
+      {
+        "docType": "receipt",
+        "group": "tertiary/outpatient",
+        "picked": 1,
+        "population": 9
+      },
+      {
+        "docType": "receipt",
+        "group": "tertiary/inpatient",
+        "picked": 1,
+        "population": 3
+      },
+      {
+        "docType": "receipt",
+        "group": "general/inpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "receipt",
+        "group": "hospital/inpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "detail",
+        "group": "clinic/outpatient",
+        "picked": 2,
+        "population": 142
+      },
+      {
+        "docType": "detail",
+        "group": "hospital/outpatient",
+        "picked": 2,
+        "population": 24
+      },
+      {
+        "docType": "detail",
+        "group": "general/outpatient",
+        "picked": 1,
+        "population": 9
+      },
+      {
+        "docType": "detail",
+        "group": "tertiary/outpatient",
+        "picked": 1,
+        "population": 9
+      },
+      {
+        "docType": "detail",
+        "group": "tertiary/inpatient",
+        "picked": 1,
+        "population": 3
+      },
+      {
+        "docType": "detail",
+        "group": "general/inpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "detail",
+        "group": "hospital/inpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "visit_cert",
+        "group": "clinic/outpatient",
+        "picked": 2,
+        "population": 142
+      },
+      {
+        "docType": "visit_cert",
+        "group": "hospital/outpatient",
+        "picked": 2,
+        "population": 24
+      },
+      {
+        "docType": "visit_cert",
+        "group": "general/outpatient",
+        "picked": 2,
+        "population": 9
+      },
+      {
+        "docType": "visit_cert",
+        "group": "tertiary/outpatient",
+        "picked": 1,
+        "population": 9
+      },
+      {
+        "docType": "prescription",
+        "group": "clinic/outpatient",
+        "picked": 2,
+        "population": 73
+      },
+      {
+        "docType": "prescription",
+        "group": "hospital/outpatient",
+        "picked": 2,
+        "population": 16
+      },
+      {
+        "docType": "prescription",
+        "group": "general/outpatient",
+        "picked": 1,
+        "population": 6
+      },
+      {
+        "docType": "prescription",
+        "group": "tertiary/outpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "simple_receipt",
+        "group": "clinic/outpatient",
+        "picked": 5,
+        "population": 89
+      },
+      {
+        "docType": "pharmacy_receipt",
+        "group": "pharmacy/pharmacy",
+        "picked": 5,
+        "population": 97
+      },
+      {
+        "docType": "admission_cert",
+        "group": "tertiary/inpatient",
+        "picked": 2,
+        "population": 3
+      },
+      {
+        "docType": "admission_cert",
+        "group": "general/inpatient",
+        "picked": 1,
+        "population": 2
+      },
+      {
+        "docType": "admission_cert",
+        "group": "hospital/inpatient",
+        "picked": 1,
+        "population": 2
+      }
+    ],
+    "kcdCovered": [
+      "A09.9",
+      "E03.9",
+      "E11.9",
+      "F00.1",
+      "H25.9",
+      "I10",
+      "J00",
+      "J18.9",
+      "J20.9",
+      "K05.3",
+      "M75.1",
+      "N30.0",
+      "R42",
+      "S72.00"
+    ]
+  },
+  "levels": [
+    {
+      "docs": 70,
+      "classified": [
+        70,
+        70
+      ],
+      "moneyFields": [
+        276,
+        276
+      ],
+      "moneyDocs": [
+        46,
+        46
+      ],
+      "idFields": [
+        426,
+        431
+      ],
+      "extraFields": [
+        99,
+        100
+      ],
+      "perField": {
+        "coveredSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "coveredInsurer": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "fullSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "noncovered": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "totalAmount": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientTotal": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientName": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodStart": {
+          "match": 68,
+          "wrong": 0,
+          "missing": 2
+        },
+        "periodEnd": {
+          "match": 52,
+          "wrong": 0,
+          "missing": 0
+        },
+        "receiptNo": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalName": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "bizNo": {
+          "match": 33,
+          "wrong": 0,
+          "missing": 0
+        },
+        "chartNo": {
+          "match": 53,
+          "wrong": 0,
+          "missing": 0
+        },
+        "dept": {
+          "match": 32,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kind": {
+          "match": 48,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalCode": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "rxNo": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kcd": {
+          "match": 21,
+          "wrong": 0,
+          "missing": 3
+        },
+        "diagnosis": {
+          "match": 14,
+          "wrong": 1,
+          "missing": 0
+        }
+      },
+      "rowMoney": [
+        119,
+        119
+      ],
+      "rowDate": [
+        119,
+        119
+      ],
+      "rowName": [
+        78,
+        119
+      ],
+      "rowDocs": [
+        13,
+        13
+      ],
+      "drugNumbers": [
+        40,
+        40
+      ],
+      "drugName": [
+        9,
+        20
+      ],
+      "drugDocs": [
+        9,
+        9
+      ],
+      "status": {
+        "ok": 65,
+        "review": 5,
+        "rejected": 0
+      },
+      "wrongAccept": {
+        "money": [
+          0,
+          45
+        ],
+        "id": [
+          0,
+          65
+        ],
+        "any": [
+          0,
+          65
+        ],
+        "lines": [
+          0,
+          21
+        ]
+      },
+      "wrongAcceptByField": {},
+      "missingAcceptByField": {
+        "kcd": 2
+      },
+      "extraWrongInOk": 1,
+      "afterClaim": {
+        "ok": 65,
+        "wrongAny": 0
+      },
+      "ms": {
+        "median": 3201,
+        "p90": 6058,
+        "mean": 3906
+      },
+      "repaired": [
+        0,
+        0
+      ],
+      "derived": [
+        88,
+        88
+      ]
+    },
+    {
+      "docs": 70,
+      "classified": [
+        70,
+        70
+      ],
+      "moneyFields": [
+        276,
+        276
+      ],
+      "moneyDocs": [
+        46,
+        46
+      ],
+      "idFields": [
+        423,
+        431
+      ],
+      "extraFields": [
+        99,
+        100
+      ],
+      "perField": {
+        "coveredSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "coveredInsurer": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "fullSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "noncovered": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "totalAmount": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientTotal": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientName": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodStart": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodEnd": {
+          "match": 52,
+          "wrong": 0,
+          "missing": 0
+        },
+        "receiptNo": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalName": {
+          "match": 67,
+          "wrong": 3,
+          "missing": 0
+        },
+        "bizNo": {
+          "match": 33,
+          "wrong": 0,
+          "missing": 0
+        },
+        "chartNo": {
+          "match": 53,
+          "wrong": 0,
+          "missing": 0
+        },
+        "dept": {
+          "match": 32,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kind": {
+          "match": 48,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalCode": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "rxNo": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kcd": {
+          "match": 19,
+          "wrong": 0,
+          "missing": 5
+        },
+        "diagnosis": {
+          "match": 14,
+          "wrong": 1,
+          "missing": 0
+        }
+      },
+      "rowMoney": [
+        119,
+        119
+      ],
+      "rowDate": [
+        119,
+        119
+      ],
+      "rowName": [
+        80,
+        119
+      ],
+      "rowDocs": [
+        13,
+        13
+      ],
+      "drugNumbers": [
+        40,
+        40
+      ],
+      "drugName": [
+        10,
+        20
+      ],
+      "drugDocs": [
+        9,
+        9
+      ],
+      "status": {
+        "ok": 65,
+        "review": 5,
+        "rejected": 0
+      },
+      "wrongAccept": {
+        "money": [
+          0,
+          45
+        ],
+        "id": [
+          3,
+          65
+        ],
+        "any": [
+          3,
+          65
+        ],
+        "lines": [
+          0,
+          21
+        ]
+      },
+      "wrongAcceptByField": {
+        "hospitalName": 3
+      },
+      "missingAcceptByField": {
+        "kcd": 2
+      },
+      "extraWrongInOk": 0,
+      "afterClaim": {
+        "ok": 65,
+        "wrongAny": 3
+      },
+      "ms": {
+        "median": 3346,
+        "p90": 5886,
+        "mean": 3868
+      },
+      "repaired": [
+        0,
+        0
+      ],
+      "derived": [
+        88,
+        88
+      ]
+    },
+    {
+      "docs": 70,
+      "classified": [
+        70,
+        70
+      ],
+      "moneyFields": [
+        270,
+        276
+      ],
+      "moneyDocs": [
+        44,
+        46
+      ],
+      "idFields": [
+        417,
+        431
+      ],
+      "extraFields": [
+        100,
+        100
+      ],
+      "perField": {
+        "coveredSelf": {
+          "match": 44,
+          "wrong": 0,
+          "missing": 2
+        },
+        "coveredInsurer": {
+          "match": 44,
+          "wrong": 0,
+          "missing": 2
+        },
+        "fullSelf": {
+          "match": 45,
+          "wrong": 0,
+          "missing": 1
+        },
+        "noncovered": {
+          "match": 45,
+          "wrong": 0,
+          "missing": 1
+        },
+        "totalAmount": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientTotal": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientName": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodStart": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodEnd": {
+          "match": 50,
+          "wrong": 0,
+          "missing": 2
+        },
+        "receiptNo": {
+          "match": 45,
+          "wrong": 0,
+          "missing": 1
+        },
+        "hospitalName": {
+          "match": 68,
+          "wrong": 1,
+          "missing": 1
+        },
+        "bizNo": {
+          "match": 28,
+          "wrong": 1,
+          "missing": 4
+        },
+        "chartNo": {
+          "match": 53,
+          "wrong": 0,
+          "missing": 0
+        },
+        "dept": {
+          "match": 32,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kind": {
+          "match": 48,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalCode": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "rxNo": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kcd": {
+          "match": 20,
+          "wrong": 1,
+          "missing": 3
+        },
+        "diagnosis": {
+          "match": 15,
+          "wrong": 0,
+          "missing": 0
+        }
+      },
+      "rowMoney": [
+        119,
+        119
+      ],
+      "rowDate": [
+        118,
+        119
+      ],
+      "rowName": [
+        81,
+        119
+      ],
+      "rowDocs": [
+        12,
+        13
+      ],
+      "drugNumbers": [
+        40,
+        40
+      ],
+      "drugName": [
+        8,
+        20
+      ],
+      "drugDocs": [
+        9,
+        9
+      ],
+      "status": {
+        "ok": 61,
+        "review": 8,
+        "rejected": 1
+      },
+      "wrongAccept": {
+        "money": [
+          0,
+          43
+        ],
+        "id": [
+          1,
+          61
+        ],
+        "any": [
+          1,
+          61
+        ],
+        "lines": [
+          0,
+          19
+        ]
+      },
+      "wrongAcceptByField": {
+        "hospitalName": 1
+      },
+      "missingAcceptByField": {
+        "bizNo": 4,
+        "receiptNo": 1,
+        "kcd": 2
+      },
+      "extraWrongInOk": 0,
+      "afterClaim": {
+        "ok": 61,
+        "wrongAny": 1
+      },
+      "ms": {
+        "median": 3601,
+        "p90": 6349,
+        "mean": 4132
+      },
+      "repaired": [
+        0,
+        0
+      ],
+      "derived": [
+        87,
+        87
+      ]
+    },
+    {
+      "docs": 70,
+      "classified": [
+        70,
+        70
+      ],
+      "moneyFields": [
+        276,
+        276
+      ],
+      "moneyDocs": [
+        46,
+        46
+      ],
+      "idFields": [
+        412,
+        431
+      ],
+      "extraFields": [
+        98,
+        100
+      ],
+      "perField": {
+        "coveredSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "coveredInsurer": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "fullSelf": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "noncovered": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "totalAmount": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientTotal": {
+          "match": 46,
+          "wrong": 0,
+          "missing": 0
+        },
+        "patientName": {
+          "match": 61,
+          "wrong": 8,
+          "missing": 1
+        },
+        "periodStart": {
+          "match": 70,
+          "wrong": 0,
+          "missing": 0
+        },
+        "periodEnd": {
+          "match": 52,
+          "wrong": 0,
+          "missing": 0
+        },
+        "receiptNo": {
+          "match": 45,
+          "wrong": 0,
+          "missing": 1
+        },
+        "hospitalName": {
+          "match": 69,
+          "wrong": 1,
+          "missing": 0
+        },
+        "bizNo": {
+          "match": 33,
+          "wrong": 0,
+          "missing": 0
+        },
+        "chartNo": {
+          "match": 53,
+          "wrong": 0,
+          "missing": 0
+        },
+        "dept": {
+          "match": 32,
+          "wrong": 0,
+          "missing": 0
+        },
+        "kind": {
+          "match": 48,
+          "wrong": 0,
+          "missing": 0
+        },
+        "hospitalCode": {
+          "match": 9,
+          "wrong": 0,
+          "missing": 0
+        },
+        "rxNo": {
+          "match": 8,
+          "wrong": 0,
+          "missing": 1
+        },
+        "kcd": {
+          "match": 17,
+          "wrong": 3,
+          "missing": 4
+        },
+        "diagnosis": {
+          "match": 13,
+          "wrong": 2,
+          "missing": 0
+        }
+      },
+      "rowMoney": [
+        114,
+        119
+      ],
+      "rowDate": [
+        118,
+        119
+      ],
+      "rowName": [
+        63,
+        119
+      ],
+      "rowDocs": [
+        10,
+        13
+      ],
+      "drugNumbers": [
+        40,
+        40
+      ],
+      "drugName": [
+        7,
+        20
+      ],
+      "drugDocs": [
+        9,
+        9
+      ],
+      "status": {
+        "ok": 57,
+        "review": 13,
+        "rejected": 0
+      },
+      "wrongAccept": {
+        "money": [
+          0,
+          41
+        ],
+        "id": [
+          7,
+          57
+        ],
+        "any": [
+          7,
+          57
+        ],
+        "lines": [
+          0,
+          16
+        ]
+      },
+      "wrongAcceptByField": {
+        "kcd": 2,
+        "patientName": 5,
+        "hospitalName": 1
+      },
+      "missingAcceptByField": {
+        "kcd": 2
+      },
+      "extraWrongInOk": 2,
+      "afterClaim": {
+        "ok": 52,
+        "wrongAny": 2
+      },
+      "ms": {
+        "median": 4056,
+        "p90": 6768,
+        "mean": 4580
+      },
+      "repaired": [
+        0,
+        0
+      ],
+      "derived": [
+        90,
+        90
+      ]
+    }
+  ],
+  "overall": {
+    "docs": 280,
+    "classified": [
+      280,
+      280
+    ],
+    "moneyFields": [
+      1098,
+      1104
+    ],
+    "moneyDocs": [
+      182,
+      184
+    ],
+    "idFields": [
+      1678,
+      1724
+    ],
+    "extraFields": [
+      396,
+      400
+    ],
+    "perField": {
+      "coveredSelf": {
+        "match": 182,
+        "wrong": 0,
+        "missing": 2
+      },
+      "coveredInsurer": {
+        "match": 182,
+        "wrong": 0,
+        "missing": 2
+      },
+      "fullSelf": {
+        "match": 183,
+        "wrong": 0,
+        "missing": 1
+      },
+      "noncovered": {
+        "match": 183,
+        "wrong": 0,
+        "missing": 1
+      },
+      "totalAmount": {
+        "match": 184,
+        "wrong": 0,
+        "missing": 0
+      },
+      "patientTotal": {
+        "match": 184,
+        "wrong": 0,
+        "missing": 0
+      },
+      "patientName": {
+        "match": 271,
+        "wrong": 8,
+        "missing": 1
+      },
+      "periodStart": {
+        "match": 278,
+        "wrong": 0,
+        "missing": 2
+      },
+      "periodEnd": {
+        "match": 206,
+        "wrong": 0,
+        "missing": 2
+      },
+      "receiptNo": {
+        "match": 182,
+        "wrong": 0,
+        "missing": 2
+      },
+      "hospitalName": {
+        "match": 274,
+        "wrong": 5,
+        "missing": 1
+      },
+      "bizNo": {
+        "match": 127,
+        "wrong": 1,
+        "missing": 4
+      },
+      "chartNo": {
+        "match": 212,
+        "wrong": 0,
+        "missing": 0
+      },
+      "dept": {
+        "match": 128,
+        "wrong": 0,
+        "missing": 0
+      },
+      "kind": {
+        "match": 192,
+        "wrong": 0,
+        "missing": 0
+      },
+      "hospitalCode": {
+        "match": 36,
+        "wrong": 0,
+        "missing": 0
+      },
+      "rxNo": {
+        "match": 35,
+        "wrong": 0,
+        "missing": 1
+      },
+      "kcd": {
+        "match": 77,
+        "wrong": 4,
+        "missing": 15
+      },
+      "diagnosis": {
+        "match": 56,
+        "wrong": 4,
+        "missing": 0
+      }
+    },
+    "rowMoney": [
+      471,
+      476
+    ],
+    "rowDate": [
+      474,
+      476
+    ],
+    "rowName": [
+      302,
+      476
+    ],
+    "rowDocs": [
+      48,
+      52
+    ],
+    "drugNumbers": [
+      160,
+      160
+    ],
+    "drugName": [
+      34,
+      80
+    ],
+    "drugDocs": [
+      36,
+      36
+    ],
+    "status": {
+      "ok": 248,
+      "review": 31,
+      "rejected": 1
+    },
+    "wrongAccept": {
+      "money": [
+        0,
+        174
+      ],
+      "id": [
+        11,
+        248
+      ],
+      "any": [
+        11,
+        248
+      ],
+      "lines": [
+        0,
+        77
+      ]
+    },
+    "wrongAcceptByField": {
+      "hospitalName": 5,
+      "kcd": 2,
+      "patientName": 5
+    },
+    "missingAcceptByField": {
+      "bizNo": 4,
+      "receiptNo": 1,
+      "kcd": 8
+    },
+    "extraWrongInOk": 3,
+    "afterClaim": {
+      "ok": 243,
+      "wrongAny": 6
+    },
+    "ms": {
+      "median": 3435,
+      "p90": 6520,
+      "mean": 4121
+    },
+    "repaired": [
+      0,
+      0
+    ],
+    "derived": [
+      353,
+      353
+    ]
+  },
+  "bySet": {
+    "fixture": [
+      {
+        "docs": 25,
+        "classified": [
+          25,
+          25
+        ],
+        "moneyFields": [
+          108,
+          108
+        ],
+        "moneyDocs": [
+          18,
+          18
+        ],
+        "idFields": [
+          158,
+          158
+        ],
+        "extraFields": [
+          34,
+          35
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 14,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 3,
+            "wrong": 1,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          77,
+          77
+        ],
+        "rowDate": [
+          77,
+          77
+        ],
+        "rowName": [
+          52,
+          77
+        ],
+        "rowDocs": [
+          4,
+          4
+        ],
+        "drugNumbers": [
+          18,
+          18
+        ],
+        "drugName": [
+          3,
+          9
+        ],
+        "drugDocs": [
+          3,
+          3
+        ],
+        "status": {
+          "ok": 25,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            18
+          ],
+          "id": [
+            0,
+            25
+          ],
+          "any": [
+            0,
+            25
+          ],
+          "lines": [
+            0,
+            7
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 25,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 4081,
+          "p90": 7674,
+          "mean": 4894
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          27,
+          27
+        ]
+      },
+      {
+        "docs": 25,
+        "classified": [
+          25,
+          25
+        ],
+        "moneyFields": [
+          108,
+          108
+        ],
+        "moneyDocs": [
+          18,
+          18
+        ],
+        "idFields": [
+          154,
+          158
+        ],
+        "extraFields": [
+          35,
+          35
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 22,
+            "wrong": 3,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 14,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 1
+          },
+          "diagnosis": {
+            "match": 4,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          77,
+          77
+        ],
+        "rowDate": [
+          77,
+          77
+        ],
+        "rowName": [
+          53,
+          77
+        ],
+        "rowDocs": [
+          4,
+          4
+        ],
+        "drugNumbers": [
+          18,
+          18
+        ],
+        "drugName": [
+          5,
+          9
+        ],
+        "drugDocs": [
+          3,
+          3
+        ],
+        "status": {
+          "ok": 24,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            18
+          ],
+          "id": [
+            3,
+            24
+          ],
+          "any": [
+            3,
+            24
+          ],
+          "lines": [
+            0,
+            7
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 3
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 24,
+          "wrongAny": 3
+        },
+        "ms": {
+          "median": 3881,
+          "p90": 7667,
+          "mean": 5045
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          27,
+          27
+        ]
+      },
+      {
+        "docs": 25,
+        "classified": [
+          25,
+          25
+        ],
+        "moneyFields": [
+          102,
+          108
+        ],
+        "moneyDocs": [
+          16,
+          18
+        ],
+        "idFields": [
+          152,
+          158
+        ],
+        "extraFields": [
+          35,
+          35
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 16,
+            "wrong": 0,
+            "missing": 2
+          },
+          "coveredInsurer": {
+            "match": 16,
+            "wrong": 0,
+            "missing": 2
+          },
+          "fullSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 1
+          },
+          "noncovered": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 1
+          },
+          "totalAmount": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 1
+          },
+          "receiptNo": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 23,
+            "wrong": 1,
+            "missing": 1
+          },
+          "bizNo": {
+            "match": 11,
+            "wrong": 1,
+            "missing": 2
+          },
+          "chartNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 4,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          77,
+          77
+        ],
+        "rowDate": [
+          77,
+          77
+        ],
+        "rowName": [
+          54,
+          77
+        ],
+        "rowDocs": [
+          4,
+          4
+        ],
+        "drugNumbers": [
+          18,
+          18
+        ],
+        "drugName": [
+          4,
+          9
+        ],
+        "drugDocs": [
+          3,
+          3
+        ],
+        "status": {
+          "ok": 21,
+          "review": 3,
+          "rejected": 1
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            16
+          ],
+          "id": [
+            1,
+            21
+          ],
+          "any": [
+            1,
+            21
+          ],
+          "lines": [
+            0,
+            6
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 1
+        },
+        "missingAcceptByField": {
+          "bizNo": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 21,
+          "wrongAny": 1
+        },
+        "ms": {
+          "median": 4255,
+          "p90": 7019,
+          "mean": 5037
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          26,
+          26
+        ]
+      },
+      {
+        "docs": 25,
+        "classified": [
+          25,
+          25
+        ],
+        "moneyFields": [
+          108,
+          108
+        ],
+        "moneyDocs": [
+          18,
+          18
+        ],
+        "idFields": [
+          153,
+          158
+        ],
+        "extraFields": [
+          34,
+          35
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 23,
+            "wrong": 2,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 1
+          },
+          "hospitalName": {
+            "match": 25,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 14,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 18,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 3,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 5,
+            "wrong": 1,
+            "missing": 1
+          },
+          "diagnosis": {
+            "match": 3,
+            "wrong": 1,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          73,
+          77
+        ],
+        "rowDate": [
+          76,
+          77
+        ],
+        "rowName": [
+          44,
+          77
+        ],
+        "rowDocs": [
+          2,
+          4
+        ],
+        "drugNumbers": [
+          18,
+          18
+        ],
+        "drugName": [
+          5,
+          9
+        ],
+        "drugDocs": [
+          3,
+          3
+        ],
+        "status": {
+          "ok": 21,
+          "review": 4,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            15
+          ],
+          "id": [
+            2,
+            21
+          ],
+          "any": [
+            2,
+            21
+          ],
+          "lines": [
+            0,
+            5
+          ]
+        },
+        "wrongAcceptByField": {
+          "kcd": 1,
+          "patientName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 20,
+          "wrongAny": 1
+        },
+        "ms": {
+          "median": 4824,
+          "p90": 9476,
+          "mean": 5531
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          28,
+          28
+        ]
+      }
+    ],
+    "hospital": [
+      {
+        "docs": 45,
+        "classified": [
+          45,
+          45
+        ],
+        "moneyFields": [
+          168,
+          168
+        ],
+        "moneyDocs": [
+          28,
+          28
+        ],
+        "idFields": [
+          268,
+          273
+        ],
+        "extraFields": [
+          65,
+          65
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 43,
+            "wrong": 0,
+            "missing": 2
+          },
+          "periodEnd": {
+            "match": 32,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 34,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 30,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 14,
+            "wrong": 0,
+            "missing": 3
+          },
+          "diagnosis": {
+            "match": 11,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          42,
+          42
+        ],
+        "rowDate": [
+          42,
+          42
+        ],
+        "rowName": [
+          26,
+          42
+        ],
+        "rowDocs": [
+          9,
+          9
+        ],
+        "drugNumbers": [
+          22,
+          22
+        ],
+        "drugName": [
+          6,
+          11
+        ],
+        "drugDocs": [
+          6,
+          6
+        ],
+        "status": {
+          "ok": 40,
+          "review": 5,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            27
+          ],
+          "id": [
+            0,
+            40
+          ],
+          "any": [
+            0,
+            40
+          ],
+          "lines": [
+            0,
+            14
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 40,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2958,
+          "p90": 5399,
+          "mean": 3357
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          61,
+          61
+        ]
+      },
+      {
+        "docs": 45,
+        "classified": [
+          45,
+          45
+        ],
+        "moneyFields": [
+          168,
+          168
+        ],
+        "moneyDocs": [
+          28,
+          28
+        ],
+        "idFields": [
+          269,
+          273
+        ],
+        "extraFields": [
+          64,
+          65
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 32,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 34,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 30,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 4
+          },
+          "diagnosis": {
+            "match": 10,
+            "wrong": 1,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          42,
+          42
+        ],
+        "rowDate": [
+          42,
+          42
+        ],
+        "rowName": [
+          27,
+          42
+        ],
+        "rowDocs": [
+          9,
+          9
+        ],
+        "drugNumbers": [
+          22,
+          22
+        ],
+        "drugName": [
+          5,
+          11
+        ],
+        "drugDocs": [
+          6,
+          6
+        ],
+        "status": {
+          "ok": 41,
+          "review": 4,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            27
+          ],
+          "id": [
+            0,
+            41
+          ],
+          "any": [
+            0,
+            41
+          ],
+          "lines": [
+            0,
+            14
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 41,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2986,
+          "p90": 4901,
+          "mean": 3213
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          61,
+          61
+        ]
+      },
+      {
+        "docs": 45,
+        "classified": [
+          45,
+          45
+        ],
+        "moneyFields": [
+          168,
+          168
+        ],
+        "moneyDocs": [
+          28,
+          28
+        ],
+        "idFields": [
+          265,
+          273
+        ],
+        "extraFields": [
+          65,
+          65
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 31,
+            "wrong": 0,
+            "missing": 1
+          },
+          "receiptNo": {
+            "match": 27,
+            "wrong": 0,
+            "missing": 1
+          },
+          "hospitalName": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 2
+          },
+          "chartNo": {
+            "match": 34,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 30,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 13,
+            "wrong": 1,
+            "missing": 3
+          },
+          "diagnosis": {
+            "match": 11,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          42,
+          42
+        ],
+        "rowDate": [
+          41,
+          42
+        ],
+        "rowName": [
+          27,
+          42
+        ],
+        "rowDocs": [
+          8,
+          9
+        ],
+        "drugNumbers": [
+          22,
+          22
+        ],
+        "drugName": [
+          4,
+          11
+        ],
+        "drugDocs": [
+          6,
+          6
+        ],
+        "status": {
+          "ok": 40,
+          "review": 5,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            27
+          ],
+          "id": [
+            0,
+            40
+          ],
+          "any": [
+            0,
+            40
+          ],
+          "lines": [
+            0,
+            13
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "bizNo": 2,
+          "receiptNo": 1,
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 40,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3096,
+          "p90": 6349,
+          "mean": 3630
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          61,
+          61
+        ]
+      },
+      {
+        "docs": 45,
+        "classified": [
+          45,
+          45
+        ],
+        "moneyFields": [
+          168,
+          168
+        ],
+        "moneyDocs": [
+          28,
+          28
+        ],
+        "idFields": [
+          259,
+          273
+        ],
+        "extraFields": [
+          64,
+          65
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 38,
+            "wrong": 6,
+            "missing": 1
+          },
+          "periodStart": {
+            "match": 45,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 32,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 28,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 44,
+            "wrong": 1,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 19,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 34,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 20,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 30,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 12,
+            "wrong": 2,
+            "missing": 3
+          },
+          "diagnosis": {
+            "match": 10,
+            "wrong": 1,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 5,
+            "wrong": 0,
+            "missing": 1
+          }
+        },
+        "rowMoney": [
+          41,
+          42
+        ],
+        "rowDate": [
+          42,
+          42
+        ],
+        "rowName": [
+          19,
+          42
+        ],
+        "rowDocs": [
+          8,
+          9
+        ],
+        "drugNumbers": [
+          22,
+          22
+        ],
+        "drugName": [
+          2,
+          11
+        ],
+        "drugDocs": [
+          6,
+          6
+        ],
+        "status": {
+          "ok": 36,
+          "review": 9,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            26
+          ],
+          "id": [
+            5,
+            36
+          ],
+          "any": [
+            5,
+            36
+          ],
+          "lines": [
+            0,
+            11
+          ]
+        },
+        "wrongAcceptByField": {
+          "patientName": 4,
+          "hospitalName": 1,
+          "kcd": 1
+        },
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 32,
+          "wrongAny": 1
+        },
+        "ms": {
+          "median": 3416,
+          "p90": 6520,
+          "mean": 4052
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          62,
+          62
+        ]
+      }
+    ]
+  },
+  "byType": {
+    "receipt": [
+      {
+        "docs": 17,
+        "classified": [
+          17,
+          17
+        ],
+        "moneyFields": [
+          102,
+          102
+        ],
+        "moneyDocs": [
+          17,
+          17
+        ],
+        "idFields": [
+          119,
+          119
+        ],
+        "extraFields": [
+          34,
+          34
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 17,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            17
+          ],
+          "id": [
+            0,
+            17
+          ],
+          "any": [
+            0,
+            17
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 17,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 5541,
+          "p90": 6837,
+          "mean": 5678
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          24,
+          24
+        ]
+      },
+      {
+        "docs": 17,
+        "classified": [
+          17,
+          17
+        ],
+        "moneyFields": [
+          102,
+          102
+        ],
+        "moneyDocs": [
+          17,
+          17
+        ],
+        "idFields": [
+          117,
+          119
+        ],
+        "extraFields": [
+          34,
+          34
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 15,
+            "wrong": 2,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 17,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            17
+          ],
+          "id": [
+            2,
+            17
+          ],
+          "any": [
+            2,
+            17
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 2
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 17,
+          "wrongAny": 2
+        },
+        "ms": {
+          "median": 5688,
+          "p90": 7100,
+          "mean": 5552
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          24,
+          24
+        ]
+      },
+      {
+        "docs": 17,
+        "classified": [
+          17,
+          17
+        ],
+        "moneyFields": [
+          96,
+          102
+        ],
+        "moneyDocs": [
+          15,
+          17
+        ],
+        "idFields": [
+          112,
+          119
+        ],
+        "extraFields": [
+          34,
+          34
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 15,
+            "wrong": 0,
+            "missing": 2
+          },
+          "coveredInsurer": {
+            "match": 15,
+            "wrong": 0,
+            "missing": 2
+          },
+          "fullSelf": {
+            "match": 16,
+            "wrong": 0,
+            "missing": 1
+          },
+          "noncovered": {
+            "match": 16,
+            "wrong": 0,
+            "missing": 1
+          },
+          "totalAmount": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 15,
+            "wrong": 1,
+            "missing": 1
+          },
+          "bizNo": {
+            "match": 12,
+            "wrong": 1,
+            "missing": 4
+          },
+          "chartNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 15,
+          "review": 1,
+          "rejected": 1
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            15
+          ],
+          "id": [
+            1,
+            15
+          ],
+          "any": [
+            1,
+            15
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 1
+        },
+        "missingAcceptByField": {
+          "bizNo": 4
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 15,
+          "wrongAny": 1
+        },
+        "ms": {
+          "median": 5863,
+          "p90": 7019,
+          "mean": 5815
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          23,
+          23
+        ]
+      },
+      {
+        "docs": 17,
+        "classified": [
+          17,
+          17
+        ],
+        "moneyFields": [
+          102,
+          102
+        ],
+        "moneyDocs": [
+          17,
+          17
+        ],
+        "idFields": [
+          119,
+          119
+        ],
+        "extraFields": [
+          34,
+          34
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 17,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 16,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            16
+          ],
+          "id": [
+            0,
+            16
+          ],
+          "any": [
+            0,
+            16
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 16,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 6520,
+          "p90": 7618,
+          "mean": 6673
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          24,
+          24
+        ]
+      }
+    ],
+    "simple_receipt": [
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          8,
+          8
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3114,
+          "p90": 5558,
+          "mean": 3390
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          8,
+          8
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3778,
+          "p90": 4888,
+          "mean": 3794
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          8,
+          8
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3308,
+          "p90": 5624,
+          "mean": 3717
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          55,
+          56
+        ],
+        "extraFields": [
+          8,
+          8
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 7,
+            "wrong": 1,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            1,
+            8
+          ],
+          "any": [
+            1,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 7,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3761,
+          "p90": 4824,
+          "mean": 3923
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      }
+    ],
+    "pharmacy_receipt": [
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2670,
+          "p90": 4055,
+          "mean": 2907
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2491,
+          "p90": 3365,
+          "mean": 2678
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2931,
+          "p90": 4103,
+          "mean": 3184
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          15,
+          15
+        ]
+      },
+      {
+        "docs": 8,
+        "classified": [
+          8,
+          8
+        ],
+        "moneyFields": [
+          48,
+          48
+        ],
+        "moneyDocs": [
+          8,
+          8
+        ],
+        "idFields": [
+          56,
+          56
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 8,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            8
+          ],
+          "id": [
+            0,
+            8
+          ],
+          "any": [
+            0,
+            8
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3161,
+          "p90": 4203,
+          "mean": 3439
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          17,
+          17
+        ]
+      }
+    ],
+    "detail": [
+      {
+        "docs": 13,
+        "classified": [
+          13,
+          13
+        ],
+        "moneyFields": [
+          78,
+          78
+        ],
+        "moneyDocs": [
+          13,
+          13
+        ],
+        "idFields": [
+          65,
+          65
+        ],
+        "extraFields": [
+          13,
+          13
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          119,
+          119
+        ],
+        "rowDate": [
+          119,
+          119
+        ],
+        "rowName": [
+          78,
+          119
+        ],
+        "rowDocs": [
+          13,
+          13
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 12,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            12
+          ],
+          "id": [
+            0,
+            12
+          ],
+          "any": [
+            0,
+            12
+          ],
+          "lines": [
+            0,
+            12
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 12,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3868,
+          "p90": 9931,
+          "mean": 4992
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          34,
+          34
+        ]
+      },
+      {
+        "docs": 13,
+        "classified": [
+          13,
+          13
+        ],
+        "moneyFields": [
+          78,
+          78
+        ],
+        "moneyDocs": [
+          13,
+          13
+        ],
+        "idFields": [
+          64,
+          65
+        ],
+        "extraFields": [
+          13,
+          13
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 12,
+            "wrong": 1,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          119,
+          119
+        ],
+        "rowDate": [
+          119,
+          119
+        ],
+        "rowName": [
+          80,
+          119
+        ],
+        "rowDocs": [
+          13,
+          13
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 12,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            12
+          ],
+          "id": [
+            1,
+            12
+          ],
+          "any": [
+            1,
+            12
+          ],
+          "lines": [
+            0,
+            12
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 12,
+          "wrongAny": 1
+        },
+        "ms": {
+          "median": 3528,
+          "p90": 8421,
+          "mean": 4696
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          34,
+          34
+        ]
+      },
+      {
+        "docs": 13,
+        "classified": [
+          13,
+          13
+        ],
+        "moneyFields": [
+          78,
+          78
+        ],
+        "moneyDocs": [
+          13,
+          13
+        ],
+        "idFields": [
+          64,
+          65
+        ],
+        "extraFields": [
+          13,
+          13
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 1
+          },
+          "hospitalName": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          119,
+          119
+        ],
+        "rowDate": [
+          118,
+          119
+        ],
+        "rowName": [
+          81,
+          119
+        ],
+        "rowDocs": [
+          12,
+          13
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 12,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            12
+          ],
+          "id": [
+            0,
+            12
+          ],
+          "any": [
+            0,
+            12
+          ],
+          "lines": [
+            0,
+            12
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "receiptNo": 1
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 12,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 4209,
+          "p90": 11083,
+          "mean": 5777
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          34,
+          34
+        ]
+      },
+      {
+        "docs": 13,
+        "classified": [
+          13,
+          13
+        ],
+        "moneyFields": [
+          78,
+          78
+        ],
+        "moneyDocs": [
+          13,
+          13
+        ],
+        "idFields": [
+          60,
+          65
+        ],
+        "extraFields": [
+          13,
+          13
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 10,
+            "wrong": 2,
+            "missing": 1
+          },
+          "periodStart": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 12,
+            "wrong": 0,
+            "missing": 1
+          },
+          "hospitalName": {
+            "match": 12,
+            "wrong": 1,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          114,
+          119
+        ],
+        "rowDate": [
+          118,
+          119
+        ],
+        "rowName": [
+          63,
+          119
+        ],
+        "rowDocs": [
+          10,
+          13
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 9,
+          "review": 4,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            9
+          ],
+          "id": [
+            1,
+            9
+          ],
+          "any": [
+            1,
+            9
+          ],
+          "lines": [
+            0,
+            9
+          ]
+        },
+        "wrongAcceptByField": {
+          "patientName": 1,
+          "hospitalName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 8,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 4509,
+          "p90": 11334,
+          "mean": 5852
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          34,
+          34
+        ]
+      }
+    ],
+    "prescription": [
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          52,
+          54
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 2
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          40,
+          40
+        ],
+        "drugName": [
+          9,
+          20
+        ],
+        "drugDocs": [
+          9,
+          9
+        ],
+        "status": {
+          "ok": 9,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            9
+          ],
+          "any": [
+            0,
+            9
+          ],
+          "lines": [
+            0,
+            9
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 9,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3057,
+          "p90": 4081,
+          "mean": 3187
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          52,
+          54
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 2
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          40,
+          40
+        ],
+        "drugName": [
+          10,
+          20
+        ],
+        "drugDocs": [
+          9,
+          9
+        ],
+        "status": {
+          "ok": 9,
+          "review": 0,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            9
+          ],
+          "any": [
+            0,
+            9
+          ],
+          "lines": [
+            0,
+            9
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 9,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3265,
+          "p90": 3822,
+          "mean": 3206
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          52,
+          54
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 2
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          40,
+          40
+        ],
+        "drugName": [
+          8,
+          20
+        ],
+        "drugDocs": [
+          9,
+          9
+        ],
+        "status": {
+          "ok": 7,
+          "review": 2,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            7
+          ],
+          "any": [
+            0,
+            7
+          ],
+          "lines": [
+            0,
+            7
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 7,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 3345,
+          "p90": 4477,
+          "mean": 3257
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          48,
+          54
+        ],
+        "extraFields": [
+          0,
+          0
+        ],
+        "perField": {
+          "patientName": {
+            "match": 8,
+            "wrong": 1,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 1
+          },
+          "kcd": {
+            "match": 5,
+            "wrong": 2,
+            "missing": 2
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          40,
+          40
+        ],
+        "drugName": [
+          7,
+          20
+        ],
+        "drugDocs": [
+          9,
+          9
+        ],
+        "status": {
+          "ok": 7,
+          "review": 2,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            3,
+            7
+          ],
+          "any": [
+            3,
+            7
+          ],
+          "lines": [
+            0,
+            7
+          ]
+        },
+        "wrongAcceptByField": {
+          "kcd": 2,
+          "patientName": 1
+        },
+        "missingAcceptByField": {
+          "kcd": 2
+        },
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 6,
+          "wrongAny": 2
+        },
+        "ms": {
+          "median": 3358,
+          "p90": 5491,
+          "mean": 3862
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      }
+    ],
+    "admission_cert": [
+      {
+        "docs": 6,
+        "classified": [
+          6,
+          6
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          36,
+          36
+        ],
+        "extraFields": [
+          17,
+          18
+        ],
+        "perField": {
+          "patientName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 5,
+            "wrong": 1,
+            "missing": 0
+          },
+          "kind": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 5,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            5
+          ],
+          "any": [
+            0,
+            5
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 5,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2002,
+          "p90": 2862,
+          "mean": 2127
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 6,
+        "classified": [
+          6,
+          6
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          36,
+          36
+        ],
+        "extraFields": [
+          18,
+          18
+        ],
+        "perField": {
+          "patientName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 5,
+          "review": 1,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            5
+          ],
+          "any": [
+            0,
+            5
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 5,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 1646,
+          "p90": 3389,
+          "mean": 2154
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 6,
+        "classified": [
+          6,
+          6
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          34,
+          36
+        ],
+        "extraFields": [
+          18,
+          18
+        ],
+        "perField": {
+          "patientName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 4,
+            "wrong": 0,
+            "missing": 2
+          },
+          "hospitalName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 4,
+          "review": 2,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            4
+          ],
+          "any": [
+            0,
+            4
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 4,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2131,
+          "p90": 2724,
+          "mean": 2268
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 6,
+        "classified": [
+          6,
+          6
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          33,
+          36
+        ],
+        "extraFields": [
+          16,
+          18
+        ],
+        "perField": {
+          "patientName": {
+            "match": 4,
+            "wrong": 2,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 5,
+            "wrong": 0,
+            "missing": 1
+          },
+          "chartNo": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 4,
+            "wrong": 2,
+            "missing": 0
+          },
+          "kind": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 4,
+          "review": 2,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            1,
+            4
+          ],
+          "any": [
+            1,
+            4
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 2,
+        "afterClaim": {
+          "ok": 3,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2452,
+          "p90": 2647,
+          "mean": 2462
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      }
+    ],
+    "visit_cert": [
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          42,
+          45
+        ],
+        "extraFields": [
+          27,
+          27
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 7,
+            "wrong": 0,
+            "missing": 2
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 8,
+            "wrong": 0,
+            "missing": 1
+          },
+          "chartNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 6,
+          "review": 3,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            6
+          ],
+          "any": [
+            0,
+            6
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 6,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2162,
+          "p90": 2776,
+          "mean": 2241
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          42,
+          45
+        ],
+        "extraFields": [
+          26,
+          27
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 6,
+            "wrong": 0,
+            "missing": 3
+          },
+          "chartNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 8,
+            "wrong": 1,
+            "missing": 0
+          },
+          "kind": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 6,
+          "review": 3,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            6
+          ],
+          "any": [
+            0,
+            6
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 6,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2441,
+          "p90": 2981,
+          "mean": 2417
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          43,
+          45
+        ],
+        "extraFields": [
+          27,
+          27
+        ],
+        "perField": {
+          "patientName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 1,
+            "missing": 1
+          },
+          "chartNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 7,
+          "review": 2,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            0,
+            7
+          ],
+          "any": [
+            0,
+            7
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {},
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 7,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 1909,
+          "p90": 2188,
+          "mean": 1911
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      },
+      {
+        "docs": 9,
+        "classified": [
+          9,
+          9
+        ],
+        "moneyFields": [
+          0,
+          0
+        ],
+        "moneyDocs": [
+          0,
+          0
+        ],
+        "idFields": [
+          41,
+          45
+        ],
+        "extraFields": [
+          27,
+          27
+        ],
+        "perField": {
+          "patientName": {
+            "match": 7,
+            "wrong": 2,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 7,
+            "wrong": 1,
+            "missing": 1
+          },
+          "chartNo": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "diagnosis": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 9,
+            "wrong": 0,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          0,
+          0
+        ],
+        "rowDate": [
+          0,
+          0
+        ],
+        "rowName": [
+          0,
+          0
+        ],
+        "rowDocs": [
+          0,
+          0
+        ],
+        "drugNumbers": [
+          0,
+          0
+        ],
+        "drugName": [
+          0,
+          0
+        ],
+        "drugDocs": [
+          0,
+          0
+        ],
+        "status": {
+          "ok": 5,
+          "review": 4,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            0
+          ],
+          "id": [
+            1,
+            5
+          ],
+          "any": [
+            1,
+            5
+          ],
+          "lines": [
+            0,
+            0
+          ]
+        },
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
+        "missingAcceptByField": {},
+        "extraWrongInOk": 0,
+        "afterClaim": {
+          "ok": 4,
+          "wrongAny": 0
+        },
+        "ms": {
+          "median": 2482,
+          "p90": 3407,
+          "mean": 2517
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          0,
+          0
+        ]
+      }
+    ]
+  },
+  "bySeed": [
+    {
+      "seed": 101,
+      "summary": {
+        "docs": 104,
+        "classified": [
+          104,
+          104
+        ],
+        "moneyFields": [
+          414,
+          414
+        ],
+        "moneyDocs": [
+          69,
+          69
+        ],
+        "idFields": [
+          625,
+          640
+        ],
+        "extraFields": [
+          147,
+          148
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "coveredInsurer": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "fullSelf": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "noncovered": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "totalAmount": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 100,
+            "wrong": 4,
+            "missing": 0
+          },
+          "periodStart": {
+            "match": 104,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 78,
+            "wrong": 0,
+            "missing": 0
+          },
+          "receiptNo": {
+            "match": 67,
+            "wrong": 0,
+            "missing": 2
+          },
+          "hospitalName": {
+            "match": 102,
+            "wrong": 2,
+            "missing": 0
+          },
+          "bizNo": {
+            "match": 49,
+            "wrong": 0,
+            "missing": 0
+          },
+          "chartNo": {
+            "match": 79,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 47,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 71,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kcd": {
+            "match": 28,
+            "wrong": 1,
+            "missing": 6
+          },
+          "diagnosis": {
+            "match": 21,
+            "wrong": 1,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          176,
+          178
+        ],
+        "rowDate": [
+          178,
+          178
+        ],
+        "rowName": [
+          108,
+          178
+        ],
+        "rowDocs": [
+          18,
+          20
+        ],
+        "drugNumbers": [
+          54,
+          54
+        ],
+        "drugName": [
+          12,
+          27
+        ],
+        "drugDocs": [
+          13,
+          13
+        ],
+        "status": {
+          "ok": 92,
+          "review": 12,
+          "rejected": 0
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            66
+          ],
+          "id": [
+            5,
+            92
+          ],
+          "any": [
+            5,
+            92
+          ],
+          "lines": [
+            0,
+            29
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 2,
+          "patientName": 3
+        },
+        "missingAcceptByField": {
+          "receiptNo": 1,
+          "kcd": 3
+        },
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 89,
+          "wrongAny": 2
+        },
+        "ms": {
+          "median": 3581,
+          "p90": 6520,
+          "mean": 4166
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          135,
+          135
+        ]
+      }
+    },
+    {
+      "seed": 202,
+      "summary": {
+        "docs": 106,
+        "classified": [
+          106,
+          106
+        ],
+        "moneyFields": [
+          408,
+          414
+        ],
+        "moneyDocs": [
+          67,
+          69
+        ],
+        "idFields": [
+          627,
+          653
+        ],
+        "extraFields": [
+          150,
+          152
+        ],
+        "perField": {
+          "coveredSelf": {
+            "match": 67,
+            "wrong": 0,
+            "missing": 2
+          },
+          "coveredInsurer": {
+            "match": 67,
+            "wrong": 0,
+            "missing": 2
+          },
+          "fullSelf": {
+            "match": 68,
+            "wrong": 0,
+            "missing": 1
+          },
+          "noncovered": {
+            "match": 68,
+            "wrong": 0,
+            "missing": 1
+          },
+          "totalAmount": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientTotal": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "patientName": {
+            "match": 101,
+            "wrong": 4,
+            "missing": 1
+          },
+          "periodStart": {
+            "match": 106,
+            "wrong": 0,
+            "missing": 0
+          },
+          "periodEnd": {
+            "match": 76,
+            "wrong": 0,
+            "missing": 2
+          },
+          "receiptNo": {
+            "match": 69,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalName": {
+            "match": 102,
+            "wrong": 3,
+            "missing": 1
+          },
+          "bizNo": {
+            "match": 45,
+            "wrong": 1,
+            "missing": 4
+          },
+          "chartNo": {
+            "match": 80,
+            "wrong": 0,
+            "missing": 0
+          },
+          "dept": {
+            "match": 49,
+            "wrong": 0,
+            "missing": 0
+          },
+          "kind": {
+            "match": 73,
+            "wrong": 0,
+            "missing": 0
+          },
+          "hospitalCode": {
+            "match": 14,
+            "wrong": 0,
+            "missing": 0
+          },
+          "rxNo": {
+            "match": 13,
+            "wrong": 0,
+            "missing": 1
+          },
+          "kcd": {
+            "match": 28,
+            "wrong": 3,
+            "missing": 6
+          },
+          "diagnosis": {
+            "match": 21,
+            "wrong": 2,
+            "missing": 0
+          }
+        },
+        "rowMoney": [
+          176,
+          179
+        ],
+        "rowDate": [
+          177,
+          179
+        ],
+        "rowName": [
+          116,
+          179
+        ],
+        "rowDocs": [
+          17,
+          19
+        ],
+        "drugNumbers": [
+          66,
+          66
+        ],
+        "drugName": [
+          13,
+          33
+        ],
+        "drugDocs": [
+          14,
+          14
+        ],
+        "status": {
+          "ok": 91,
+          "review": 14,
+          "rejected": 1
+        },
+        "wrongAccept": {
+          "money": [
+            0,
+            63
+          ],
+          "id": [
+            6,
+            91
+          ],
+          "any": [
+            6,
+            91
+          ],
+          "lines": [
+            0,
+            27
+          ]
+        },
+        "wrongAcceptByField": {
+          "hospitalName": 3,
+          "kcd": 2,
+          "patientName": 2
+        },
+        "missingAcceptByField": {
+          "bizNo": 4,
+          "kcd": 3
+        },
+        "extraWrongInOk": 1,
+        "afterClaim": {
+          "ok": 89,
+          "wrongAny": 4
+        },
+        "ms": {
+          "median": 3522,
+          "p90": 6622,
+          "mean": 4220
+        },
+        "repaired": [
+          0,
+          0
+        ],
+        "derived": [
+          130,
+          130
+        ]
+      }
+    }
+  ],
+  "confusion": [
+    {
+      "receipt": {
+        "receipt": 17
+      },
+      "simple_receipt": {
+        "simple_receipt": 8
+      },
+      "pharmacy_receipt": {
+        "pharmacy_receipt": 8
+      },
+      "detail": {
+        "detail": 13
+      },
+      "prescription": {
+        "prescription": 9
+      },
+      "admission_cert": {
+        "admission_cert": 6
+      },
+      "visit_cert": {
+        "visit_cert": 9
+      },
+      "card_slip": {
+        "card_slip": 2
+      }
+    },
+    {
+      "receipt": {
+        "receipt": 17
+      },
+      "simple_receipt": {
+        "simple_receipt": 8
+      },
+      "pharmacy_receipt": {
+        "pharmacy_receipt": 8
+      },
+      "detail": {
+        "detail": 13
+      },
+      "prescription": {
+        "prescription": 9
+      },
+      "admission_cert": {
+        "admission_cert": 6
+      },
+      "visit_cert": {
+        "visit_cert": 9
+      },
+      "card_slip": {
+        "card_slip": 2
+      }
+    },
+    {
+      "receipt": {
+        "receipt": 17
+      },
+      "simple_receipt": {
+        "simple_receipt": 8
+      },
+      "pharmacy_receipt": {
+        "pharmacy_receipt": 8
+      },
+      "detail": {
+        "detail": 13
+      },
+      "prescription": {
+        "prescription": 9
+      },
+      "admission_cert": {
+        "admission_cert": 6
+      },
+      "visit_cert": {
+        "visit_cert": 9
+      },
+      "card_slip": {
+        "card_slip": 2
+      }
+    },
+    {
+      "receipt": {
+        "receipt": 17
+      },
+      "simple_receipt": {
+        "simple_receipt": 8
+      },
+      "pharmacy_receipt": {
+        "pharmacy_receipt": 8
+      },
+      "detail": {
+        "detail": 13
+      },
+      "prescription": {
+        "prescription": 9
+      },
+      "admission_cert": {
+        "admission_cert": 6
+      },
+      "visit_cert": {
+        "visit_cert": 9
+      },
+      "card_slip": {
+        "card_slip": 2
+      }
+    }
+  ],
+  "cardSlips": [
+    [
+      2,
+      2
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      2,
+      2
+    ],
+    [
+      2,
+      2
+    ]
+  ],
+  "mustRefer": [
+    {
+      "category": "partial",
+      "label": "일부만 찍힌 사진",
+      "expect": "통과(ok)하지 않는다",
+      "n": 6,
+      "rejected": 4,
+      "review": 1,
+      "okCorrect": 0,
+      "okWrong": 1,
+      "cases": [
+        {
+          "id": "refer_partial_receipt_top",
+          "status": "rejected",
+          "readType": "receipt",
+          "note": "영수증 위쪽 절반만 (합계 줄이 없다)"
+        },
+        {
+          "id": "refer_partial_receipt_left",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "영수증 왼쪽 55%만 (비급여 열이 없다)"
+        },
+        {
+          "id": "refer_partial_receipt_bottom",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "입원 영수증 아래쪽 55%만 (환자·기간이 없다)"
+        },
+        {
+          "id": "refer_partial_detail_top",
+          "status": "review",
+          "readType": "detail",
+          "note": "세부내역서 위쪽 60%만 (합계 줄이 없다)"
+        },
+        {
+          "id": "refer_partial_pharmacy_right",
+          "status": "rejected",
+          "readType": "pharmacy_receipt",
+          "note": "약제비 영수증 오른쪽 60%만"
+        },
+        {
+          "id": "refer_partial_prescription_top",
+          "status": "ok (잘못 통과)",
+          "readType": "prescription",
+          "note": "처방전 위쪽 45%만 (의약품 표가 없다)"
+        }
+      ]
+    },
+    {
+      "category": "masked",
+      "label": "금액 칸이 가려진 사진",
+      "expect": "통과하지 않거나, 검산으로 옳은 값을 되찾는다",
+      "n": 7,
+      "rejected": 0,
+      "review": 2,
+      "okCorrect": 5,
+      "okWrong": 0,
+      "cases": [
+        {
+          "id": "refer_masked_receipt_patientTotal",
+          "status": "ok (읽은 값은 모두 맞음)",
+          "readType": "receipt",
+          "note": "수정테이프로 지움: calc:patientTotal=105,330"
+        },
+        {
+          "id": "refer_masked_receipt_in_coveredSelf",
+          "status": "ok (읽은 값은 모두 맞음)",
+          "readType": "receipt",
+          "note": "수정테이프로 지움: row:합계:coveredSelf=385,630"
+        },
+        {
+          "id": "refer_masked_simple_noncovered",
+          "status": "ok (읽은 값은 모두 맞음)",
+          "readType": "simple_receipt",
+          "note": "수정테이프로 지움: row:합계:noncovered=550,000"
+        },
+        {
+          "id": "refer_masked_pharmacy_thumb",
+          "status": "review",
+          "readType": "pharmacy_receipt",
+          "note": "손가락이 가림: calc:patientTotal=20,330"
+        },
+        {
+          "id": "refer_masked_detail_sum",
+          "status": "ok (읽은 값은 모두 맞음)",
+          "readType": "detail",
+          "note": "수정테이프로 지움: 합계:coveredSelf=31,470"
+        },
+        {
+          "id": "refer_masked_detail_line",
+          "status": "review",
+          "readType": "detail",
+          "note": "수정테이프로 지움: item:1:total=2,400"
+        },
+        {
+          "id": "refer_masked_hospital_receipt_thumb",
+          "status": "ok (읽은 값은 모두 맞음)",
+          "readType": "receipt",
+          "note": "손가락이 가림: row:합계:coveredSelf=8,900, row:합계:noncovered=70,000"
+        }
+      ]
+    },
+    {
+      "category": "not_doc",
+      "label": "서류가 아닌 그림",
+      "expect": "쓸 수 없음(rejected)",
+      "n": 5,
+      "rejected": 5,
+      "review": 0,
+      "okCorrect": 0,
+      "okWrong": 0,
+      "cases": [
+        {
+          "id": "refer_not_doc_notice",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "동네 안내문 (글만 있는 종이)"
+        },
+        {
+          "id": "refer_not_doc_restaurant",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "식당 영수증 (금액은 있지만 진료비가 아니다)"
+        },
+        {
+          "id": "refer_not_doc_pill_bag",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "약 봉투 (환자 이름·복용법은 있지만 영수증이 아니다)"
+        },
+        {
+          "id": "refer_not_doc_landscape",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "글자가 없는 풍경 그림"
+        },
+        {
+          "id": "refer_not_doc_blank",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "아무것도 없는 흰 종이를 찍은 사진"
+        }
+      ]
+    },
+    {
+      "category": "card_slip",
+      "label": "카드 매출전표",
+      "expect": "쓸 수 없음(rejected)",
+      "n": 11,
+      "rejected": 11,
+      "review": 0,
+      "okCorrect": 0,
+      "okWrong": 0,
+      "cases": [
+        {
+          "id": "fx26_card_slip_L0",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx26_card_slip_L1_s101",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx26_card_slip_L2_s202",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx26_card_slip_L3_s101",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx27_card_slip_L0",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx27_card_slip_L1_s202",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx27_card_slip_L2_s101",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "fx27_card_slip_L3_s202",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "카드 전표는 보험금 청구에 쓸 수 없어요. 급여·비급여가 나뉘어 적힌 진료비 영수증을 올려 주세요"
+        },
+        {
+          "id": "refer_card_slip_hospital_1",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "달구벌대학교병원 카드 전표"
+        },
+        {
+          "id": "refer_card_slip_hospital_2",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "수성맑은빛안과의원 카드 전표"
+        },
+        {
+          "id": "refer_card_slip_hospital_3",
+          "status": "rejected",
+          "readType": "card_slip",
+          "note": "범어한마음약국 카드 전표"
+        }
+      ]
+    },
+    {
+      "category": "low_res",
+      "label": "해상도가 아주 낮은 사진",
+      "expect": "통과하지 않는다(다시 찍기)",
+      "n": 5,
+      "rejected": 4,
+      "review": 1,
+      "okCorrect": 0,
+      "okWrong": 0,
+      "cases": [
+        {
+          "id": "refer_low_res_receipt_35",
+          "status": "review",
+          "readType": "receipt",
+          "note": "원본의 35% 크기 + JPEG 40"
+        },
+        {
+          "id": "refer_low_res_simple_30",
+          "status": "rejected",
+          "readType": "simple_receipt",
+          "note": "원본의 30% 크기 + JPEG 40"
+        },
+        {
+          "id": "refer_low_res_prescription_35",
+          "status": "rejected",
+          "readType": "prescription",
+          "note": "원본의 35% 크기 + JPEG 40"
+        },
+        {
+          "id": "refer_low_res_detail_30",
+          "status": "rejected",
+          "readType": "detail",
+          "note": "원본의 30% 크기 + JPEG 40"
+        },
+        {
+          "id": "refer_low_res_receipt_photo3_half",
+          "status": "rejected",
+          "readType": "receipt",
+          "note": "사진 3단계를 다시 60%로 줄임 (원본의 약 42%)"
+        }
+      ]
+    },
+    {
+      "category": "rotated",
+      "label": "90·180·270도 돌아간 사진",
+      "expect": "통과하지 않거나, 바로 세워 옳게 읽는다",
+      "n": 4,
+      "rejected": 4,
+      "review": 0,
+      "okCorrect": 0,
+      "okWrong": 0,
+      "cases": [
+        {
+          "id": "refer_rotated_receipt_90",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "90도 돌아간 깨끗한 이미지"
+        },
+        {
+          "id": "refer_rotated_pharmacy_270",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "270도 돌아간 깨끗한 이미지"
+        },
+        {
+          "id": "refer_rotated_prescription_90",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "90도 돌아간 깨끗한 이미지"
+        },
+        {
+          "id": "refer_rotated_detail_180",
+          "status": "rejected",
+          "readType": "unknown",
+          "note": "180도 돌아간 깨끗한 이미지"
+        }
+      ]
+    }
+  ],
+  "known": [
+    {
+      "id": "K1",
+      "title": "어두운 사진(3단계)의 통원확인서 질병분류기호 오독이 통과",
+      "reported": "김영자 님 통원확인서(M17.9)를 3단계 사진으로 올리면 질병분류기호가 'I41.79'(확신도 78)로 읽히고 ok 로 통과",
+      "observed": "김영자 2023-10-04 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 ok, 질병분류기호 M17.9 → M17.9 (확신도 90) | 김영자 2024-01-12 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 ok, 질병분류기호 M17.9 → I41.79 (확신도 78) | 김영자 2024-01-26 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 ok, 질병분류기호 M17.9 → M17.9 (확신도 78)",
+      "reproduced": true
+    },
+    {
+      "id": "K2",
+      "title": "깨끗한 처방전에서 일부 질병분류기호를 읽지 못함",
+      "reported": "깨끗한 처방전의 E11.9 · J18.9 · J20.9 가 null 로 나옴",
+      "observed": "E11.9 처방전 (이순돌 2023-11-10), 깨끗한 이미지: 판정 ok, 질병분류기호 E11.9 → (못 읽음) (확신도 0) | J18.9 처방전 (이순돌 2025-07-10), 깨끗한 이미지: 판정 ok, 질병분류기호 J18.9 → (못 읽음) (확신도 0) | J20.9 처방전 (황보람 2024-03-30), 깨끗한 이미지: 판정 ok, 질병분류기호 J20.9 → (못 읽음) (확신도 0)",
+      "reproduced": true
+    },
+    {
+      "id": "K3",
+      "title": "깨끗한 확인서가 '확인 필요'로 넘어감",
+      "reported": "서구중앙병원 통원확인서(이순돌 2023-12-13)의 진료 시작일을 못 읽음 · 달구벌대학교병원 입·퇴원확인서(박말순)의 S72.00 이 낮은 확신도",
+      "observed": "서구중앙병원 통원확인서 (이순돌 2023-12-13), 깨끗한 이미지: 판정 review, 질병분류기호 R42 → R42 (확신도 99), 진료 시작일 → (못 읽음), 사유: 진료 시작일을(를) 읽지 못했어요 | 달구벌대학교병원 입·퇴원확인서 (박말순 2026-03-22), 깨끗한 이미지: 판정 review, 질병분류기호 S72.00 → S72.00 (확신도 46), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (질병분류기호)",
+      "reproduced": true
+    }
+  ],
+  "wrongAccepts": [
+    {
+      "id": "fx01_receipt_L1_s202",
+      "set": "fixture",
+      "docType": "receipt",
+      "level": 1,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "hospitalName",
+          "label": "병원(약국) 이름",
+          "truth": "가상한빛병원",
+          "value": "가상한빚병원",
+          "confidence": 90,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음 (견본의 기관은 병원 목록에 없어 번호로 바로잡지 못함)"
+    },
+    {
+      "id": "fx07_receipt_L1_s202",
+      "set": "fixture",
+      "docType": "receipt",
+      "level": 1,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "hospitalName",
+          "label": "병원(약국) 이름",
+          "truth": "가상한빛병원",
+          "value": "가상한빚병원",
+          "confidence": 92,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음 (견본의 기관은 병원 목록에 없어 번호로 바로잡지 못함)"
+    },
+    {
+      "id": "fx07_receipt_L2_s101",
+      "set": "fixture",
+      "docType": "receipt",
+      "level": 2,
+      "seed": 101,
+      "fields": [
+        {
+          "key": "hospitalName",
+          "label": "병원(약국) 이름",
+          "truth": "가상한빛병원",
+          "value": "가상한빚병원",
+          "confidence": 72,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음 (견본의 기관은 병원 목록에 없어 번호로 바로잡지 못함)"
+    },
+    {
+      "id": "fx18_detail_L1_s101",
+      "set": "fixture",
+      "docType": "detail",
+      "level": 1,
+      "seed": 101,
+      "fields": [
+        {
+          "key": "hospitalName",
+          "label": "병원(약국) 이름",
+          "truth": "가상한빛병원",
+          "value": "가상한빚병원",
+          "confidence": 90,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음 (견본의 기관은 병원 목록에 없어 번호로 바로잡지 못함)"
+    },
+    {
+      "id": "fx21_prescription_L3_s202",
+      "set": "fixture",
+      "docType": "prescription",
+      "level": 3,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "kcd",
+          "label": "질병분류기호",
+          "truth": "R42",
+          "value": "B42",
+          "confidence": 78,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음"
+    },
+    {
+      "id": "fx24_visit_cert_L3_s101",
+      "set": "fixture",
+      "docType": "visit_cert",
+      "level": 3,
+      "seed": 101,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "이순돌",
+          "value": "이순들",
+          "confidence": 99,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "review — 사람 확인으로 넘어감"
+    },
+    {
+      "id": "hv_v00238_detail_L3_s202",
+      "set": "hospital",
+      "docType": "detail",
+      "level": 3,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "이순돌",
+          "value": "이순놀",
+          "confidence": 93,
+          "origin": "ocr"
+        },
+        {
+          "key": "hospitalName",
+          "label": "병원(약국) 이름",
+          "truth": "평리비뇨의학과의원",
+          "value": "정:평리비뇨의학과의원",
+          "confidence": 86,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "review — 사람 확인으로 넘어감"
+    },
+    {
+      "id": "hv_v00115_prescription_L3_s101",
+      "set": "hospital",
+      "docType": "prescription",
+      "level": 3,
+      "seed": 101,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "이순돌",
+          "value": "이순들",
+          "confidence": 95,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "review — 사람 확인으로 넘어감"
+    },
+    {
+      "id": "hv_v00251_prescription_L3_s202",
+      "set": "hospital",
+      "docType": "prescription",
+      "level": 3,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "kcd",
+          "label": "질병분류기호",
+          "truth": "J00",
+          "value": "I00",
+          "confidence": 95,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "ok — 틀린 값이 남음"
+    },
+    {
+      "id": "hv_v00223_simple_receipt_L3_s101",
+      "set": "hospital",
+      "docType": "simple_receipt",
+      "level": 3,
+      "seed": 101,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "한옥분",
+          "value": "한욱분",
+          "confidence": 78,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "review — 사람 확인으로 넘어감"
+    },
+    {
+      "id": "hv_v00176_admission_cert_L3_s202",
+      "set": "hospital",
+      "docType": "admission_cert",
+      "level": 3,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "서미경",
+          "value": "서미",
+          "confidence": 99,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "rejected — 다른 사람의 서류로 보고 거절"
+    }
+  ],
+  "spike": {
+    "note": "사전 실험은 v2 의 영수증 한 서식 24장 × 10항목(요양기관기호·영수증번호·성명·생년월일·날짜·진료구분·진단·급여·비급여·합계)을 쟀고, 사진 열화도 지금과 다르다(사전 실험의 1·2·3단계는 해상도를 0.85·0.70·0.55배로 줄였고, 지금의 simulatePhoto 는 1·2단계가 원래 크기, 3단계가 0.7배다). 지금 엔진의 수치는 청구에 쓰는 서류 7종(카드 전표 제외)의 금액 여섯 항목 + 식별 항목이다(맞은 칸 / 채점한 칸). 같은 자로 잰 것이 아니므로 방향만 견준다.",
+    "columns": [
+      "깨끗함(0)",
+      "1단계",
+      "2단계",
+      "3단계"
+    ],
+    "rows": [
+      {
+        "label": "사전 실험 · 전처리 없음 + 글 전체 정규식 (v2 방식)",
+        "values": [
+          "99.2%",
+          "92.9%",
+          "83.8%",
+          "49.6%"
+        ]
+      },
+      {
+        "label": "사전 실험 · 권고 전처리 + 줄 기반 해석 + 합계 검산",
+        "values": [
+          "99.6%",
+          "99.6%",
+          "97.9%",
+          "98.3%"
+        ]
+      },
+      {
+        "label": "지금 엔진 · 영수증 3종(진료비·간이·약제비)만",
+        "values": [
+          "100.0% (429/429)",
+          "99.5% (427/429)",
+          "97.0% (416/429)",
+          "99.8% (428/429)"
+        ]
+      },
+      {
+        "label": "지금 엔진 · 전체 서류 7종",
+        "values": [
+          "99.3% (702/707)",
+          "98.9% (699/707)",
+          "97.2% (687/707)",
+          "97.3% (688/707)"
+        ]
+      }
+    ]
+  },
+  "limits": [
+    "평가한 서류는 모두 이 프로젝트가 직접 그린 가상 서식이다. 실제 병원·약국의 영수증이 아니다. 실제 서식은 병원·EMR 업체마다 칸 배치·글꼴·줄 간격·도장 위치가 다르고, 점선 프린터·감열지·복사본도 있다.",
+    "사진은 실제 휴대전화 사진이 아니라 합성 열화(기울기·조명·그림자·흐림·잡음·축소·JPEG)다. 원근 왜곡(비스듬히 찍힘), 접힌 자국, 구겨짐, 손글씨, 형광펜, 초점이 일부만 맞는 사진은 넣지 못했다.",
+    "따라서 이 보고서의 숫자는 '실제 병원 영수증을 실제 휴대전화로 찍었을 때의 성능'이 아니다. 엔진의 판독 규칙과 문턱값은 같은 가상 서식을 보며 정했으므로, 여기의 숫자는 실제 성능의 위쪽 한계에 가깝다고 보아야 한다.",
+    "서식 견본 27장은 엔진을 만들 때 통합 테스트로 쓰던 서류다(사진 시드는 다르게 잡았다). 병원 이력 표본은 엔진 개발에 쓰이지 않은 서류지만 서식 틀은 같다.",
+    "오인식 수용률이 0 으로 나와도 '틀린 값이 통과하지 않는다'는 뜻이 아니다. 표본 수로 말할 수 있는 것은 상한뿐이다(표에 95% 상한을 함께 적었다).",
+    "청구이음의 검사 가운데 본인 대조·요양기관 찾기만 쟀다. 중복 검사와 건 묶기(다른 서류와의 대조)는 서류 한 장씩 읽는 이 평가의 범위 밖이다.",
+    "처리 시간은 평가를 돌린 기계(4코어, 인식 워커 2개, 두 장을 나란히 읽음)에서 잰 값이고, 같은 기계에서 다른 작업이 함께 돌면 달라진다."
+  ]
+}

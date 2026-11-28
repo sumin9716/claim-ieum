@@ -7,7 +7,9 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "node e2e/run.mjs",
+    "eval:ocr": "node --experimental-strip-types scripts/eval-ocr.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
