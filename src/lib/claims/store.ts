@@ -134,13 +134,13 @@ const toDoc = (r: RawDoc): DocRow => ({
 });
 
 export const docsOfUser = (userId: string): DocRow[] =>
-  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE userId = ? ORDER BY createdAt, id`, userId).map(toDoc);
+  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE userId = ? ORDER BY createdAt, rowid`, userId).map(toDoc);
 
 export const docsOfCase = (caseId: string): DocRow[] =>
-  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE caseId = ? ORDER BY createdAt, id`, caseId).map(toDoc);
+  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE caseId = ? ORDER BY createdAt, rowid`, caseId).map(toDoc);
 
 export const docsOfClaim = (claimId: string): DocRow[] =>
-  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE claimId = ? ORDER BY createdAt, id`, claimId).map(toDoc);
+  all<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE claimId = ? ORDER BY createdAt, rowid`, claimId).map(toDoc);
 
 export function getDoc(id: string, userId: string): DocRow | undefined {
   const r = id ? get<RawDoc>(`SELECT ${DOC_COLS} FROM ci_docs WHERE id = ? AND userId = ?`, String(id), userId) : undefined;
@@ -219,7 +219,7 @@ const toClaim = (r: RawClaim): ClaimRow => ({
 });
 
 export const claimsOfUser = (userId: string): ClaimRow[] =>
-  all<RawClaim>("SELECT * FROM ci_claims WHERE userId = ? ORDER BY createdAt DESC, id DESC", userId).map(toClaim);
+  all<RawClaim>("SELECT * FROM ci_claims WHERE userId = ? ORDER BY createdAt DESC, rowid DESC", userId).map(toClaim);
 
 export function getClaimRow(id: string, userId?: string): ClaimRow | undefined {
   if (!id) return undefined;
