@@ -1,0 +1,385 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "@/components/client";
+import { Speak } from "@/components/Speak";
+import { daysLeftText, koDate, won } from "@/lib/format";
+import type { VisitKind } from "@/lib/types";
+import { Box, FlowSteps, NoBreak } from "./Parts";
+import { KIND, josa, rangeText } from "./text";
+
+/** 고르기 목록의 한 건 — 서버가 본체의 CaseView 에서 화면에 필요한 것만 추려 준다 */
+export interface PickCase {
+  id: string;
+  hospitalName: string;
+  date: string;
+  endDate: string;
+  kind: VisitKind;
+  route: "s24" | "paper";
+  paid: number;
+  low: number;
+  high: number;
+  exact: boolean;
+  daysLeft: number;
+  urgent: boolean;
+  /** 지금 청구서에 담을 수 있는가 */
+  selectable: boolean;
+  /** 담을 수 없는 까닭 한 줄 */
+  why: string | null;
+  /** 모자란 서류 이름 */
+  missing: string[];
+  /** 병원이 보내 줄 서류 이름 (영수증·세부내역서·처방전) */
+  s24Docs: string;
+  /** 이미 올려 둔 서류 장수와 이름 */
+  uploaded: number;
+  uploadedNames: string;
+  /** 지금 병원 전산이 응답하지 않는다 — 준비는 되지만 보내기는 나중에 */
+  offline: boolean;
+  /** 같은 날 묶음(진료 + 약국)의 다른 건 */
+  mates: string[];
+}
+
+interface Props {
+  cases: PickCase[];
+  preselected: string[];
+  owner: { name: string; account: string; product: string | null };
+  viewer: { isOwner: boolean; canDraft: boolean; name: string; relation: string | null };
+}
+
+interface DraftAnswer {
+  ok: boolean;
+  claim?: { id: string };
+  error?: string;
+  missing?: { caseId: string; hospitalName: string; date: string; docs: { label: string }[] }[];
+}
+
+const period = (c: Pick<PickCase, "date" | "endDate">) => (c.endDate && c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date));
+
+/** 이 건의 서류가 어떻게 가는지 한 문장으로 */
+function howSent(c: PickCase): string {
+  if (c.route === "s24") {
+    const extra = c.uploaded > 0 ? ` 올리신 ${c.uploadedNames} ${c.uploaded}장도 함께 보내요.` : "";
+    const docs = c.s24Docs || "영수증";
+    return `${c.hospitalName}에서 ${docs}${josa(docs, "을", "를")} 실손24를 거쳐 우체국보험으로 직접 보내요. ‘보내기’를 누르는 그 순간에만 보내요.${extra}`;
+  }
+  return `올리신 서류 ${c.uploaded}장(${c.uploadedNames})을 함께 보내요.`;
+}
+
+export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
+  const router = useRouter();
+  const ready = useMemo(() => cases.filter((c) => c.selectable), [cases]);
+  const notYet = useMemo(() => cases.filter((c) => !c.selectable), [cases]);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(preselected.filter((id) => ready.some((c) => c.id === id))));
+  const [step, setStep] = useState<1 | 2>(1);
+  const [agreeSend, setAgreeSend] = useState(false);
+  const [agreeInfo, setAgreeInfo] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [missing, setMissing] = useState<DraftAnswer["missing"]>([]);
+  const top = useRef<HTMLHeadingElement>(null);
+  const shown = useRef<1 | 2>(1);
+
+  // 단계가 바뀌면 맨 위 제목으로 옮겨 준다 (화면 낭독기와 키보드 사용자가 길을 잃지 않게)
+  useEffect(() => {
+    if (shown.current === step) return;
+    shown.current = step;
+    window.scrollTo({ top: 0 });
+    top.current?.focus({ preventScroll: true });
+  }, [step]);
+
+  const chosen = ready.filter((c) => picked.has(c.id));
+  const low = chosen.reduce((s, c) => s + c.low, 0);
+  const high = chosen.reduce((s, c) => s + c.high, 0);
+  const exact = chosen.length > 0 && chosen.every((c) => c.exact);
+  const hasS24 = chosen.some((c) => c.route === "s24");
+  const anyOffline = chosen.some((c) => c.offline);
+  // 같은 날 다녀온 약국·병원이 있는데 하나만 골랐을 때 알려 준다 — 함께 내면 내가 내는 몫을 한 번만 뺀다
+  const mateHint = chosen
+    .flatMap((c) => c.mates.map((id) => ready.find((m) => m.id === id && !picked.has(id))))
+    .find((m) => !!m);
+
+  const toggle = (id: string) => {
+    setPicked((old) => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setErr("");
+  };
+
+  async function make() {
+    if (viewer.isOwner && ((hasS24 && !agreeSend) || !agreeInfo)) {
+      setErr("동의 칸에 모두 표시해 주세요. 네모 칸을 누르면 표시돼요.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    setMissing([]);
+    try {
+      const r = await api<DraftAnswer>("/api/claims", "POST", { caseIds: chosen.map((c) => c.id) });
+      if (!r.ok || !r.claim) {
+        setErr(r.error ?? "청구서를 만들지 못했어요.");
+        setMissing(r.missing ?? []);
+        setBusy(false);
+        return;
+      }
+      router.push(`/claim/${r.claim.id}?${viewer.isOwner ? "agreed=1" : "made=1"}`);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const who = viewer.isOwner ? "" : `${owner.name} 님의 `;
+  const sumText = chosen.length ? rangeText(low, high) : "0원";
+
+  // ───────────────────────── ① 진료 고르기 ─────────────────────────
+  if (step === 1) {
+    return (
+      <>
+        <FlowSteps now={1} />
+        <h1 ref={top} tabIndex={-1} className="f-top">{viewer.isOwner ? "어떤 진료를 청구할까요?" : `${owner.name} 님의 청구서 준비`}</h1>
+
+        {!viewer.canDraft && (
+          <Box kind="warn" title="지금은 보기만 할 수 있어요">
+            <p>{owner.name} 님이 ‘보기만’ 허락하셔서, 청구서를 대신 준비할 수는 없어요.</p>
+            <p>준비까지 도와드리려면 {owner.name} 님께 ‘청구서 준비까지’ 허락해 달라고 말씀드려 주세요. 가족 화면에서 연결을 끊고 다시 요청하면 권한을 바꿀 수 있어요.</p>
+            <p><Link className="f-link" href="/family">가족 화면에서 권한 보기</Link></p>
+          </Box>
+        )}
+
+        {ready.length > 0 ? (
+          <p className="lead">
+            {viewer.canDraft
+              ? <>지금 바로 보낼 수 있는 진료가 <strong>{ready.length}건</strong> 있어요. 청구할 진료의 네모 칸에 표시해 주세요.</>
+              : <>지금 바로 보낼 수 있는 진료가 <strong>{ready.length}건</strong> 있어요.</>}
+          </p>
+        ) : (
+          <Box kind="info" title="지금 바로 보낼 수 있는 진료가 없어요">
+            <p>{viewer.canDraft ? "아래 진료는 서류가 더 있어야 보낼 수 있어요. 진료를 눌러 서류를 올려 주세요." : "아래 진료는 서류가 더 있어야 보낼 수 있어요."}</p>
+          </Box>
+        )}
+
+        {viewer.canDraft && ready.length > 1 && (
+          <div className="row" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="btn ghost small" onClick={() => setPicked(new Set(ready.map((c) => c.id)))}>모두 고르기</button>
+            <button type="button" className="btn ghost small" onClick={() => setPicked(new Set())}>모두 빼기</button>
+          </div>
+        )}
+
+        <ul className="list">
+          {ready.map((c) => (
+            <li key={c.id}>
+              <label className={`f-pick${viewer.canDraft ? "" : " readonly"}`}>
+                {viewer.canDraft
+                  ? <input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c.id)} />
+                  : <span className="f-mark" aria-hidden>·</span>}
+                <div>
+                  <div className="f-head">
+                    <span className="f-title">{c.hospitalName}</span>
+                    <span className="tag f-grey">{KIND[c.kind]}</span>
+                  </div>
+                  <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
+                  <p>예상 보험금 <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+                  <div className="f-tags">
+                    {c.route === "s24"
+                      ? <span className="tag">🏥 병원이 서류를 바로 보내요</span>
+                      : <span className="tag f-blue">📷 올린 서류 {c.uploaded}장으로 보내요</span>}
+                    {c.urgent && <span className="tag red">⏰ 청구 기한 {daysLeftText(c.daysLeft)}</span>}
+                  </div>
+                  {c.offline && <p className="notice">⚠️ 지금은 이 병원 전산이 쉬고 있어요. 청구서 준비는 할 수 있지만, 보내기는 병원이 문을 연 시간에 돼요.</p>}
+                </div>
+              </label>
+            </li>
+          ))}
+        </ul>
+
+        {mateHint && (
+          <Box kind="info" icon="💡" title="같은 날 다녀온 곳을 함께 고르면 더 받아요">
+            <p>{mateHint.hospitalName}({koDate(mateHint.date)})도 함께 청구하면 ‘내가 내는 몫’을 한 번만 빼요.</p>
+            <button type="button" className="btn secondary small" onClick={() => toggle(mateHint.id)}>함께 고르기</button>
+          </Box>
+        )}
+
+        {notYet.length > 0 && (
+          <section aria-label="아직 보낼 수 없는 진료">
+            <h2 className="f-h2">아직 보낼 수 없는 진료 {notYet.length}건</h2>
+            <p className="f-sub">{viewer.canDraft ? "서류가 모자라서 지금은 고를 수 없어요. 눌러서 서류를 올리면 고를 수 있게 돼요." : "서류가 모자라서 아직 청구할 수 없는 진료예요. 눌러서 무엇이 필요한지 볼 수 있어요."}</p>
+            <ul className="list">
+              {notYet.slice(0, 3).map((c) => <NotYet key={c.id} c={c} canDraft={viewer.canDraft} />)}
+            </ul>
+            {notYet.length > 3 && (
+              <details>
+                <summary>나머지 {notYet.length - 3}건 더 보기</summary>
+                <ul className="list">
+                  {notYet.slice(3).map((c) => <NotYet key={c.id} c={c} canDraft={viewer.canDraft} />)}
+                </ul>
+              </details>
+            )}
+          </section>
+        )}
+
+        {viewer.canDraft ? (
+          <div className="f-bar" role="region" aria-label="고른 진료 합계">
+            <div className="f-line" aria-live="polite">
+              <span>고른 진료 <strong>{chosen.length}건</strong></span>
+              <span>{exact ? "예상 보험금" : "예상 보험금(어림)"} <strong className="money">{sumText}</strong></span>
+            </div>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                if (!chosen.length) { setErr("청구할 진료를 하나 이상 골라 주세요."); return; }
+                setErr("");
+                setStep(2);
+              }}
+            >
+              다음: 내용 확인하기
+            </button>
+            {err && <p className="error" role="alert">{err}</p>}
+          </div>
+        ) : (
+          <Box kind="plain" icon="🔒" title="청구서 준비는 할 수 없어요">
+            <p>‘보기만’ 허락받은 상태예요. 내용은 언제든 볼 수 있어요.</p>
+          </Box>
+        )}
+        {viewer.canDraft && chosen.length > 0 && !exact && (
+          <p className="f-sub">※ 서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 영수증을 읽으면 정확해져요.</p>
+        )}
+      </>
+    );
+  }
+
+  // ───────────────────────── ② 내용 확인 ─────────────────────────
+  const speakText = [
+    `${who}청구할 진료는 ${chosen.length}건이에요.`,
+    ...chosen.map((c) => `${c.hospitalName}, ${koDate(c.date)}, 낸 돈 ${won(c.paid)}.`),
+    `예상 보험금은 ${sumText}이에요. 심사 결과에 따라 달라질 수 있어요.`,
+    `보험금은 ${owner.name} 님 본인 이름의 계좌로만 들어와요.`,
+    viewer.isOwner ? "맞으면 동의 칸에 표시하고 아래 단추를 눌러 주세요." : `준비를 끝내면 ${owner.name} 님께 알림이 가요. 마지막 보내기는 ${owner.name} 님이 직접 눌러요.`,
+  ].join(" ");
+
+  return (
+    <>
+      <FlowSteps now={2} />
+      <div className="f-head">
+        <h1 ref={top} tabIndex={-1} className="f-top">보낼 내용을 확인해 주세요</h1>
+        <Speak text={speakText} label="소리로 듣기" />
+      </div>
+
+      <h2 className="f-h2">청구할 진료 {chosen.length}건</h2>
+      <ul className="list">
+        {chosen.map((c) => (
+          <li key={c.id} className="card">
+            <div className="f-head">
+              <span className="f-title">{c.hospitalName}</span>
+              <span className="tag f-grey">{KIND[c.kind]}</span>
+            </div>
+            <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
+            <p>예상 보험금 <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+            <Box kind={c.route === "s24" ? "info" : "plain"} icon={c.route === "s24" ? "🏥" : "📷"} title="서류는 이렇게 가요">
+              <p>{howSent(c)}</p>
+            </Box>
+            {c.offline && <p className="notice">⚠️ 지금은 이 병원 전산이 쉬고 있어요. 보내기는 병원이 문을 연 시간에 해 주세요.</p>}
+          </li>
+        ))}
+      </ul>
+
+      <section className="card" aria-label="예상 보험금">
+        <p className="f-strong">{exact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
+        <p className="f-amount big">{sumText}</p>
+        <p className="f-sub">
+          {exact
+            ? "서류를 읽고 계산한 금액이에요."
+            : "아직 서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 보낸 뒤 병원 서류를 읽으면 정확해져요."}
+          {" "}실제 보험금은 우체국보험의 심사 결과에 따라 달라질 수 있어요.
+        </p>
+      </section>
+
+      <section className="card" aria-label="보험금 받는 계좌와 보험">
+        <dl className="f-kv">
+          <dt>받는 계좌</dt><dd><NoBreak text={owner.account} /></dd>
+          <dt>받는 분</dt><dd>{owner.name} 님 (본인)</dd>
+          {owner.product && <><dt>보험</dt><dd>{owner.product}</dd></>}
+        </dl>
+        <p className="f-sub">🔒 보험금은 {owner.name} 님 본인 이름의 계좌로만 들어와요. 가족 계좌나 다른 계좌로는 바꿀 수 없어요. (실손24의 가족 청구와 같은 규칙이에요)</p>
+      </section>
+
+      {viewer.isOwner ? (
+        <fieldset className="card f-consent">
+          <legend className="f-strong">보내기 전에 동의해 주세요</legend>
+          {hasS24 && (
+            <label className="check">
+              <input type="checkbox" checked={agreeSend} onChange={(e) => { setAgreeSend(e.target.checked); setErr(""); }} />
+              <span>병원이 내 진료 서류(영수증·세부내역서·처방전)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요.</span>
+            </label>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={agreeInfo} onChange={(e) => { setAgreeInfo(e.target.checked); setErr(""); }} />
+            <span>보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요.</span>
+          </label>
+          <p className="f-sub">{hasS24 ? "실손24는 서류를 전달만 하고 내용을 보관하지 않아요. 고른 진료의 서류만 가요." : "고른 진료에 올리신 서류만 가요."}</p>
+        </fieldset>
+      ) : (
+        <Box kind="info" icon="✍️" title={`동의와 보내기는 ${owner.name} 님이 직접 해요`}>
+          <p>{viewer.name} 님은 청구서를 준비해 두는 데까지 할 수 있어요. 준비를 끝내면 {owner.name} 님 휴대전화로 알림이 가요.</p>
+        </Box>
+      )}
+
+      {anyOffline && (
+        <Box kind="warn" title="쉬고 있는 병원이 들어 있어요">
+          <p>병원 전산이 쉬는 동안에는 보내기가 안 돼요. 청구서는 만들어 두고, 병원이 문을 연 시간에 보내 주세요.</p>
+        </Box>
+      )}
+
+      {err && (
+        <Box kind="bad" role="alert" title={err}>
+          {missing && missing.length > 0 && (
+            <ul className="plain">
+              {missing.map((m) => (
+                <li key={m.caseId}>
+                  {m.hospitalName} {koDate(m.date)}: {m.docs.map((d) => d.label).join(", ")}{" "}
+                  <Link className="f-link" href={`/gaps/${m.caseId}`}>서류 올리러 가기</Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Box>
+      )}
+
+      <div className="f-actions">
+        <button type="button" className="btn primary" disabled={busy} onClick={make}>
+          {busy ? <><span className="f-spin" aria-hidden /> 청구서를 만들고 있어요…</> : viewer.isOwner ? "다음: 보내기 화면으로" : "청구서 준비 끝내기"}
+        </button>
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); setStep(1); }}>← 진료 다시 고르기</button>
+      </div>
+      <p className="f-sub">{viewer.isOwner ? "아직 보내지는 않아요. 다음 화면에서 ‘보내기’를 눌러야 접수돼요." : `아직 접수되지 않아요. ${owner.name} 님이 ‘보내기’를 눌러야 접수돼요.`}</p>
+    </>
+  );
+}
+
+function NotYet({ c, canDraft }: { c: PickCase; canDraft: boolean }) {
+  return (
+    <li>
+      <div className="f-pick off">
+        <span className="f-mark" aria-hidden>✕</span>
+        <div>
+          <div className="f-head">
+            <span className="f-title">{c.hospitalName}</span>
+            <span className="tag f-grey">{KIND[c.kind]}</span>
+          </div>
+          <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)} · 예상 {rangeText(c.low, c.high)}</p>
+          <p><strong>{canDraft ? "고를 수 없는 까닭" : "아직 청구할 수 없는 까닭"}:</strong> {c.why}</p>
+          {c.missing.length > 0 && <p>모자란 서류: <strong>{c.missing.join(", ")}</strong></p>}
+          {c.urgent && <div className="f-tags"><span className="tag red">⏰ 청구 기한 {daysLeftText(c.daysLeft)}</span></div>}
+          <Link className="btn secondary small" href={`/gaps/${c.id}`} style={{ marginTop: 8 }}>
+            {canDraft && c.missing.length > 0 ? "서류 올리러 가기" : "이 진료 자세히 보기"}
+          </Link>
+        </div>
+      </div>
+    </li>
+  );
+}

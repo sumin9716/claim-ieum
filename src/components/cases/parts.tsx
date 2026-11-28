@@ -1,0 +1,81 @@
+/**
+ * 받을 돈 화면들이 함께 쓰는 작은 표시 부품 (상태 없음 — 서버·클라이언트 어디서나 쓴다).
+ */
+import type { ReactNode } from "react";
+import { won } from "@/lib/format";
+import type { Estimate } from "@/lib/types";
+import { ddayLabel, ddayWords, estimateText, selfShareText, type RouteInfo } from "./text";
+
+/** 기한 표시. 임박은 색과 함께 시계 그림·글자로도 알린다 */
+export function Dday({ daysLeft, urgent }: { daysLeft: number; urgent: boolean }) {
+  return (
+    <span className={`dday${urgent ? " urgent" : ""}`}>
+      {urgent && <span aria-hidden>⏰ </span>}
+      <span aria-hidden>{ddayLabel(daysLeft)}</span>
+      <span className="sr">청구 기한 {ddayWords(daysLeft)}{urgent ? " — 서둘러야 해요" : ""}</span>
+    </span>
+  );
+}
+
+/** 서류를 구하는 길 한 줄 */
+export function RouteLine({ route, withWhy = true }: { route: RouteInfo; withWhy?: boolean }) {
+  return (
+    <p className={`route ${route.tone}`}>
+      <span className="route-label"><span aria-hidden>{route.icon}</span> {route.label}</span>
+      {withWhy && <span className="route-why">{route.why}</span>}
+    </p>
+  );
+}
+
+/**
+ * 예상 보험금의 계산 과정. 한 줄 식(낸 돈 − 내가 내는 몫 = 받을 돈)을 먼저 보여 주고,
+ * 본체가 준 계산 줄(estimate.lines)과 주의 문구(notes)는 펼쳐서 본다.
+ */
+export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRead = false, third = false }: {
+  /** 가족이 어르신 화면에서 보고 있는가 ('내가 내는 몫' → '본인이 내는 몫') */
+  third?: boolean;
+  paid: number; estimate: Estimate; planLabel: string | null; extra?: ReactNode; open?: boolean;
+  /** 영수증은 이미 읽었는가 (그래도 어림이면 세부내역서 같은 다른 서류가 모자란 것이다) */
+  receiptRead?: boolean;
+}) {
+  const last = estimate.lines.length - 1;
+  const share = third ? "본인이 내는 몫" : "내가 내는 몫";
+  return (
+    <div className="calc">
+      <p className="calc-eq" aria-label={`낸 돈 ${won(paid)}에서 ${share} ${selfShareText(paid, estimate)}을 빼면 받을 돈은 ${estimateText(estimate)}`}>
+        <span><small>낸 돈</small>{won(paid)}</span>
+        <b aria-hidden>−</b>
+        <span><small>{share}</small>{selfShareText(paid, estimate)}</span>
+        <b aria-hidden>=</b>
+        <span className="res"><small>받을 돈</small>{estimateText(estimate)}</span>
+      </p>
+      <p className="muted">
+        &lsquo;{share}&rsquo;은 보험이 있어도 가입자가 직접 내기로 약속한 돈(자기부담금)이에요.
+        {!estimate.exact && (receiptRead
+          ? " 영수증은 읽었지만 다른 서류가 모자라 아직 어림한 금액이에요. 필요한 서류를 모두 읽으면 정확해져요."
+          : " 영수증을 읽기 전이라 어림한 금액이고, 서류를 읽으면 정확해져요.")}
+      </p>
+      <details open={open}>
+        <summary>계산 펼쳐 보기</summary>
+        <table className="calc-lines">
+          <tbody>
+            {estimate.lines.map((l, i) => (
+              <tr key={`${l.label}-${i}`} className={i === last ? "total" : undefined}>
+                <th scope="row">{l.label}</th>
+                {/* 마지막 줄(예상 보험금)은 범위일 수 있다 */}
+                <td>{i === last && !estimate.exact ? estimateText(estimate) : l.amount < 0 ? `−${won(-l.amount)}` : won(l.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {planLabel && <p className="muted">적용한 약관: {planLabel}</p>}
+        {extra}
+        {estimate.notes.length > 0 && (
+          <ul className="notes">
+            {estimate.notes.map((n) => <li key={n}>{n}</li>)}
+          </ul>
+        )}
+      </details>
+    </div>
+  );
+}

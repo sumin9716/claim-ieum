@@ -1,0 +1,238 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Speak } from "@/components/Speak";
+import { Finder } from "@/components/cases/Finder";
+import { Dday } from "@/components/cases/parts";
+import { KIND_LABEL, estimateText, rangeShort, rangeWon } from "@/components/cases/text";
+import { casesOf, claimsOf, summaryFor } from "@/lib/claims";
+import { policiesOf } from "@/lib/core";
+import { koDate } from "@/lib/format";
+import { RIDER_KEYS, RIDER_LABEL, planSpec } from "@/lib/rules";
+import { requireCtx } from "@/lib/session";
+import type { Policy } from "@/lib/types";
+
+function PolicyCard({ policy, third, premium }: { policy: Policy; third: boolean; premium: string | null }) {
+  const spec = planSpec(policy);
+  const riders = spec.plan === "gen3" || spec.plan === "gen4";
+  const has: Record<string, number> = { manual: policy.riderManual, injection: policy.riderInjection, mri: policy.riderMri };
+  return (
+    <section className="card" aria-labelledby="policy-h">
+      <h2 id="policy-h" className="flat">{third ? "가입한 보험" : "내 보험"}</h2>
+      <p><strong>{policy.product}</strong></p>
+      <dl className="fields">
+        <dt>가입한 날</dt><dd>{koDate(policy.startDate)}</dd>
+        <dt>상태</dt><dd>{policy.status === "active" ? "✓ 유지 중" : `해지됨${policy.endDate ? ` (${koDate(policy.endDate)})` : ""}`}</dd>
+      </dl>
+      <p>{spec.label}</p>
+      <p className="muted">내가 내는 몫(자기부담금): {spec.selfPay}</p>
+      {riders && (
+        <ul className="plain">
+          {RIDER_KEYS.map((k) => (
+            <li key={k}>{has[k] ? "✓" : "✕"} {RIDER_LABEL[k]} 특약 — {has[k] ? "가입했어요" : "가입하지 않았어요 (보험금이 나오지 않아요)"}</li>
+          ))}
+        </ul>
+      )}
+      {spec.plan === "gen4" && (
+        <p className="notice">
+          {premium ?? "4세대 실손은 최근 1년 동안 받은 비급여(건강보험이 안 되는 진료) 보험금이 100만원을 넘으면, 다음 갱신 때 비급여 특약 보험료가 오를 수 있어요."}
+        </p>
+      )}
+      {spec.notes.length > 0 && (
+        <details>
+          <summary>이 보험에서 알아 둘 점</summary>
+          <ul className="notes">{spec.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+          <p className="muted">약관을 단순하게 옮긴 모의 규칙이에요. 실제 보험금은 약관과 심사 결과에 따라 달라져요.</p>
+        </details>
+      )}
+    </section>
+  );
+}
+
+export default async function Home() {
+  const ctx = await requireCtx();
+  const s = ctx.subject;
+  if (s.role !== "senior") redirect("/family");
+  const third = !!ctx.delegation;
+  const policies = policiesOf(s.id);
+  const policy = policies.find((p) => p.status === "active") ?? policies[0];
+
+  // ── 아직 한 번도 찾지 않았다: 서비스 소개와 동의 ──
+  if (!s.linked) {
+    const say = third
+      ? `${s.name} 님은 아직 조회에 동의하지 않았어요. ${s.name} 님 본인이 동의해야 놓친 보험금을 찾을 수 있어요.`
+      : `${s.name} 님, 안녕하세요. 병원에 다녀오고도 청구하지 않은 보험금이 있는지 찾아 드릴게요. 세 가지 조회에 동의하고 놓친 보험금 찾기 단추를 눌러 주세요.`;
+    return (
+      <>
+        <div className="row between">
+          <h1>{third ? `${s.name} 님의 보험금` : `${s.name} 님, 안녕하세요`}</h1>
+          <Speak text={say} />
+        </div>
+        <p className="where">우체국보험 앱(모의) 안의 청구이음이에요.</p>
+        <ol className="intro">
+          <li><span aria-hidden>🔍</span><span>병원·약국에 다녀온 기록을 모아 <strong>아직 청구하지 않은 보험금</strong>을 찾아요.</span></li>
+          <li><span aria-hidden>📄</span><span>필요한 서류는 병원이 바로 보내 주거나, <strong>사진을 찍어 올리면</strong> 읽어 드려요.</span></li>
+          <li><span aria-hidden>✉️</span><span>청구서를 만들어 드리고, <strong>마지막 보내기는 본인이</strong> 눌러요.</span></li>
+        </ol>
+        <Finder
+          mode="first" name={s.name} third={third}
+          blocked={third ? `처음 조회 동의는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님이 본인 화면에서 동의하면 여기서도 함께 볼 수 있어요.` : null}
+        />
+        <p className="muted small-print">
+          금융위원회가 2027년 1분기에 도입하겠다고 발표한 &lsquo;미청구 보험금 찾기&rsquo;와 같은 방식(카드 결제 + 진료내역 − 이미 청구한 건)을 흉내 낸 모의 화면이에요.
+        </p>
+        {policy && <PolicyCard policy={policy} third={third} premium={null} />}
+      </>
+    );
+  }
+
+  // ── 찾은 뒤 ──
+  const cases = casesOf(s.id);
+  const sum = summaryFor(s.id)!;
+  const open = cases.filter((c) => c.open);
+  const waiting = claimsOf(s.id).filter((c) => c.waitingForOwner);
+  const urgent = open.filter((c) => c.urgent).sort((a, b) => a.daysLeft - b.daysLeft);
+  const first = urgent[0];
+  const offline = [...new Set(open.filter((c) => c.s24Now === "HOSPITAL_OFFLINE" || c.blocked === "HOSPITAL_OFFLINE").map((c) => c.hospitalName))];
+  const premium = open.map((c) => c.premium?.message).find((m) => !!m) ?? null;
+  const whose = third ? `${s.name} 님이 ` : "";
+  const amount = rangeWon(sum.low, sum.high);
+  const needWork = sum.needDocs + sum.review;
+
+  const say = sum.open
+    ? `${whose}받을 수 있는 돈은 ${amount}, 모두 ${sum.open}건이에요.`
+      + (first ? ` 그중 ${first.hospitalName} 진료는 청구 기한이 ${first.daysLeft}일 남았어요.` : "")
+      + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
+      + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
+    : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.`;
+
+  // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건
+  let next: { href: string; label: string; hint: string } | null = null;
+  if (waiting.length && ctx.canSend) {
+    next = {
+      href: `/claim/${waiting[0].id}`, label: "준비된 청구서 보내기",
+      hint: `${waiting[0].draftedByOther ? `${waiting[0].draftedByName} 님이 ` : ""}청구서를 준비해 두었어요. 확인하고 보내기만 누르면 돼요.`,
+    };
+  } else if (first) {
+    next = {
+      href: `/gaps/${first.id}`, label: "기한이 가까운 것부터 하기",
+      hint: `${first.hospitalName} 진료는 ${first.daysLeft}일 뒤면 청구할 수 없어요.`,
+    };
+  } else if (sum.sendable > 0) {
+    next = { href: "/gaps?f=send", label: `바로 보낼 수 있는 ${sum.sendable}건 보기`, hint: "병원이 서류를 직접 보내 줘서, 청구서만 만들면 돼요." };
+  } else if (needWork > 0) {
+    next = { href: "/gaps?f=docs", label: `서류가 필요한 ${needWork}건 보기`, hint: "병원에서 서류를 받아 사진으로 올리면 돼요." };
+  }
+
+  return (
+    <>
+      <div className="row between">
+        <h1>{s.name} 님</h1>
+        <Speak text={say} />
+      </div>
+
+      {sum.open > 0 ? (
+        <section className="card hero" aria-label="받을 수 있는 돈">
+          <p>{third ? `${s.name} 님이 받을 수 있는 돈` : "받을 수 있는 돈"}</p>
+          <p className="amount">{rangeShort(sum.low, sum.high)}</p>
+          {sum.low !== sum.high && <p>{amount}</p>}
+          <p>청구하지 않은 진료 <strong>{sum.open}건</strong></p>
+          {!sum.exact && <p className="hero-note">서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.</p>}
+        </section>
+      ) : (
+        <section className="card center">
+          <p className="big ok">✓ 놓친 보험금이 없어요</p>
+          <p className="muted">병원에 다녀온 뒤 &lsquo;다시 찾기&rsquo;를 누르면 또 살펴봐요.</p>
+        </section>
+      )}
+
+      {next && (
+        <section className="next" aria-label="다음 할 일">
+          <p className="next-hint"><strong>다음 할 일</strong> — {next.hint}</p>
+          <Link className="btn primary" href={next.href}>{next.label}</Link>
+        </section>
+      )}
+
+      {urgent.length > 0 && (
+        <section className="card urgent" aria-labelledby="urgent-h">
+          <h2 id="urgent-h" className="flat">⏰ 기한이 얼마 남지 않았어요</h2>
+          <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요.</p>
+          <ul className="list tight">
+            {urgent.slice(0, 3).map((c) => (
+              <li key={c.id}>
+                <Link href={`/gaps/${c.id}`} className="urgent-row">
+                  <span className="row between"><strong>{c.hospitalName}</strong><Dday daysLeft={c.daysLeft} urgent /></span>
+                  <span className="muted">{koDate(c.date)} · {KIND_LABEL[c.kind]}</span>
+                  <span>예상 보험금 <strong className="money">{estimateText(c.estimate)}</strong></span>
+                  <span>{koDate(c.deadline)}까지 — <strong>{c.daysLeft}일 남음</strong></span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {urgent.length > 3 && <Link href="/gaps?f=urgent" className="btn ghost">기한이 가까운 {urgent.length}건 모두 보기</Link>}
+        </section>
+      )}
+
+      {waiting.length > 0 && (
+        <section className="card" aria-labelledby="wait-h">
+          <h2 id="wait-h" className="flat">✉️ 보내기를 기다리는 청구서 {waiting.length}건</h2>
+          <ul className="list tight">
+            {waiting.map((cl) => (
+              <li key={cl.id}>
+                <Link href={`/claim/${cl.id}`} className="linkrow">
+                  <span>
+                    <strong>{cl.cases.length > 1 ? `${cl.cases[0].hospitalName} 등 ${cl.cases.length}건` : cl.cases[0]?.hospitalName ?? "청구서"}</strong>
+                    <br /><span className="muted">{cl.draftedByName} 님이 준비 · {rangeWon(cl.estLow, cl.estHigh)}</span>
+                  </span>
+                  <span aria-hidden>›</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="muted">
+            {ctx.canSend ? "내용을 확인하고 '보내기'를 누르면 접수돼요." : `마지막 보내기는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님께 알려 주세요.`}
+          </p>
+        </section>
+      )}
+
+      {sum.open > 0 && (
+        <div className="tiles">
+          <Link href="/gaps?f=send" className="tile">
+            <span className="tile-n">{sum.sendable}<small>건</small></span>
+            <span className="tile-t"><span aria-hidden>⚡</span> 바로 보낼 수 있어요</span>
+            <span className="muted">병원이 서류를 보내 줘요</span>
+          </Link>
+          <Link href="/gaps?f=docs" className="tile">
+            <span className="tile-n">{needWork}<small>건</small></span>
+            <span className="tile-t"><span aria-hidden>📷</span> 서류가 필요해요</span>
+            <span className="muted">{sum.review > 0 ? `그중 ${sum.review}건은 읽은 값 확인` : "사진을 올리면 읽어 드려요"}</span>
+          </Link>
+        </div>
+      )}
+
+      {offline.length > 0 && (
+        <p className="notice" role="note">
+          <strong>⚠ 지금 응답하지 않는 병원이 있어요:</strong> {offline.join(", ")}. 병원 운영시간에 &lsquo;다시 찾기&rsquo;를 누르면 서류를 바로 보낼 수 있어요.
+        </p>
+      )}
+
+      <section className="card" aria-labelledby="sync-h">
+        <h2 id="sync-h" className="flat">병원에 또 다녀오셨나요?</h2>
+        <p className="muted">
+          마지막으로 찾은 때: {sum.lastSyncAt ? new Date(sum.lastSyncAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "long", timeStyle: "short" }) : "-"}
+        </p>
+        <Finder mode="again" name={s.name} third={third} blocked={null} />
+      </section>
+
+      <Link href="/upload" className="card linkcard">📷 목록에 없는 진료가 있나요? 영수증 사진 올리기 ›</Link>
+      {!third && <Link href="/assistant" className="card linkcard">💬 궁금한 것은 도우미에게 물어보세요 ›</Link>}
+
+      {policy && <PolicyCard policy={policy} third={third} premium={premium} />}
+      {sum.skipped > 0 && (
+        <p className="muted">
+          청구 대상이 아닌 진료 {sum.skipped}건(이미 청구했거나 내가 내는 몫보다 적은 진료 등)은 <Link href="/gaps#skipped">받을 돈 목록 아래</Link>에서 사유와 함께 볼 수 있어요.
+        </p>
+      )}
+      <p className="muted small-print">우체국보험 앱(모의) 안의 청구이음 · 금액은 모의 산식으로 계산한 예상이며 실제 지급액은 약관과 심사에 따라 달라져요.</p>
+    </>
+  );
+}

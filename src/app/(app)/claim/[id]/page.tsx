@@ -1,0 +1,236 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { ActionButton } from "@/components/Actions";
+import { Speak } from "@/components/Speak";
+import { Box, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
+import { SendPanel } from "@/components/flow/SendPanel";
+import { KIND, docNames, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
+import { casesOf, claimView, type CaseView, type ClaimView } from "@/lib/claims";
+import { AppError, helpersOf, policiesOf } from "@/lib/core";
+import { koDate, won } from "@/lib/format";
+import { requireCtx } from "@/lib/session";
+import "../../../flow.css";
+
+type Search = { made?: string; agreed?: string; removed?: string };
+
+/** 이 건의 서류가 어떻게 가는지 */
+function howSent(v: CaseView | undefined, c: ClaimView["cases"][number]): string {
+  const uploaded = v ? v.docs.filter((d) => d.status === "ok" && d.source !== "s24") : [];
+  if (c.route === "s24") {
+    const docs = docNames(v?.s24DocTypes ?? []) || "영수증";
+    const extra = uploaded.length ? ` 올리신 ${docNames(uploaded.map((d) => d.docType))} ${uploaded.length}장도 함께 가요.` : "";
+    return `${c.hospitalName}에서 ${docs}${josa(docs, "을", "를")} 실손24를 거쳐 우체국보험으로 직접 보내요.${extra}`;
+  }
+  return `올리신 서류 ${uploaded.length}장(${docNames(uploaded.map((d) => d.docType))})을 함께 보내요.`;
+}
+
+export default async function SendPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Search> }) {
+  const ctx = await requireCtx();
+  if (ctx.subject.role !== "senior") return <NeedSenior title="청구서" />;
+  const { id } = await params;
+  const sp = await searchParams;
+  const subject = ctx.subject;
+  const isOwner = !ctx.delegation;
+
+  let claim: ClaimView | null = null;
+  try {
+    claim = claimView(ctx, id);
+  } catch (e) {
+    if (!(e instanceof AppError)) throw e;
+  }
+  if (!claim) {
+    return (
+      <>
+        <h1>청구서를 찾지 못했어요</h1>
+        <Box kind="warn" title="이미 지웠거나 없는 청구서예요">
+          <p>준비한 사람이 청구서를 지웠을 수 있어요. 청구 내역에서 다시 확인해 주세요.</p>
+        </Box>
+        <div className="f-actions">
+          <Link className="btn primary" href="/claims">청구 내역 보기</Link>
+          <Link className="btn ghost" href="/claim">청구서 새로 준비하기</Link>
+        </div>
+      </>
+    );
+  }
+  // 이미 보낸 청구서는 진행 화면에서 본다
+  if (claim.state === "sent") redirect(`/claims/${claim.id}`);
+
+  const views = new Map(casesOf(subject.id).map((v) => [v.id, v]));
+  const policy = policiesOf(subject.id).find((p) => p.id === claim.policyId);
+  const relation = helpersOf(subject.id).find((h) => h.delegateId === claim.draftedBy)?.relation ?? "가족";
+  const drafter = claim.draftedByOther ? `${relation} ${claim.draftedByName} 님` : `${subject.name} 님 본인`;
+  const sum = rangeText(claim.estLow, claim.estHigh);
+  const where = whereText(claim.cases);
+  const hasS24 = claim.s24Cases > 0;
+  const offline = claim.cases.filter((c) => views.get(c.id)?.hospital && !views.get(c.id)!.hospital!.online && c.route === "s24");
+
+  const speakText = [
+    claim.draftedByOther ? `${drafter}이 준비한 청구서예요.` : "준비한 청구서예요.",
+    `${where}의 보험금을 청구해요.`,
+    `예상 보험금은 ${sum}이에요. 심사 결과에 따라 달라질 수 있어요.`,
+    `보험금은 ${subject.name} 님 본인 이름의 계좌로 들어와요.`,
+    isOwner ? "맞으면 아래 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
+  ].join(" ");
+
+  const summary = (
+    <>
+      <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
+      <ul className="list">
+        {claim.cases.map((c) => (
+          <li key={c.id} className="card">
+            <div className="f-head">
+              <span className="f-title">{c.hospitalName}</span>
+              <span className="tag f-grey">{KIND[c.kind]}</span>
+            </div>
+            <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
+            <p>예상 보험금 <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+            <p className="f-sub"><span aria-hidden>{c.route === "s24" ? "🏥" : "📷"}</span> {howSent(views.get(c.id), c)}</p>
+          </li>
+        ))}
+      </ul>
+      <section className="card" aria-label="예상 보험금과 받는 계좌">
+        <p className="f-strong">{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
+        <p className="f-amount big">{sum}</p>
+        <p className="f-sub">
+          {claim.estExact ? "서류를 읽고 계산한 금액이에요." : "병원 서류는 보내는 순간에 가요. 보낸 뒤 서류를 읽으면 금액이 정확해져요."}
+          {" "}실제 보험금은 심사 결과에 따라 달라질 수 있어요.
+        </p>
+        <dl className="f-kv">
+          <dt>받는 계좌</dt><dd><NoBreak text={claim.account} /></dd>
+          <dt>받는 분</dt><dd>{subject.name} 님 (본인)</dd>
+          {policy && <><dt>보험</dt><dd>{policy.product}</dd></>}
+          <dt>준비한 사람</dt><dd>{claim.draftedByOther ? `${claim.draftedByName} 님 (${relation})` : "본인"}</dd>
+          <dt>준비한 때</dt><dd>{koDateTime(claim.createdAt)}</dd>
+        </dl>
+        <p className="f-sub">🔒 보험금은 본인 이름의 계좌로만 들어와요. 다른 계좌로 바꿀 수 없어요.</p>
+      </section>
+      {claim.premium?.message && <Box kind="warn" icon="📈" title="보험료 안내">{claim.premium.message}</Box>}
+    </>
+  );
+
+  // ───────────────────────── 가족이 열었을 때 ─────────────────────────
+  if (!isOwner) {
+    const mine = claim.draftedBy === ctx.me.id;
+    return (
+      <>
+        <FlowSteps now={3} />
+        <div className="f-head">
+          <h1>{subject.name} 님의 보내기를 기다리고 있어요</h1>
+          <Speak text={speakText} label="소리로 듣기" />
+        </div>
+        {sp.made === "1" && (
+          <Box kind="good" role="status" title={`청구서 준비가 끝났어요. ${subject.name} 님께 알림을 보냈어요.`}>
+            <p>{subject.name} 님이 ‘보내기’를 누르면 그때 접수돼요. 보내시면 {ctx.me.name} 님께도 알림이 와요.</p>
+          </Box>
+        )}
+        {claim.lastError && (
+          <Box kind="warn" title={`${subject.name} 님이 보내려 했지만 되지 않았어요`}>
+            <p>{claim.lastError}</p>
+          </Box>
+        )}
+
+        <section className="card" aria-label={`${subject.name} 님이 하실 일`}>
+          <p className="f-strong">{subject.name} 님이 본인 휴대전화에서 하실 일</p>
+          <ol className="f-how">
+            <li><span className="pic" aria-hidden>{claim.draftedByOther ? "🔔" : "📋"}</span><span className="n">1</span><br />{claim.draftedByOther ? "알림을 눌러요" : "‘청구 내역’을 눌러요"}</li>
+            <li><span className="pic" aria-hidden>📄</span><span className="n">2</span><br />내용을 확인해요</li>
+            <li><span className="pic" aria-hidden>📨</span><span className="n">3</span><br />‘보내기’를 눌러요</li>
+          </ol>
+          <p className="f-sub">
+            전화로 알려 드릴 때는 이렇게 말씀해 보세요:{" "}
+            {claim.draftedByOther
+              ? `“청구이음 맨 위 종 모양을 누르고, ${mine ? "제가" : `${claim.draftedByName} 님이`} 준비한 청구서를 열어서, 초록색 ‘보내기’ 단추를 눌러 주세요.”`
+              : "“청구이음 맨 아래 ‘청구 내역’을 누르고, ‘확인하고 보내기’를 누른 다음, 초록색 ‘보내기’ 단추를 눌러 주세요.”"}
+          </p>
+        </section>
+
+        <Box kind="plain" icon="🔒" title={`마지막 보내기는 ${subject.name} 님 본인만 할 수 있어요`}>
+          <p>가족은 청구서를 준비해 두는 데까지 할 수 있어요. 그래서 이 화면에는 ‘보내기’ 단추가 없어요.</p>
+          <p><strong>지금 상태:</strong> 보내기를 기다리는 중 · {koDateTime(claim.createdAt)}에 {claim.draftedByName} 님이 준비</p>
+        </Box>
+
+        {summary}
+
+        <div className="f-actions">
+          {ctx.canDraft && <Link className="btn secondary" href="/claim">다른 진료도 준비하기</Link>}
+          <Link className="btn ghost" href="/claims">청구 내역 보기</Link>
+          {ctx.canDraft && mine && (
+            <ActionButton
+              path={`/api/claims/${claim.id}`} method="DELETE" goto="/claims" className="btn f-danger"
+              confirmText="준비한 청구서를 지울까요? 담았던 진료는 ‘받을 돈’으로 돌아가요." busyText="지우고 있어요…"
+            >
+              준비한 청구서 지우기
+            </ActionButton>
+          )}
+        </div>
+        {!mine && <p className="f-sub">이 청구서는 {claim.draftedByName} 님이 준비했어요. 지우기는 준비한 사람과 {subject.name} 님 본인만 할 수 있어요.</p>}
+        {!ctx.canDraft && <p className="f-sub">‘보기만’ 허락받은 상태라 청구서를 고치거나 지울 수 없어요.</p>}
+      </>
+    );
+  }
+
+  // ───────────────────────── 본인 ─────────────────────────
+  // 보내기 전의 안내(intro)와 지우기(footer)는 SendPanel 이 보낸 뒤·실패했을 때 결과 화면으로 바꿔 보여 준다
+  const intro = (
+    <>
+      <FlowSteps now={3} />
+      <div className="f-head">
+        <h1>확인하고 보내 주세요</h1>
+        <Speak text={speakText} label="소리로 듣기" />
+      </div>
+      {claim.draftedByOther ? (
+        <Box kind="good" icon="👪" title={`${drafter}이 준비했어요`}>
+          <p>아래 내용이 맞는지 보시고, 맞으면 맨 아래 ‘보내기’를 눌러 주세요. 보내기는 본인만 할 수 있어요.</p>
+        </Box>
+      ) : (
+        <p className="lead">아래 내용이 맞으면 맨 아래 <strong>‘보내기’</strong>를 눌러 주세요.</p>
+      )}
+      {sp.removed && (
+        <Box kind="info" title="보내지 못한 진료를 뺐어요">
+          <p>뺀 진료는 ‘받을 돈’에 그대로 있어요. 남은 진료를 다시 확인하고 보내 주세요.</p>
+        </Box>
+      )}
+      {claim.lastError && (
+        <Box kind="warn" title="지난번에는 보내지 못했어요">
+          <p>{claim.lastError}</p>
+        </Box>
+      )}
+      {offline.length > 0 && (
+        <Box kind="warn" title="지금은 병원 전산이 쉬고 있어요">
+          <p>{offline.map((c) => c.hospitalName).join(", ")} — 병원이 문을 연 시간에 보내야 해요. 지금 눌러도 접수되지 않을 수 있어요.</p>
+        </Box>
+      )}
+
+      {summary}
+
+      <h2 className="f-h2">마지막 확인</h2>
+      <p className="big">“{where}의 보험금을 청구해요. 예상 보험금은 {sum}이고, 내 계좌로 받아요.”</p>
+    </>
+  );
+  const footer = (
+    <details>
+      <summary>이 청구서를 보내지 않고 지우고 싶어요</summary>
+      <p className="f-sub">지워도 진료는 ‘받을 돈’에 그대로 남아서 다시 청구할 수 있어요.{claim.draftedByOther ? ` 지우면 ${claim.draftedByName} 님께 알림이 가요.` : ""}</p>
+      <ActionButton
+        path={`/api/claims/${claim.id}`} method="DELETE" goto="/claims" className="btn f-danger"
+        confirmText="이 청구서를 지울까요?" busyText="지우고 있어요…"
+      >
+        청구서 지우기
+      </ActionButton>
+    </details>
+  );
+
+  return (
+    <SendPanel
+      claimId={claim.id}
+      ownerName={subject.name}
+      account={claim.account}
+      hasS24={hasS24}
+      before={{ low: claim.estLow, high: claim.estHigh, exact: claim.estExact }}
+      agreed={sp.agreed === "1" && !claim.draftedByOther}
+      cases={claim.cases.map((c) => ({ id: c.id, hospitalName: c.hospitalName, date: c.date, route: c.route }))}
+      intro={intro}
+      footer={footer}
+    />
+  );
+}

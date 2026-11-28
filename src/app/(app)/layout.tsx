@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ActionButton, FontSize } from "@/components/Actions";
+import { Tabs } from "@/components/cases/Tabs";
 import { unreadCount } from "@/lib/core";
 import { requireCtx } from "@/lib/session";
 
@@ -11,12 +12,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const seniorView = ctx.subject.role === "senior";
   return (
     <>
+      <a className="skip" href="#main">본문으로 건너뛰기</a>
       <header className="top">
         <div className="row between">
-          <Link href={seniorView ? "/home" : "/family"} className="brand small">청구이음 <span className="mock-tag">모의</span></Link>
+          <Link href={seniorView ? "/home" : "/family"} className="brand small" aria-label="청구이음 (모의) 첫 화면으로">
+            청구이음 <span className="mock-tag">모의</span>
+          </Link>
           <div className="row">
             <FontSize />
-            <Link href="/alerts" className="btn ghost small" aria-label={`알림 ${unread}건`}>
+            <Link href="/alerts" className="btn ghost small" aria-label={unread > 0 ? `알림, 안 읽은 것 ${unread}건` : "알림"}>
               <span aria-hidden>🔔</span>{unread > 0 && <b className="badge">{unread}</b>}
             </Link>
           </div>
@@ -28,15 +32,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         )}
       </header>
-      <main className="pad">{children}</main>
-      <nav className="tabs" aria-label="주 메뉴">
-        {seniorView && <Link href="/home"><span aria-hidden>🏠</span>처음</Link>}
-        {seniorView && <Link href="/gaps"><span aria-hidden>💰</span>받을 돈</Link>}
-        {seniorView && <Link href="/claims"><span aria-hidden>📄</span>청구 내역</Link>}
-        <Link href="/family"><span aria-hidden>👪</span>가족</Link>
-        {seniorView && <Link href="/assistant"><span aria-hidden>💬</span>도우미</Link>}
-        <ActionButton path="/api/session" method="DELETE" goto="/" className="tab-btn"><span aria-hidden>🚪</span>나가기</ActionButton>
-      </nav>
+      <main className="pad" id="main">{children}</main>
+      <Tabs seniorView={seniorView} />
     </>
   );
 }

@@ -1,0 +1,231 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { ActionButton } from "@/components/Actions";
+import { Speak } from "@/components/Speak";
+import { Box, CalcLines, CallCenters, DemoBox, NeedSenior, NoBreak, ReadMeter, StatusProgress } from "@/components/flow/Parts";
+import { Refresher } from "@/components/flow/Refresher";
+import { KIND, koDateTime, rangeText, whereText } from "@/components/flow/text";
+import { POST_CALL_CENTER, S24_CALL_CENTER } from "@/lib/assistant";
+import { casesOf, claimsOf, type CaseDocView, type ClaimView } from "@/lib/claims";
+import { helpersOf } from "@/lib/core";
+import { koDate, won } from "@/lib/format";
+import { requireCtx } from "@/lib/session";
+import "../../../flow.css";
+
+const reading = (c: ClaimView) => c.review.state === "queued" || c.review.state === "running";
+
+/** 단계마다 지금 무슨 일이 일어나는지 쉬운 말로 */
+const STAGE_TEXT = {
+  received: { title: "우체국보험이 청구를 받았어요", body: "서류가 다 왔는지, 보험금을 드릴 수 있는 진료인지 살펴보기 시작해요." },
+  reviewing: { title: "보험금을 얼마 드릴지 살펴보고 있어요", body: "서류를 보고 심사하는 중이에요. 더 필요한 서류가 있으면 연락이 와요." },
+  paid: { title: "보험금이 들어왔어요", body: "본인 이름의 계좌로 지급됐어요." },
+} as const;
+
+const SOURCE = { s24: "병원이 실손24로 보냄", app: "병원 앱에서 받아 올림", photo: "사진으로 올림" } as const;
+
+function docState(d: CaseDocView): { icon: string; text: string; cls: string } {
+  if (d.readState === "pending") return { icon: "…", text: "읽는 중", cls: "tag f-grey" };
+  if (d.readState === "failed") return { icon: "⚠️", text: "읽지 못함", cls: "tag red" };
+  if (d.status === "ok") return { icon: "✓", text: "확인됨", cls: "tag" };
+  if (d.status === "review") return { icon: "!", text: "사람이 확인", cls: "tag red" };
+  return { icon: "✕", text: "쓸 수 없음", cls: "tag red" };
+}
+
+/**
+ * 서류 검토 결과의 주의 표시는 우체국보험 접수 화면(심사자용)과 같은 글이라 딱딱하다.
+ * 어르신 화면에서는 날짜를 풀어 쓰고 보험 용어를 쉬운 말로 바꾼다 (뜻은 바꾸지 않는다).
+ */
+function easyFlag(f: string): string {
+  return f
+    .replace(/(\d{4})-(\d{2})-(\d{2})/g, (_m, y, mo, d) => `${Number(y)}년 ${Number(mo)}월 ${Number(d)}일`)
+    .replace("보상 제외로 본 항목 —", "보험금이 나오지 않는 항목으로 봤어요 —")
+    .replace("비급여 항목", "건강보험이 안 되는 항목")
+    .replace("보상 여부는", "보험금이 나올지는");
+}
+
+export default async function ClaimDetail({ params }: { params: Promise<{ id: string }> }) {
+  const ctx = await requireCtx();
+  if (ctx.subject.role !== "senior") return <NeedSenior title="청구 진행" />;
+  const { id } = await params;
+  const subject = ctx.subject;
+  const isOwner = !ctx.delegation;
+  // claimsOf 를 거쳐야 멈춘 서류 읽기가 이어지고 지급 완료 알림이 간다
+  const claim = claimsOf(subject.id).find((c) => c.id === id);
+  if (!claim) {
+    return (
+      <>
+        <h1>청구를 찾지 못했어요</h1>
+        <Box kind="warn" title="없는 청구예요">
+          <p>주소가 잘못됐거나, 준비만 해 두었던 청구서가 지워졌을 수 있어요.</p>
+        </Box>
+        <Link className="btn primary" href="/claims">청구 내역으로 가기</Link>
+      </>
+    );
+  }
+  // 아직 보내지 않은 청구서는 보내기 화면에서 본다
+  if (claim.state !== "sent") redirect(`/claim/${claim.id}`);
+
+  const status = claim.status ?? "received";
+  const views = new Map(casesOf(subject.id).map((v) => [v.id, v]));
+  const relation = helpersOf(subject.id).find((h) => h.delegateId === claim.draftedBy)?.relation ?? "가족";
+  const settled = !reading(claim);
+  const fixed = claim.estExact && settled;
+  const review = claim.review.result;
+  const docs = claim.cases.flatMap((c) => (views.get(c.id)?.docs ?? []).filter((d) => d.status !== "rejected").map((d) => ({ ...d, where: c.hospitalName })));
+  // 서류 검토 결과의 주의 표시 가운데 맨 끝의 일반 안내(모의 산식)는 따로 보여 준다
+  const flags = (review?.flags ?? []).filter((f) => !f.startsWith("모의 산식")).map(easyFlag);
+  const amountText = status === "paid" ? won(claim.paidAmount ?? claim.estAmount) : fixed ? `약 ${won(claim.estAmount)}` : rangeText(claim.estLow, claim.estHigh);
+
+  const speakText = [
+    `${whereText(claim.cases)} 청구는 지금 ${claim.statusLabel} 단계예요.`,
+    STAGE_TEXT[status].title + ".",
+    status === "paid" ? `보험금 ${amountText}이 본인 계좌로 들어왔어요.` : `예상 보험금은 ${amountText}이에요. 심사 결과에 따라 달라질 수 있어요.`,
+  ].join(" ");
+
+  return (
+    <>
+      <Link className="f-back" href="/claims">← 청구 내역</Link>
+      <div className="f-head">
+        <h1>{isOwner ? "청구 진행" : `${subject.name} 님의 청구 진행`}</h1>
+        <Speak text={speakText} label="소리로 듣기" />
+      </div>
+      {(status !== "paid" || !settled) && <Refresher seconds={3} />}
+
+      <section className="card" aria-label="진행 상태">
+        <p className="f-title">{whereText(claim.cases)}</p>
+        <StatusProgress status={status} />
+        <p className="f-strong">{STAGE_TEXT[status].title}</p>
+        <p>{STAGE_TEXT[status].body}</p>
+        {status === "paid" ? (
+          <p><span aria-hidden>💰 </span>지급액 <strong className="f-amount big">{amountText}</strong><br /><span className="f-sub"><NoBreak text={`${claim.account} 계좌`} /></span></p>
+        ) : (
+          <p className="f-sub">
+            {claim.payDue ? `실제라면 ${koDate(claim.payDue)}까지(접수 후 3영업일 안) 지급돼요. ` : ""}
+            이 모의 화면은 접수 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요.
+          </p>
+        )}
+      </section>
+
+      {claim.review.total > 0 && (
+        <section className="card" aria-label="서류 읽기">
+          {!settled ? (
+            <>
+              <p className="f-strong"><span className="f-spin" aria-hidden /> 병원에서 온 서류를 읽고 있어요 ({Math.min(claim.review.done, claim.review.total)}/{claim.review.total}장)</p>
+              <ReadMeter done={claim.review.done} total={claim.review.total} />
+              <p className="f-sub">병원 서류는 보내는 순간에 도착해서, 지금 읽고 있어요. 다 읽으면 예상 보험금이 정확해져요.</p>
+            </>
+          ) : claim.review.state === "done" ? (
+            <>
+              <p className="f-strong">✓ 병원에서 온 서류 {claim.review.total}장을 모두 읽었어요</p>
+              <ReadMeter done={claim.review.total} total={claim.review.total} />
+            </>
+          ) : (
+            <>
+              <p className="f-strong">⚠️ 서류를 다 읽지 못했어요 ({Math.min(claim.review.done, claim.review.total)}/{claim.review.total}장)</p>
+              <p>접수는 그대로 돼 있어요. 금액을 다 정하지 못한 진료는 심사에서 사람이 확인해요.{claim.review.error ? ` (${claim.review.error})` : ""}</p>
+              {ctx.canDraft
+                ? <ActionButton path={`/api/claims/${claim.id}/review`} className="btn secondary" busyText="다시 읽고 있어요…">읽지 못한 서류 다시 읽기</ActionButton>
+                : <p className="f-sub">‘보기만’ 허락받은 상태라 다시 읽기를 누를 수 없어요.</p>}
+            </>
+          )}
+        </section>
+      )}
+
+      <h2 className="f-h2">{status === "paid" ? "지급된 보험금" : fixed ? "확정 예상액" : "예상 보험금"}</h2>
+      <section className="card" aria-label="금액">
+        <p className="f-amount big">{amountText}</p>
+        <p className="f-sub">
+          {status === "paid" ? "서류를 읽고 계산한 금액으로 지급됐어요(모의)."
+            : fixed ? "서류를 읽고 계산한 금액이에요. 실제 지급액은 심사 결과에 따라 달라질 수 있어요."
+              : "아직 서류를 다 읽기 전이라 낸 돈으로 어림한 금액이에요. 영수증을 읽으면 정확해져요."}
+        </p>
+      </section>
+
+      <h2 className="f-h2">진료별 금액 {claim.cases.length}건</h2>
+      <ul className="list">
+        {claim.cases.map((c) => {
+          const v = views.get(c.id);
+          return (
+            <li key={c.id} className="card">
+              <div className="f-head">
+                <span className="f-title">{c.hospitalName}</span>
+                <span className="tag f-grey">{KIND[c.kind]}</span>
+              </div>
+              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
+              <p>{c.estimate.exact ? "받을 돈" : "받을 돈(어림)"} <strong className="money">{c.estimate.exact ? `약 ${won(c.estimate.amount)}` : rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              {v && v.estimate.lines.length > 0 && (
+                <details>
+                  <summary>어떻게 계산했는지 보기</summary>
+                  <p className="f-sub">낸 돈에서 ‘내가 내는 몫’과 보험이 안 되는 항목을 빼면 받을 돈이에요.</p>
+                  <CalcLines lines={v.estimate.lines} />
+                  {v.excludedWhy.map((x, i) => <p key={i} className="f-sub">· 보험금이 나오지 않는 항목으로 봤어요: {x.label} {won(x.amount)}</p>)}
+                  {v.planLabel && <p className="f-sub">적용한 보험: {v.planLabel}</p>}
+                </details>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {(flags.length > 0 || (settled && review)) && (
+        <>
+          <h2 className="f-h2">서류 검토 결과</h2>
+          {flags.length > 0 ? (
+            <Box kind="warn" title="알아 두실 것">
+              <ul className="plain">
+                {flags.map((f, i) => <li key={i}>· {f}</li>)}
+              </ul>
+            </Box>
+          ) : (
+            <Box kind="good" title="서류에서 따로 걸리는 것이 없었어요" />
+          )}
+          <p className="f-sub">청구이음이 서류를 읽어 미리 계산한 결과예요(모의 산식). 최종 판단은 우체국보험의 심사에서 정해져요.</p>
+        </>
+      )}
+
+      <h2 className="f-h2">낸 서류 {docs.length}장</h2>
+      {docs.length === 0 ? (
+        <p className="f-sub">서류 정보를 찾지 못했어요.</p>
+      ) : (
+        <ul className="f-docs">
+          {docs.map((d) => {
+            const s = docState(d);
+            return (
+              <li key={d.id}>
+                <div className="f-head">
+                  <span className="f-strong">{d.label}</span>
+                  <span className={s.cls}><span aria-hidden>{s.icon} </span>{s.text}</span>
+                </div>
+                <p className="f-sub">{d.where} · {SOURCE[d.source]}</p>
+                {d.readState === "done" && d.status !== "ok" && d.issues.slice(0, 2).map((x, i) => <p key={i} className="f-sub">· {x}</p>)}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <h2 className="f-h2">접수 정보</h2>
+      <section className="card">
+        <dl className="f-kv">
+          <dt>접수번호</dt><dd><NoBreak text={claim.receiptNo} /></dd>
+          {claim.transmissionNo && <><dt>실손24 전송번호</dt><dd><NoBreak text={claim.transmissionNo} /></dd></>}
+          <dt>준비한 사람</dt><dd>{claim.draftedByOther ? `${claim.draftedByName} 님 (${relation})` : `${subject.name} 님 (본인)`}</dd>
+          <dt>보낸 사람</dt><dd>{claim.sentByName} 님 (본인)</dd>
+          <dt>보낸 때</dt><dd>{koDateTime(claim.sentAt)}</dd>
+          <dt>받는 계좌</dt><dd><NoBreak text={claim.account} /></dd>
+        </dl>
+        <p className="f-sub">🔒 누가 준비했든 마지막 보내기는 본인이 했고, 보험금은 본인 이름의 계좌로만 들어와요.</p>
+      </section>
+
+      <CallCenters post={POST_CALL_CENTER} s24={S24_CALL_CENTER} />
+
+      <DemoBox>
+        <p>같은 접수 건을 가상 기관 화면에서 볼 수 있어요. (실제 기관과 연결되지 않은 모의 화면)</p>
+        <div className="f-actions">
+          <Link className="btn ghost small" href={`/insurer/${claim.receiptNo}`}>우체국보험 접수 화면에서 보기</Link>
+          {claim.transmissionNo && <Link className="btn ghost small" href="/silson24#transmissions">실손24 전송 이력 보기</Link>}
+        </div>
+      </DemoBox>
+    </>
+  );
+}

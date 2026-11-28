@@ -1,0 +1,142 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { UploadResult } from "@/lib/claims";
+import { apiForm } from "@/components/client";
+import { fixJosa, nextStepFor } from "./text";
+
+/** 화면에서 먼저 걸러 주는 한도 — 서버(/api/docs)도 같은 값으로 다시 확인한다 */
+const MAX_BYTES = 10 * 1024 * 1024;
+const TYPES = ["image/png", "image/jpeg", "image/webp"];
+
+/** 서류 한 장을 올리고 읽는 일의 진행 상태. 한 번에 한 장만 한다 */
+export function useDocJob(onDone?: (r: UploadResult) => void) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<UploadResult | null>(null);
+  const [err, setErr] = useState("");
+  const running = useRef(false);
+  const run = useCallback(async (label: string, job: () => Promise<UploadResult>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(label); setErr(""); setResult(null);
+    try {
+      const r = await job();
+      setResult(r);
+      onDone?.(r);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      running.current = false;
+      setBusy(null);
+    }
+  }, [onDone]);
+  return { busy, result, err, run, clear: () => { setResult(null); setErr(""); } };
+}
+
+const READ_STEPS = ["사진을 올리고 있어요", "서류의 글자를 읽고 있어요", "금액이 맞는지 계산해 보고 있어요", "거의 다 됐어요"];
+
+/** 판독 진행 표시. 한 장에 2~4초쯤 걸리므로 화면이 멈춘 것처럼 보이지 않게 지금 하는 일과 흐른 시간을 알린다 */
+export function Reading({ label }: { label: string }) {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const step = Math.min(READ_STEPS.length - 1, Math.floor(sec / 1.5));
+  return (
+    <div className="reading" role="status" aria-live="polite">
+      <p><strong>{label}</strong></p>
+      <div className="bar" aria-hidden><i /></div>
+      <p>{READ_STEPS[step]}… <span className="muted">({sec}초째 · 보통 2~4초 걸려요)</span></p>
+    </div>
+  );
+}
+
+const STATUS = {
+  ok: { icon: "✓", label: "읽기 성공", cls: "ok" },
+  review: { icon: "⚠", label: "확인 필요", cls: "review" },
+  rejected: { icon: "✕", label: "쓸 수 없는 서류", cls: "bad" },
+} as const;
+
+/** 올린 결과를 알리는 상자: 판정, 사유, 다음에 할 일 */
+export function ResultNote({ result, caseLink, thumb, onClose }: {
+  result: UploadResult;
+  /** 올린 사진을 작게 함께 보여 줄지 (어느 사진의 결과인지 알 수 있게) */
+  thumb?: boolean;
+  /** 서류가 붙은 건으로 가는 링크를 보여 줄지 (/upload 화면에서) */
+  caseLink?: boolean;
+  onClose?: () => void;
+}) {
+  const st = STATUS[result.doc.status];
+  const issue = result.doc.issues[0] ?? "";
+  const next = result.doc.status === "rejected" ? nextStepFor(issue) : "";
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.focus(); }, [result]);
+  return (
+    <div className={`result ${st.cls}`} role="status" tabIndex={-1} ref={ref}>
+      <p className="result-h"><span aria-hidden>{st.icon}</span> {st.label} — {result.doc.label}</p>
+      {thumb && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img className="result-thumb" src={`/api/docs/${result.doc.id}/image?w=240`} alt={`올린 사진 (${result.doc.label})`} />
+      )}
+      <p>{fixJosa(result.message)}</p>
+      {next && <p><strong>이렇게 하세요:</strong> {next}</p>}
+      {result.doc.status === "review" && <p><strong>이렇게 하세요:</strong> 아래 서류에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>}
+      {caseLink && result.case && (
+        <Link className="btn primary" href={`/gaps/${result.case.id}`}>
+          {result.createdCase ? "새로 찾은 진료 보러 가기" : "이 진료 보러 가기"}
+        </Link>
+      )}
+      {onClose && <button type="button" className="btn ghost small" onClick={onClose}>알림 닫기</button>}
+    </div>
+  );
+}
+
+/**
+ * 서류 사진 올리기: 사진 찍기(휴대전화 카메라)와 파일 고르기.
+ * 올리는 일 자체는 부모가 준 run 에 맡긴다(시연 도우미와 진행 표시를 함께 쓰려고).
+ */
+export function Uploader({ caseId, disabled, disabledWhy, run }: {
+  caseId: string | null;
+  disabled: boolean;
+  disabledWhy: string | null;
+  run: (label: string, job: () => Promise<UploadResult>) => void;
+}) {
+  const [err, setErr] = useState("");
+
+  function pick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setErr("");
+    if (!TYPES.includes(file.type)) { setErr("사진 파일(JPG·PNG·WebP)만 올릴 수 있어요. PDF 는 화면을 찍어 올려 주세요."); return; }
+    if (file.size > MAX_BYTES) { setErr("사진이 너무 커요(10MB 초과). 카메라 화질을 낮추거나 다시 찍어 주세요."); return; }
+    run("올린 사진을 읽고 있어요", () => {
+      const form = new FormData();
+      form.append("image", file, file.name || "photo");
+      form.append("source", "photo");
+      if (caseId) form.append("caseId", caseId);
+      return apiForm<UploadResult>("/api/docs", form);
+    });
+  }
+
+  return (
+    <div className="uploader">
+      <div className="upload-btns">
+        <label className={`btn primary file-btn${disabled ? " off" : ""}`}>
+          <span aria-hidden>📷</span> 사진 찍기
+          <input type="file" accept="image/*" capture="environment" disabled={disabled} onChange={pick} aria-describedby="upload-tip" />
+        </label>
+        <label className={`btn secondary file-btn${disabled ? " off" : ""}`}>
+          <span aria-hidden>🖼️</span> 찍어 둔 사진 고르기
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={pick} aria-describedby="upload-tip" />
+        </label>
+      </div>
+      {disabled && disabledWhy
+        ? <p id="upload-tip" className="notice" role="note">{disabledWhy}</p>
+        : <p id="upload-tip" className="muted">서류 한 장이 화면에 다 들어오게, 밝은 곳에서 반듯하게 찍어 주세요. 한 번에 한 장씩 올려요.</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
+  );
+}
