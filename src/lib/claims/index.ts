@@ -1,0 +1,32 @@
+/**
+ * 청구이음 본체의 공개 함수 — 화면과 API 는 이 파일만 본다.
+ *
+ * 청구이음은 우체국보험 앱에 실리는 서비스(가상)로, 병원·실손24·마이데이터·우체국보험(모두 가상 모듈)을
+ * 그 모듈의 공개 함수로만 부른다.
+ *
+ *   찾기      findGaps(ctx)
+ *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
+ *   서류      uploadDoc · confirmDoc · removeDoc · docDetail · docImage
+ *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoUnlistedPhotos · demoPhotoOfVisit
+ *   청구서    draftClaim · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
+ *
+ * 접근 통제: ctx 를 받는 함수는 언제나 ctx.subject 의 자료만 다룬다(남의 건·서류·청구서는 404).
+ * userId 를 받는 함수(casesOf · claimsOf · summaryFor)는 호출자가 ctx.subject.id 를 넘겨야 한다.
+ */
+export { findGaps, type FindResult } from "./find";
+export {
+  casesOf, caseView, summaryFor, summaryText, rangeText, blockText,
+  type CaseView, type CaseDocView, type NextAction, type Summary,
+} from "./view";
+export {
+  uploadDoc, confirmDoc, removeDoc, docDetail, docImage,
+  fetchFromHospitalApp, demoPhoto, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES,
+  type UploadSource, type UploadOptions, type UploadResult, type DocDetail, type Corrections, type UnlistedVisit,
+} from "./upload";
+export {
+  draftClaim, sendClaim, discardDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
+  type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs,
+} from "./claim";
+export { zeroText } from "./board";
+export { tagOf, TAG_LABEL, type TagHit } from "./tags";
+export type { ExcludedWhy, CaseEstSnap, ReviewState, StoredParsed } from "./store";
