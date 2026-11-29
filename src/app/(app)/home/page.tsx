@@ -171,7 +171,7 @@ export default async function Home() {
                 <Link href={`/gaps/${c.id}`} className="urgent-row">
                   <span className="row between"><strong>{c.hospitalName}</strong><Dday daysLeft={c.daysLeft} urgent /></span>
                   <span className="muted">{koDate(c.date)} · {KIND_LABEL[c.kind]}</span>
-                  <span>예상 보험금 <strong className="money">{estimateText(c.estimate)}</strong></span>
+                  <span>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{estimateText(c.estimate)}</strong></span>
                   <span>{koDate(c.deadline)}까지 — <strong>{c.daysLeft}일 남음</strong></span>
                 </Link>
               </li>

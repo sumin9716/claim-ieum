@@ -89,7 +89,10 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
   const [err, setErr] = useState("");
   // 영수증 금액이 카드 결제(또는 실손24 진료내역)와 다르면 까닭을 묻는다 (v3 2차 검토 R2-3)
   const mismatch = doc.paidMismatch;
-  const reasons = mismatch ? paidReasons : [];
+  // 실손24 로 받은 서류의 '찾은 금액'은 같은 병원의 진료 기록이라 정당하게 다를 수 없다 — 다르면 오독이니 까닭을 고르게 하지 않는다.
+  // 본체도 그 까닭을 받지 않는다(400). 3차에는 고르기가 나왔지만 아무 효과가 없었다 (v3 4차 검토 R4-4)
+  const fixOnly = !!mismatch && mismatch.reasonAllowed === false;
+  const reasons = mismatch && !fixOnly ? paidReasons : [];
   const [reason, setReason] = useState("");
   const set = (k: FieldKey, v: string) => setValues((s) => ({ ...s, [k]: v }));
   // 고친 금액 때문에 담당자 확인으로 넘긴 영수증: 서류에서 읽은 금액으로 되돌려 다시 확정할 수 있다 (R3-1)
@@ -118,6 +121,10 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
     if (kind && kind !== p.kind) corrections.kind = kind;
     // 금액을 고치지 않았는데 까닭도 고르지 않았으면 그대로 '확인 필요'에 남는다 — 보내기 전에 먼저 알린다
     const moneyChanged = MONEY_FIELDS.some((k) => k in corrections);
+    if (fixOnly && !moneyChanged) {
+      setErr(`금액이 ${mismatch!.how}(${won(mismatch!.found)})과 달라요. 서류를 보고 금액을 바르게 고쳐 적어 주세요.`);
+      return;
+    }
     if (reasons.length && !reason && !moneyChanged) {
       setErr("금액이 다른 까닭을 하나 골라 주세요. 영수증 금액을 잘못 읽었으면 금액을 고쳐 적어 주세요.");
       return;
@@ -183,6 +190,13 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
             <option value="inpatient">{KIND_LABEL.inpatient}</option>
           </select>
         </div>
+      )}
+      {fixOnly && (
+        <p className="notice" role="note">
+          {/* 다르다는 말(금액 두 개)은 위 사유 목록에 본체의 글로 이미 있다 — 여기서는 할 일만 */}
+          {mismatch!.how}은 같은 병원의 기록이라 영수증 금액과 같아야 해요. 위의 금액을 서류와 다시 맞춰 고쳐 적어 주세요.
+          실손24로 받은 서류는 까닭을 골라 넘길 수 없어요.
+        </p>
       )}
       {mismatch && reasons.length > 0 && (
         <fieldset className="reason-pick" aria-describedby={`${doc.id}-reason-why`}>

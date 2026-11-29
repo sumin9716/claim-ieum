@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { koDate, won } from "@/lib/format";
 import { Dday, RouteLine } from "./parts";
-import { KIND_ICON, KIND_LABEL, UPTO_HINT, isUpTo, periodText, rangeWon, type CardData } from "./text";
+import { KIND_ICON, KIND_LABEL, periodText, rangeWon, type CardData } from "./text";
 
 export type GapFilter = "all" | "send" | "docs" | "urgent";
 
@@ -39,7 +39,7 @@ function Card({ c, picked, onPick, canDraft, lockedWhy }: {
       <p className="muted">{periodText(c.date, c.endDate, koDate)}{c.dept ? ` · ${c.dept}` : ""}</p>
       <dl className="case-money">
         <div><dt>낸 돈</dt><dd>{won(c.paid)}</dd></div>
-        <div><dt>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"}</dt><dd className="money">{rangeWon(c.low, c.high)}{isUpTo(c.low, c.high) && <small className="muted upto"> — {UPTO_HINT}</small>}</dd></div>
+        <div><dt>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"}</dt><dd className="money">{rangeWon(c.low, c.high)}</dd></div>
       </dl>
       {c.urgent && <p className="warn-line">⏰ {koDate(c.deadline)}까지 청구해야 해요 — {c.daysLeft}일 남음</p>}
       <RouteLine route={c.route} />

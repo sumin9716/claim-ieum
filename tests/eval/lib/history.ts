@@ -1,5 +1,5 @@
 /**
- * 지난 판(코드)의 평가 수치 — 보고서에 '1차 전 · 1차 후 · 지금'을 나란히 적으려고 남긴다.
+ * 지난 판(코드)의 평가 수치 — 보고서에 '1차 전 · 1차 후 · 2차 후 · 3차 후 · 지금(4차 후)'을 나란히 적으려고 남긴다.
  * 같은 평가 집합(서류·사진 시드가 같음)을 그 판의 코드로 돌린 결과다. 손으로 옮겨 적은 숫자이므로, 평가 집합이 바뀌면(서류·시드·채점) 맞지 않는다 —
  * 그때는 이 표를 지우거나 그 판의 코드로 다시 재야 한다.
  *  - 1차 전: 검토 1차 수정 전의 코드(커밋 6ae80ee 의 src/lib/ocr). 1차 수정 담당이 같은 데이터로 옛 코드를 다시 돌려 잰 것(2026-11-29).
@@ -9,6 +9,9 @@
  * 시드 505·606(3차 수정의 보류 집합)은 3차에서 처음 정한 시드다. '2차 후' 행은 3차 담당이 규칙을 다 고치고 3차 코드로 한 번 잰 **뒤에**,
  * src/lib/ocr/fields.ts 만 2차 판(커밋 65fee96)으로 바꿔 끼워 같은 집합을 잰 것이다(3차의 다른 OCR 변경은 그 파일의 기관 이름 변형뿐이라 2차 판정과 같다).
  * 기준값을 보려는 것이고, 이 결과를 보고 규칙을 고치지 않았다. 1차 전·1차 후는 재지 않았다.
+ *  - 3차 후: 3차 수정 뒤(커밋 117d722). docs/ocr-eval*.json 의 그때 값. 4차 수정은 OCR 판독 코드를 바꾸지 않았고(청구이음의 기관 확인만 더함, R4-7),
+ *    그래서 4차 후(지금)의 OCR 판정 수치는 이 행과 같고 '청구이음 검사 뒤' 수치만 다르다. 505·606 은 4차에서 이 결과를 보고 청구이음 규칙을 더했으므로
+ *    그 뒤로는 보류 집합이 아니다.
  */
 import type { Ratio } from "@/app/lab/_lib/eval-report";
 
@@ -58,6 +61,15 @@ export const HISTORY: Record<string, HistoryRow[]> = {
       },
       onlyFalseAlarm: [[3, 3], [1, 4], [1, 7], [14, 25]],
     },
+    {
+      // 3차 수정 뒤(커밋 117d722) — 조정 집합의 판정은 2차 후와 한 장도 다르지 않았다
+      label: "3차 후", passByLevel: [[67, 70], [66, 70], [63, 70], [45, 70]], pass: [241, 280], idWrong: [1, 241], money: [0, 160],
+      afterClaim: [0, 240], mustRefer: [0, 38], byField: { patientName: 1 },
+      falseAlarms: {
+        hospitalName: 9, patientName: 8, totalAmount: 2, patientTotal: 2, fullSelf: 1, noncovered: 1, kcd: 1, receiptNo: 1, periodStart: 1,
+      },
+      onlyFalseAlarm: [[3, 3], [1, 4], [1, 7], [14, 25]],
+    },
   ],
   "303,404": [
     {
@@ -77,10 +89,27 @@ export const HISTORY: Record<string, HistoryRow[]> = {
       },
       onlyFalseAlarm: [[3, 3], [3, 3], [3, 5], [11, 32]],
     },
+    {
+      // 3차 수정 뒤(커밋 117d722) 다시 잰 값 — 줄어든 통과 한 장이 3차에서 잡은 오독(fx01_receipt_L2_s303)이다
+      label: "3차 후", passByLevel: [[67, 70], [67, 70], [64, 70], [38, 70]], pass: [236, 280], idWrong: [1, 236], money: [0, 152],
+      afterClaim: [0, 235], mustRefer: [0, 38], byField: { patientName: 1 },
+      falseAlarms: {
+        hospitalName: 11, patientName: 9, bizNo: 3, coveredInsurer: 3, kcd: 2, coveredSelf: 2, fullSelf: 2, noncovered: 2, patientTotal: 2, receiptNo: 1,
+      },
+      onlyFalseAlarm: [[3, 3], [3, 3], [3, 6], [11, 32]],
+    },
   ],
   "505,606": [
     {
       label: "2차 후", passByLevel: [[67, 70], [65, 70], [64, 70], [46, 70]], pass: [242, 280], idWrong: [5, 242], money: [0, 160],
+      afterClaim: [4, 241], mustRefer: [0, 38], byField: { hospitalName: 4, patientName: 1 },
+      falseAlarms: { patientName: 14, hospitalName: 10, kcd: 2, bizNo: 1, receiptNo: 1 },
+      onlyFalseAlarm: [[3, 3], [5, 5], [3, 6], [13, 24]],
+    },
+    {
+      // 3차 수정 뒤(커밋 117d722) 보류 집합으로 한 번 잰 값 — 2차 후와 판정이 한 장도 다르지 않았다. 등록되지 않은 견본 기관 이름 오독 4장
+      // (가상한빛→가상한빚 2, 모의중앙종합→모의중앙총합 2)이 청구이음 검사도 지났다(4/241). 4차(R4-7)는 이것을 보고 청구이음 규칙을 더했다
+      label: "3차 후", passByLevel: [[67, 70], [65, 70], [64, 70], [46, 70]], pass: [242, 280], idWrong: [5, 242], money: [0, 160],
       afterClaim: [4, 241], mustRefer: [0, 38], byField: { hospitalName: 4, patientName: 1 },
       falseAlarms: { patientName: 14, hospitalName: 10, kcd: 2, bizNo: 1, receiptNo: 1 },
       onlyFalseAlarm: [[3, 3], [5, 5], [3, 6], [13, 24]],

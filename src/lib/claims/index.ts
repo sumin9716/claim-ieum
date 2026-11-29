@@ -15,7 +15,7 @@
  */
 export { findGaps, type FindResult } from "./find";
 export {
-  casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, blockText, estimateNoteText,
+  casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, rangeIs, blockText, estimateNoteText,
   type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough,
 } from "./view";
 export {

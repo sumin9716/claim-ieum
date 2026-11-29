@@ -29,7 +29,7 @@ import {
   getDocImage, insertClaim, insertDoc, patchClaimMeta, sendingClaimsOf, setDraftCases, updateCase, updateClaim, updateDoc,
   type CaseEstSnap, type CaseRow, type ClaimRow, type DocRow, type ReviewState,
 } from "./store";
-import { belowRoughOf, belowRoughText, premiumNotice, rangeText, s24Fallback, type BelowRough, type PremiumView } from "./view";
+import { belowRoughOf, belowRoughText, premiumNotice, rangeIs, s24Fallback, type BelowRough, type PremiumView } from "./view";
 
 // ───────────────────────── 보기 ─────────────────────────
 
@@ -40,7 +40,10 @@ export interface ClaimCaseView {
   endDate: string;
   kind: VisitKind;
   route: DocRoute;
+  /** 낸 돈. 고친 영수증 금액을 담당자 확인으로 넘긴 건은 찾을 때의 낸 돈(어림에 쓴 금액) */
   paid: number;
+  /** 사람이 고친 영수증 금액(담당자 확인으로 넘긴 금액). 없으면 null */
+  heldPaid: number | null;
   /** 이 건의 예상 보험금. 실손24 로 보낼 건은 서류 검토가 끝나기 전까지 범위다 */
   estimate: CaseEstSnap;
   /** 서류를 읽어 확정한 금액이 보낼 때의 어림보다 적으면 그 까닭 (보상 제외 항목 이름·금액). 아니면 null (v3 2차 검토 R2-9) */
@@ -101,7 +104,9 @@ export interface ClaimView extends Claim {
   /**
    * 지급이 서류 검토를 기다리는 중이면 무엇을 기다리는지 (아니면 null). 실손24 로 받은 서류는 다 읽어야 지급된다 (v3 2차 검토 R2-2).
    *   reading 받은 서류를 읽는 중 / unreadable 자동 다시 읽기까지 했는데 읽지 못한 서류가 있음(다시 읽기 가능) /
-   *   failed 검토 작업이 실패함(다시 읽기 가능) / staff 읽지 못해 보험사 담당자가 원본을 확인하는 중(모의)
+   *   failed 검토 작업이 실패함(다시 읽기 가능) / staff 보험사 담당자가 원본을 확인하는 중(모의) — 서류를 아직(다시) 읽는 중이어도
+   *   담당자 확인이 먼저이고 그 사실은 text 에 덧붙인다(R4-1) / confirm 본인이 받은 서류를 확인하기를 기다림(R3-2)
+   * statusLabel 은 이것과 같은 것을 말한다: confirm 이면 '서류 확인 대기', 담당자 확인 중이면 '보험사 담당자 확인 중' (R4-5)
    * since: 기다리기 시작한 때(보낸 때, 시연 시계). canRetry: 지금 '다시 읽기'를 누를 수 있는가. text: 쉬운 말 한두 문장
    */
   waitingForReview: {
@@ -145,9 +150,19 @@ function staffWhy(failedDocs: number, holds: readonly ReviewHold[] = []): string
   if (holds.some((h) => h.reason === "unconfirmed")) return "서류로 금액을 정하지 못한 진료가 있어";
   return "서류를 읽는 데 너무 오래 걸려서";
 }
-const staffWaitText = (failedDocs: number, holds: readonly ReviewHold[] = []) =>
-  `${staffWhy(failedDocs, holds)} 보험사 담당자가 원본을 확인해요(모의). 실제로는 보통 며칠 걸려요(모의 안내). `
-  + (failedDocs > 0 ? "'다시 읽기'로 서류를 읽어 내면 바로 심사가 이어져요." : "그동안 따로 하실 일은 없어요.");
+/**
+ * 담당자 확인 중의 글. reading 이면 받은 서류를 아직(또는 다시) 읽는 중이다 — 담당자 확인이 먼저이고, 읽는 사실은 덧붙인다
+ * (v3 4차 검토 R4-1: 상태 줄은 '보험사 담당자 확인 중'인데 아래 상자가 '서류를 읽는 중이라 지급을 기다려요'라 서로 어긋났다).
+ * 읽기가 끝나 검토 결과가 정리되면 보험사는 담당자 확인 없이 심사를 잇는다(insurer 의 staffCheck 는 정리되지 않은 결과에만 needed).
+ */
+const staffWaitText = (failedDocs: number, holds: readonly ReviewHold[] = [], reading: "first" | "again" | null = null) =>
+  `${staffWhy(reading ? 0 : failedDocs, holds)} 보험사 담당자가 원본을 확인해요(모의). 실제로는 보통 며칠 걸려요(모의 안내). `
+  + (reading ? `서류도 ${reading === "again" ? "다시" : "아직"} 읽고 있어요 — 다 읽으면 담당자 확인 없이 바로 심사가 이어질 수 있어요.`
+    : failedDocs > 0 ? "'다시 읽기'로 서류를 읽어 내면 바로 심사가 이어져요." : "그동안 따로 하실 일은 없어요.");
+
+/** 상태 줄 — 지급이 기다리는 것과 같은 것을 말한다 (R4-1·R4-5). 본인 확인을 기다리면 '서류 확인 대기', 담당자 확인이면 '보험사 담당자 확인 중' */
+export const CONFIRM_WAIT_LABEL = "서류 확인 대기";
+export const STAFF_WAIT_LABEL = "보험사 담당자 확인 중";
 
 /** 지급이 무엇을 기다리는가 (ClaimView.waitingForReview) */
 function waitingOf(r: ClaimRow, received: InboxRow | undefined, failedDocs: number, b: Board): ClaimView["waitingForReview"] {
@@ -157,6 +172,11 @@ function waitingOf(r: ClaimRow, received: InboxRow | undefined, failedDocs: numb
   const canRetry = !reading && (r.reviewState === "failed" || (r.reviewState === "partial" && failedDocs > 0));
   const base = { since, canRetry, failedDocs, confirmDocs: [] as NonNullable<ClaimView["waitingForReview"]>["confirmDocs"] };
   const holds = received.review?.holds ?? [];
+  // 보험사가 담당자 확인으로 넘겼으면 그것이 먼저다 — 읽는 중이어도 (2차 R2-2, 4차 R4-1). 다만 본인 확인을 기다리는 서류가 있으면
+  // 그 확인이 먼저 할 수 있는 일이라 아래 'confirm' 이 앞선다 (읽는 중에는 확인 칸이 열리지 않으므로 둘이 겹치지 않는다)
+  if (reading && received.staffCheck === "needed") {
+    return { what: "staff", ...base, text: staffWaitText(failedDocs, holds, received.review ? "again" : "first") };
+  }
   if (reading) return { what: "reading", ...base, text: "서류를 읽는 중이라 지급을 기다려요. 다 읽으면 금액이 정해져요." };
   // 받은 서류에 확인이 필요한 곳이 있으면 본인(또는 가족)이 확인할 수 있다 — 확인하면 검토 결과가 다시 붙어 심사가 이어진다 (R3-2)
   const confirmable = b.docs.filter((d) => d.claimId === r.id && d.source === "s24" && d.readState === "done" && d.status === "review");
@@ -198,8 +218,11 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     if (!c) return [];
     const live = b.est.get(id)?.estimate;
     const estimate = r.caseEst[id] ?? { amount: live?.amount ?? 0, low: live?.low ?? 0, high: live?.high ?? 0, exact: live?.exact ?? false };
+    const heldDoc = b.docs.find((d) => d.caseId === id && isLive(d) && isHeld(d));
+    const hold = heldDoc ? amountHoldOf(heldDoc.parsed) : null;
     return [{
-      id, hospitalName: c.hospitalName, date: c.date, endDate: c.endDate, kind: c.kind, route: c.route, paid: c.paid, estimate,
+      id, hospitalName: c.hospitalName, date: c.date, endDate: c.endDate, kind: c.kind, route: c.route,
+      paid: hold ? hold.found : c.paid, heldPaid: hold ? hold.receipt : null, estimate,
       belowRough: belowRoughOf(c, estimate, sentEst?.[id]),
     }];
   });
@@ -219,13 +242,15 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
   const failedDocs = b.docs.filter((d) => d.claimId === r.id && d.readState === "failed").length;
   const { estLow, estHigh, estExact, caseEst: _caseEst, reviewState, reviewTotal, reviewDone, reviewError, lastError, lastErrorAt: _at, state, ...claim } = r;
   const sendingNow = state === "sending";
+  const waiting = waitingOf(r, received, failedDocs, b);
   return {
     ...claim,
     // 계약(Claim.state)은 draft·sent 둘뿐이다. 보내는 중은 아직 접수 전이라 draft 로 두고 sending 으로 알린다
     state: state === "sent" ? "sent" : "draft",
     status,
-    statusLabel: staffCheck === "needed" ? "보험사 담당자 확인 중"
-      : status ? STAGE_LABELS[status].label : sendingNow ? "보내는 중" : "본인 보내기 대기",
+    statusLabel: waiting?.what === "confirm" ? CONFIRM_WAIT_LABEL
+      : staffCheck === "needed" ? STAFF_WAIT_LABEL
+        : status ? STAGE_LABELS[status].label : sendingNow ? "보내는 중" : "본인 보내기 대기",
     waitingForOwner: state !== "sent",
     sending: sendingNow,
     draftedByName: nameOf(r.draftedBy)!,
@@ -241,7 +266,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     lastError,
     premium: r.state !== "sent" ? premiumNotice(b, r.caseIds) : null,
     belowRough,
-    waitingForReview: waitingOf(r, received, failedDocs, b),
+    waitingForReview: waiting,
     staffCheck,
     staffNote: staffCheck === "done"
       ? "보험사 담당자가 원본 서류로 확인해 지급했어요(모의). 지급액은 병원이 보낸 원본 기록으로 산정한 금액이에요."
@@ -495,7 +520,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   if (ctx.me.id !== subject.id) {
     notify(
       subject.id, "claim", `${ctx.me.name} 님이 청구서를 준비했어요`,
-      `${view.cases.length}건, 예상 금액은 ${rangeText(view.estLow, view.estHigh)}이에요. 확인하고 보내기만 누르시면 돼요. 보험금은 본인 계좌(${subject.account})로 들어와요.`,
+      `${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 확인하고 보내기만 누르시면 돼요. 보험금은 본인 계좌(${subject.account})로 들어와요.`,
       "/claims",
     );
   }
@@ -601,7 +626,7 @@ export function removeFromDraft(ctx: Ctx, claimId: string, caseIds: string[]): C
   if (other) {
     notify(
       other, "claim", `${ctx.me.name} 님이 청구서에서 ${out.size}건을 뺐어요`,
-      `남은 ${view.cases.length}건, 예상 금액은 ${rangeText(view.estLow, view.estHigh)}이에요. 뺀 진료는 '받을 돈'에 다시 보여요.`,
+      `남은 ${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 뺀 진료는 '받을 돈'에 다시 보여요.`,
       other === subject.id ? "/claims" : "/family",
     );
   }
@@ -906,7 +931,7 @@ async function sendLocked(ctx: Ctx, claimId: string): Promise<SendResult> {
   for (const h of helpersOf(subject.id)) {
     notify(
       h.delegateId, "claim", `${subject.name} 님이 청구서를 보냈어요`,
-      `${view.cases.length}건이 우체국보험에 접수됐어요 (접수번호 ${receiptNo}). 예상 금액은 ${rangeText(view.estLow, view.estHigh)}이에요.`, "/family",
+      `${view.cases.length}건이 우체국보험에 접수됐어요 (접수번호 ${receiptNo}). 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}.`, "/family",
     );
   }
   return { sent: true, claim: view, transmissionNo, receiptNo, docsToRead: received.length };
@@ -985,7 +1010,15 @@ export function retryReview(ctx: Ctx, claimId: string): ClaimView {
   const again = docsOfClaim(r.id).filter((d) => d.readState === "failed");
   // 검토 작업 자체가 실패(failed)한 경우는 서류가 모두 읽혔어도 결과를 다시 붙여야 하므로 그대로 돌린다
   if (!again.length && r.reviewState === "partial") {
-    throw new AppError("다시 읽을 서류가 없어요. 서류는 모두 읽었고, 확인이 필요한 곳은 우체국보험 심사에서 사람이 확인해요.", 409);
+    // 받은 서류에 확인할 곳이 있으면 본인(또는 작성 권한 가족)이 확인할 수 있다 (R3-2) — 할 일이 없다고 말하지 않는다 (R4-5)
+    const confirmable = docsOfClaim(r.id).some((d) => d.source === "s24" && d.readState === "done" && d.status === "review");
+    throw new AppError(
+      confirmable && receivedConfirmBlock(r.id) === null
+        ? "다시 읽을 서류가 없어요. 서류는 모두 읽었어요 — 받은 서류의 확인할 곳을 확인해 주세요('서류 확인하러 가기'). "
+          + "확인하면 바로 심사가 이어지고, 그대로 두면 보험사 담당자가 원본을 확인해요(모의)."
+        : "다시 읽을 서류가 없어요. 서류는 모두 읽었고, 남은 확인은 보험사 담당자가 원본으로 해요(모의).",
+      409,
+    );
   }
   for (const d of again) updateDoc(d.id, { readState: "pending", status: "review", issues: ["받은 서류를 읽는 중이에요"] });
   updateClaim(r.id, { reviewState: "queued", reviewDone: Math.max(0, r.reviewTotal - again.length), reviewError: null });
@@ -1196,13 +1229,16 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0): void 
     patchClaimMeta(r.id, { unreadable, unreadableAt: unreadable ? demoNow().toISOString() : null });
 
     const snaps = Object.values(caseEst);
-    const allExact = cases.length > 0 && cases.every((c) => c.confirmed) && !claimDocs.some((d) => d.readState !== "done");
+    // 서류는 다 읽었다. 그래도 고친 금액 때문에 담당자가 산정할 건(held)이 있으면 금액은 확정이 아니다 (R4-6) — 읽기 상태(done)와 따로 본다
+    const docsDone = cases.length > 0 && cases.every((c) => c.confirmed) && !claimDocs.some((d) => d.readState !== "done");
+    const heldAny = holds.some((h) => h.reason === "amount_changed");
+    const allExact = docsDone && !heldAny;
     updateClaim(r.id, {
       estAmount: payable, estLow: snaps.reduce((s, e) => s + e.low, 0), estHigh: snaps.reduce((s, e) => s + e.high, 0), estExact: allExact,
-      caseEst, reviewState: allExact ? "done" : "partial", reviewError: null,
+      caseEst, reviewState: docsDone ? "done" : "partial", reviewError: null,
     });
     return {
-      payable, allExact, read: claimDocs.filter((d) => d.source === "s24" && d.readState === "done").length, total: r.reviewTotal, flags: review.flags, review,
+      payable, allExact, docsDone, heldAny, read: claimDocs.filter((d) => d.source === "s24" && d.readState === "done").length, total: r.reviewTotal, flags: review.flags, review,
       failed: claimDocs.filter((d) => d.readState === "failed").length,
     };
   });
@@ -1212,10 +1248,13 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0): void 
   // 다시 읽어도 금액과 서류별 결과가 그대로면 같은 알림을 또 보내지 않는다 (v3 검토 flow-7)
   if (before && before.payable === result.payable && JSON.stringify(before.docs) === JSON.stringify(result.review.docs)) return;
   const cut = result.flags.some((f) => f.includes("보상 제외")) ? " 보상되지 않는 항목이 있어 처음 어림보다 줄었을 수 있어요." : "";
-  const title = result.allExact ? `서류 ${result.read}장을 읽었어요`
+  const title = result.docsDone ? `서류 ${result.read}장을 읽었어요`
     : result.failed > 0 ? `받은 서류 ${result.total}장 가운데 ${result.failed}장을 읽지 못했어요`
       : `서류 ${result.total}장 가운데 ${result.read}장을 읽었어요`;
-  const body = result.allExact
+  const body = result.heldAny && result.docsDone
+    // 고친 금액은 담당자가 병원 기록으로 산정한다 — 어림 합계를 지급액처럼 말하지 않는다 (R4-6)
+    ? "고친 영수증 금액이 찾을 때의 낸 돈과 달라, 보험사 담당자가 병원 기록으로 확인한 뒤 지급해요(모의). 그동안 따로 하실 일은 없어요."
+    : result.allExact
     ? `예상 지급액은 약 ${won(result.payable)}이에요.${cut} 실제 금액은 심사 결과에 따라 달라질 수 있어요.`
     : result.failed > 0
       // 읽지 못한 서류의 금액은 어림이라 지급액으로 말하지 않는다 — 그 건은 지급되지 않고 기다린다 (v3 2차 검토 R2-2)

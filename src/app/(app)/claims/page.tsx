@@ -48,7 +48,7 @@ export default async function ClaimsPage() {
                   <span className="f-title"><span aria-hidden>📄 </span>{whereText(c.cases)}</span>
                   {c.sending ? <span className="tag f-blue">보내고 있어요</span> : <span className="tag red">아직 안 보냈어요</span>}
                 </div>
-                <p>예상 보험금 <strong className="money">{rangeText(c.estLow, c.estHigh)}</strong></p>
+                <p>{c.estExact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.estLow, c.estHigh)}</strong></p>
                 <p className="f-sub">
                   {c.draftedByOther ? `${c.draftedByName} 님이 준비` : isOwner ? "내가 준비" : `${subject.name} 님이 준비`} · {koDateTime(c.createdAt)}
                 </p>
@@ -104,7 +104,11 @@ export default async function ClaimsPage() {
                   ) : fixed ? (
                     <p>확정 예상액 <strong className="f-amount">약 {won(c.estAmount)}</strong><br /><span className="f-sub">서류를 읽고 계산했어요. 심사 결과에 따라 달라질 수 있어요.</span></p>
                   ) : (
-                    <p>예상 보험금 <strong className="f-amount">{rangeText(c.estLow, c.estHigh)}</strong><br /><span className="f-sub">서류를 다 읽으면 정확해져요.</span></p>
+                    // 어림의 까닭은 위의 '기다리는 것' 글(담당자 확인·서류 확인 등)이 이미 말한다 — 그때는 '다 읽으면 정확해져요'를 붙이지 않는다.
+                    // 서류를 다 읽었고 담당자가 정하는 청구에 그 말은 틀리다 (v3 4차 검토 R4-6 · R4-9)
+                    <p>예상 보험금 (어림) <strong className="f-amount">{rangeText(c.estLow, c.estHigh)}</strong>
+                      {(!c.waitingForReview || c.waitingForReview.what === "reading") && <><br /><span className="f-sub">서류를 다 읽으면 정확해져요.</span></>}
+                    </p>
                   )}
                   {c.draftedByOther && <p className="f-sub">{c.draftedByName} 님이 준비하고 {c.sentByName} 님이 보냈어요.</p>}
                   <Link className="btn secondary" href={`/claims/${c.id}`} style={{ marginTop: 10 }}>자세히 보기</Link>

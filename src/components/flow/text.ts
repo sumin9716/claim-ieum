@@ -1,26 +1,15 @@
 /**
- * 화면 글에 쓰는 작은 도우미. 서버·브라우저 어디서나 쓸 수 있게 서버 전용 모듈을 끌어오지 않는다
- * (본체의 rangeText 와 같은 말투를 브라우저에서도 쓰려고 여기에 한 벌 둔다).
+ * 화면 글에 쓰는 작은 도우미. 서버·브라우저 어디서나 쓸 수 있게 서버 전용 모듈을 끌어오지 않는다.
+ * 금액 범위의 말(rangeText·rangeIs·isUpTo·upToText·UPTO_HINT)은 @/lib/format 한 곳의 것을 그대로 다시 내보낸다 —
+ * 서버(알림·건 설명·도우미)와 화면이 같은 규칙을 쓰게 (v3 4차 검토 R4-3. 3차까지는 여기에 따로 한 벌이 있었다).
+ * 작은 쪽이 0원이면 '0원~57,520원' 대신 '많게는 57,520원까지'(R3-8).
  */
-import { josa as josa2, won } from "@/lib/format";
+import { josa as josa2 } from "@/lib/format";
 import type { DocType, VisitKind } from "@/lib/types";
 
-/**
- * 어림의 작은 쪽이 0원일 때(R3-8): '0원~57,520원'은 0원을 받을 것처럼 읽힌다. 작은 쪽이 0원인 것은 서류를 읽기 전에는
- * 공제·특약 항목을 몰라서이니, 큰 쪽만 '많게는 57,520원까지'로 말하고 덧말(UPTO_HINT)로 서류를 읽으면 정확해진다고 알린다.
- */
-export const upToText = (high: number) => `많게는 ${won(high)}까지`;
-export const UPTO_HINT = "서류를 읽으면 정확해져요";
-/** 금액이 '많게는 …까지'로 나오는 범위인가 (덧말을 붙일 자리에서 쓴다) */
-export const isUpTo = (low: number, high: number) => low === 0 && high > 0;
-
-/** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "8,000원~12,000원", 작은 쪽이 0원이면 "많게는 12,000원까지" */
-export const rangeText = (low: number, high: number) =>
-  (low === high ? `약 ${won(low)}` : isUpTo(low, high) ? upToText(high) : `${won(low)}~${won(high)}`);
+export { UPTO_HINT, isUpTo, rangeIs, rangeText, upToText } from "@/lib/format";
 /** 말 뒤에 붙는 '이에요' 또는 '예요' ('…원' 뒤에는 이에요, '…까지' 뒤에는 예요) */
 export const ieyo = (word: string) => josa2(word, "이에요/예요").slice(word.length);
-/** 범위 + '이에요/예요' — '많게는 …까지'에는 '예요'가 붙는다 */
-export const rangeIs = (low: number, high: number) => `${rangeText(low, high)}${ieyo(rangeText(low, high))}`;
 
 export const KIND: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
 
@@ -136,6 +125,16 @@ export const WAIT_TITLE = {
   // 받은 서류에 확인할 곳이 있다 — 본인(또는 가족)이 확인하면 심사가 이어진다. 화면은 '서류 확인하러 가기'를 함께 둔다 (R3-2)
   confirm: "보험사가 서류 확인을 기다려요",
 } as const;
+
+/**
+ * 기다리는 칸의 본문: 본체 글이 제목과 같은 말로 시작하면 그 머리는 빼고 보인다 — '제목 — …'과 '제목. …' 둘 다
+ * (읽는 중의 본체 글 '서류를 읽는 중이라 지급을 기다려요. 다 읽으면…'은 제목이 두 번 나왔다 — v3 4차 검토 R4-9)
+ */
+export function waitBody(w: { what: keyof typeof WAIT_TITLE; text: string }): string {
+  const title = WAIT_TITLE[w.what];
+  for (const sep of [" — ", ". "]) if (w.text.startsWith(title + sep)) return w.text.slice(title.length + sep.length);
+  return w.text;
+}
 
 /** 검토 결과의 맨 끝 일반 안내 — 모든 검토에 붙으므로 '걸리는 것'으로 세지 않는다 */
 const GENERAL_FLAG = /^모의 산식/;

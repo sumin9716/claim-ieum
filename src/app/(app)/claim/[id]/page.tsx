@@ -5,8 +5,8 @@ import { Speak } from "@/components/Speak";
 import { Box, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
 import { Refresher } from "@/components/flow/Refresher";
 import { SendPanel } from "@/components/flow/SendPanel";
-import { roughWhy } from "@/components/cases/text";
-import { KIND, UPTO_HINT, docNames, ieyo, isUpTo, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
+import { roughShort, roughTotalNote } from "@/components/cases/text";
+import { KIND, docNames, ieyo, isUpTo, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
 import { casesOf, claimView, type CaseView, type ClaimView } from "@/lib/claims";
 import { AppError, helpersOf, policiesOf } from "@/lib/core";
 import { koDate, won } from "@/lib/format";
@@ -66,6 +66,11 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   const relation = helpersOf(subject.id).find((h) => h.delegateId === claim.draftedBy)?.relation ?? "가족";
   const drafter = claim.draftedByOther ? `${relation} ${claim.draftedByName} 님` : `${subject.name} 님 본인`;
   const sum = rangeText(claim.estLow, claim.estHigh);
+  // 합계 아래 어림 안내 한 문단 (R4-9) — 건의 어림 까닭은 본체의 건 계산(roughReason·basis)에서
+  const roughNote = roughTotalNote(
+    claim.cases.map((c) => ({ estimate: { ...views.get(c.id)?.estimate, exact: c.estimate.exact }, route: c.route })),
+    { stage: "draft", upTo: isUpTo(claim.estLow, claim.estHigh) },
+  ) ?? "어림한 금액이에요.";
   const where = whereText(claim.cases);
   const hasS24 = claim.s24Cases > 0;
   const offline = claim.cases.filter((c) => views.get(c.id)?.hospital && !views.get(c.id)!.hospital!.online && c.route === "s24");
@@ -123,16 +128,16 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       <ul className="list">
         {claim.cases.map((c) => {
           const v = views.get(c.id);
-          // 어림이면 범위의 근거 한 줄 (v3 2차 검토 R2-11)
-          const why = !c.estimate.exact && v ? roughWhy(v.estimate, { receiptRead: v.coveredSelf != null }) : null;
+          // 건 카드에는 이름표 '(어림)'과 이 건만의 까닭(짝 건·고친 금액)만 — 공통 안내와 범위의 근거(R2-11)는 합계 아래에 한 번 (R4-9)
+          const why = !c.estimate.exact && v ? roughShort(v.estimate) : null;
           return (
             <li key={c.id} className="card">
               <div className="f-head">
                 <span className="f-title">{c.hospitalName}</span>
                 <span className="tag f-grey">{KIND[c.kind]}</span>
               </div>
-              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
-              <p>예상 보험금 <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}{c.heldPaid != null ? ` (고친 영수증 금액 ${won(c.heldPaid)}은 보험사 담당자가 확인해요)` : ""}</p>
+              <p>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
               {why && <p className="f-sub">{why.text}</p>}
               <p className="f-sub"><span aria-hidden>{c.route === "s24" ? "🏥" : "📷"}</span> {howSent(v, c)}</p>
             </li>
@@ -142,9 +147,9 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       <section className="card" aria-label="예상 보험금과 받는 계좌">
         <p className="f-strong">{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
         <p className="f-amount big">{sum}</p>
-        {isUpTo(claim.estLow, claim.estHigh) && <p className="f-sub">{UPTO_HINT} — 서류를 읽기 전에는 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요.</p>}
+        {/* 어림 안내는 이 화면에 한 번 — 건마다의 까닭을 모아 여기서 말한다 (R4-9). 고친 금액(held)은 담당자가 정한다 (R4-6) */}
         <p className="f-sub">
-          {claim.estExact ? "서류를 읽고 계산한 금액이에요." : "병원 서류는 보내는 순간에 가요. 보낸 뒤 서류를 읽으면 금액이 정확해져요."}
+          {claim.estExact ? "서류를 읽고 계산한 금액이에요." : roughNote}
           {" "}실제 보험금은 심사 결과에 따라 달라질 수 있어요.
         </p>
         <dl className="f-kv">

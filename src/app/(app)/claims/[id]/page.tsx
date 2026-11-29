@@ -4,8 +4,8 @@ import { ActionButton } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { Box, CalcLines, CallCenters, DemoBox, NeedSenior, NoBreak, ReadMeter, StatusProgress } from "@/components/flow/Parts";
 import { Refresher } from "@/components/flow/Refresher";
-import { roughWhy } from "@/components/cases/text";
-import { KIND, UPTO_HINT, WAIT_TITLE, ieyo, isUpTo, koDateTime, rangeText, reviewVerdict, whereText } from "@/components/flow/text";
+import { roughShort, roughTotalNote } from "@/components/cases/text";
+import { KIND, WAIT_TITLE, ieyo, isUpTo, koDateTime, rangeText, reviewVerdict, waitBody, whereText } from "@/components/flow/text";
 import { POST_CALL_CENTER, S24_CALL_CENTER } from "@/lib/assistant";
 import { casesOf, claimsOf, type CaseDocView, type ClaimView } from "@/lib/claims";
 import { helpersOf } from "@/lib/core";
@@ -83,13 +83,18 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
   const unreadDocs = claim.cases.flatMap((c) => views.get(c.id)?.docs ?? []).filter((d) => d.readState === "failed").length;
   // 지급이 서류 검토를 기다리는 중이면 무엇을 기다리는지 (본체가 정한다 — 읽는 중 / 읽지 못함 / 검토 실패 / 담당자 확인)
   const waiting = claim.waitingForReview;
-  const staff = claim.staffCheck === "needed";
+  // 담당자 확인 단계로 보이는 것은 본체가 기다리는 것을 'staff' 라 할 때만 — 보험사가 담당자 확인으로 표시했어도 본인 확인을
+  // 기다리는 동안(confirm)은 '서류 확인 대기'다. 상태 줄(statusLabel)·단계 제목·기다리는 칸이 같은 상태를 말하게 (v3 4차 검토 R4-5)
+  const staff = claim.staffCheck === "needed" && waiting?.what !== "confirm";
   // 다시 읽기: 본체가 허락할 때만 (지급을 마친 청구는 409 — 담당자 확인으로 지급된 뒤에도 읽지 못한 서류가 남아 단추가 보였다)
   const canRetry = status !== "paid" && (waiting ? waiting.canRetry : claim.review.state === "failed" || unreadDocs > 0);
   const retry = canRetry && (ctx.canDraft
     ? <ActionButton path={`/api/claims/${claim.id}/review`} className="btn secondary" busyText="다시 읽고 있어요…">읽지 못한 서류 다시 읽기</ActionButton>
     : <p className="f-sub">‘보기만’ 허락받은 상태라 다시 읽기를 누를 수 없어요.</p>);
   const stage = staff ? STAFF_STAGE : STAGE_TEXT[status];
+  // '다 읽으면 금액이 정해져요(정확해져요)'를 위쪽에서 이미 말했는가 — 기다리는 칸(읽는 중) 또는 읽기 칸 (R4-9)
+  const waitHint = !!waiting && status !== "paid" && /정해져요|정확해져요/.test(waitBody(waiting));
+  const hintAbove = waitHint || (claim.review.total > 0 && !settled && status !== "paid");
   const fixed = claim.estExact && settled;
   const review = claim.review.result;
   const docs = claim.cases.flatMap((c) => (views.get(c.id)?.docs ?? []).filter((d) => d.status !== "rejected").map((d) => ({ ...d, where: c.hospitalName })));
@@ -117,7 +122,8 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
       <section className="card" aria-label="진행 상태">
         <div className="f-head">
           <p className="f-title">{whereText(claim.cases)}</p>
-          {staff && <span className="tag red">{claim.statusLabel}</span>}
+          {staff ? <span className="tag red">{claim.statusLabel}</span>
+            : waiting?.what === "confirm" && status !== "paid" && <span className="tag f-grey">{claim.statusLabel}</span>}
         </div>
         <StatusProgress status={status} />
         <p className="f-strong">{stage.title}</p>
@@ -145,7 +151,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
             <span aria-hidden>{waiting.what === "reading" ? "⏳ " : waiting.what === "staff" ? "🧑‍💼 " : waiting.what === "confirm" ? "📝 " : "⚠️ "}</span>{WAIT_TITLE[waiting.what]}
           </h2>
           {/* 본체 글이 제목과 같은 말로 시작하면 그 머리는 한 번만 보인다 */}
-          <p>{waiting.text.startsWith(`${WAIT_TITLE[waiting.what]} — `) ? waiting.text.slice(WAIT_TITLE[waiting.what].length + 3) : waiting.text}</p>
+          <p>{waitBody(waiting)}</p>
           {/* 받은 서류에 확인할 곳이 있으면 그 서류로 바로 간다 — 확인하면 검토 결과가 다시 붙어 심사가 이어진다 (R3-2) */}
           {waiting.what === "confirm" && waiting.confirmDocs.length > 0 && (ctx.canDraft ? (
             <>
@@ -176,7 +182,9 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
                 {status === "paid"
                   // 담당자 확인으로 이미 지급됐다 — '다 읽으면 정확해져요'라고 하면 지급액이 또 바뀔 것처럼 들린다
                   ? "지급은 이미 끝났어요(보험사 담당자 확인). 남은 서류는 기록으로 마저 읽고 있어요. 지급액은 바뀌지 않아요."
-                  : "병원 서류는 보내는 순간에 도착해서, 지금 읽고 있어요. 다 읽으면 예상 보험금이 정확해져요."}
+                  // 위의 기다리는 칸이 '다 읽으면 금액이 정해져요'를 이미 말했으면 되풀이하지 않는다 (R4-9)
+                  : waitHint ? "병원 서류는 보내는 순간에 도착해서, 지금 읽고 있어요."
+                    : "병원 서류는 보내는 순간에 도착해서, 지금 읽고 있어요. 다 읽으면 예상 보험금이 정확해져요."}
               </p>
             </>
           ) : claim.review.state === "done" ? (
@@ -205,17 +213,19 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
         </section>
       )}
 
-      <h2 className="f-h2">{status === "paid" ? "지급된 보험금" : fixed ? "확정 예상액" : "예상 보험금"}</h2>
+      <h2 className="f-h2">{status === "paid" ? "지급된 보험금" : fixed ? "확정 예상액" : "예상 보험금 (어림)"}</h2>
       <section className="card" aria-label="금액">
         <p className="f-amount big">{amountText}</p>
-        {status !== "paid" && !fixed && isUpTo(claim.estLow, claim.estHigh) && <p className="f-sub">{UPTO_HINT} — 서류를 다 읽기 전에는 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요.</p>}
         <p className="f-sub">
           {status === "paid"
             ? claim.staffCheck === "done" ? "보험사 담당자가 병원이 보낸 원본 기록으로 정한 금액으로 지급됐어요(모의)." : "서류를 읽고 계산한 금액으로 지급됐어요(모의)."
             : fixed ? "서류를 읽고 계산한 금액이에요. 실제 지급액은 심사 결과에 따라 달라질 수 있어요."
               : staff ? "서류로 금액을 다 정하지 못해 어림한 범위예요. 지급액은 보험사 담당자가 원본 기록으로 정해요(모의). 어림 금액으로 지급하지 않아요."
                 : waiting?.what === "confirm" ? "받은 서류에 확인할 곳이 있어 아직 어림이에요. 서류를 확인하면 정확해져요. 어림 금액으로 지급하지 않아요."
-                : "아직 서류를 다 읽기 전이라 낸 돈으로 어림한 금액이에요. 서류를 다 읽으면 정확해져요."}
+                // 어림 안내는 이 화면에 한 번 — 위(기다리는 칸·읽기 칸)에서 말했으면 '정확해져요'를 빼고, 작은 쪽 0원의 덧말은 여기서만 (R4-9)
+                : roughTotalNote(claim.cases.map((c) => ({ estimate: { ...views.get(c.id)?.estimate, exact: c.estimate.exact }, route: c.route })),
+                  { stage: "sent", upTo: isUpTo(claim.estLow, claim.estHigh), hintElsewhere: hintAbove })
+                  ?? "아직 서류를 다 읽기 전이라 어림한 금액이에요."}
         </p>
         {/* 서류를 읽어 보니 어림보다 줄었으면 그 까닭(보상 제외 항목) — v3 2차 검토 R2-9 */}
         {claim.belowRough && <p className="notice" role="note">{claim.belowRough.text}</p>}
@@ -225,16 +235,16 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
       <ul className="list">
         {claim.cases.map((c) => {
           const v = views.get(c.id);
-          // 어림이면 범위의 근거 한 줄 (v3 2차 검토 R2-11)
-          const why = !c.estimate.exact && v ? roughWhy(v.estimate, { receiptRead: v.coveredSelf != null }) : null;
+          // 건 카드에는 이름표 '(어림)'과 이 건만의 까닭(짝 건·고친 금액)만 — 공통 안내와 범위의 근거(R2-11)는 합계 아래에 한 번 (R4-9)
+          const why = !c.estimate.exact && v ? roughShort(v.estimate) : null;
           return (
             <li key={c.id} className="card">
               <div className="f-head">
                 <span className="f-title">{c.hospitalName}</span>
                 <span className="tag f-grey">{KIND[c.kind]}</span>
               </div>
-              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
-              <p>{c.estimate.exact ? "받을 돈" : "받을 돈(어림)"} <strong className="money">{c.estimate.exact ? `약 ${won(c.estimate.amount)}` : rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}{c.heldPaid != null ? ` (고친 영수증 금액 ${won(c.heldPaid)}은 보험사 담당자가 확인해요)` : ""}</p>
+              <p>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{c.estimate.exact ? `약 ${won(c.estimate.amount)}` : rangeText(c.estimate.low, c.estimate.high)}</strong></p>
               {why && <p className="f-sub">{why.text}</p>}
               {c.belowRough && claim.cases.length > 1 && <p className="f-sub">{c.belowRough.text}</p>}
               {v && v.estimate.lines.length > 0 && (

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AutoRefresh } from "@/components/consoles/AutoRefresh";
 import { CLAIM_TAG, kst } from "@/components/consoles/labels";
-import { won } from "@/lib/format";
+import { rangeText, won } from "@/lib/format";
 import {
   ONLINE_CLAIM_LIMIT, PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, PROCESS_STEPS, REVIEW_AFTER_SEC, STAGE_LABELS, inbox,
 } from "@/lib/insurer";
@@ -71,7 +71,7 @@ export default function InsurerInbox() {
                   <td data-label="청구 건 · 금액" className="num">
                     {r.cases.length}건
                     <div>{r.estAmount != null ? <strong>{won(r.estAmount)}</strong>
-                      : r.estRange ? <span className="nowrap">{won(r.estRange.low)}~{won(r.estRange.high)} (어림)</span>
+                      : r.estRange ? <span className="nowrap">{rangeText(r.estRange.low, r.estRange.high)} (어림)</span>
                         : <span className="muted">청구인 어림 없음 — 서류로 산정</span>}</div>
                   </td>
                   <td data-label="서류" className="num">{r.docs.length}장</td>

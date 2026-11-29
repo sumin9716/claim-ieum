@@ -232,11 +232,13 @@ describe("judge — 병원 찾기와 날짜", () => {
     expect(near.hospital?.id).toBe("37300015");
     expect(near.hospitalName).toBe("수성튼튼정형외과의원");
     expect(near.checks.find((c) => c.id === "hospital")!.detail).toContain("한 글자");
-    // 두 글자 이상 다르거나 등록되지 않은 기관은 서류에 적힌 이름을 그대로 쓴다 (미연계 기관으로 본다)
+    // 두 글자 이상 다르거나 등록되지 않은 기관은 서류에 적힌 이름을 쓰되, 그 이름이 맞는지 사람이 확인한다 (4차 R4-7 —
+    // 3차까지는 그대로 ok 였다. 등록 기관으로 정해지지 않은 이름의 받침 하나 오독이 확신도 97~99로 통과했다)
     const unknown = noBiz("수성톤톤정형외과의원");
     expect(unknown.hospital).toBeNull();
-    expect(unknown).toMatchObject({ status: "ok", hospitalName: "수성톤톤정형외과의원" });
-    expect(noBiz("한빛가정의학과의원")).toMatchObject({ status: "ok", hospital: null });
+    expect(unknown).toMatchObject({ status: "review", hospitalName: "수성톤톤정형외과의원" });
+    expect(unknown.reviewFields).toContain("hospitalName");
+    expect(noBiz("한빛가정의학과의원")).toMatchObject({ status: "review", hospital: null });
     // 이름을 아예 못 읽으면 확인 필요
     expect(noBiz(null)).toMatchObject({ status: "review", reviewFields: ["hospitalName"] });
   });

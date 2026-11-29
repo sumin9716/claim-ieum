@@ -13,7 +13,7 @@ import { blockReason, inquire } from "../silson24";
 import type { CardPayment, DocType, S24Block, VisitRef } from "../types";
 import { adoptOrphans, isOpen, loadBoard, normName, refreshStages } from "./board";
 import { casesOfUser, insertCase, updateCase, type CaseRow } from "./store";
-import { blockText, rangeText, saveUnreachable, summaryOfBoard, urgentText, viewsOf, type Summary } from "./view";
+import { blockText, rangeIs, saveUnreachable, summaryOfBoard, urgentText, viewsOf, type Summary } from "./view";
 
 /** 병상이 있는 기관에서 이 금액 이상을 한 번에 냈으면 입원이었을 수 있다고 덧붙인다 (시연용으로 정한 값) */
 const MAYBE_INPATIENT_FROM = 300_000;
@@ -152,7 +152,7 @@ export function findGaps(ctx: Ctx): FindResult {
   // 새로 찾은 건이 있으면 본인과 연결된 가족에게 알린다
   if (found > 0) {
     const urgent = urgentText(summary);
-    const total = `지금 청구할 수 있는 진료는 모두 ${summary.open}건, 다 받으면 ${rangeText(summary.low, summary.high)}이에요.`;
+    const total = `지금 청구할 수 있는 진료는 모두 ${summary.open}건, 다 받으면 ${rangeIs(summary.low, summary.high)}.`;
     notify(
       subject.id, "gap", `받지 못한 보험금 ${found}건을 찾았어요`,
       `${total}${urgent} 금액은 서류를 읽기 전의 어림이라 달라질 수 있어요.`, "/gaps",

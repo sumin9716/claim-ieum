@@ -1,5 +1,23 @@
 export const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
 
+// ───────────────────────── 금액 범위 ─────────────────────────
+// 서버(알림·건 설명·도우미)와 화면이 같은 규칙을 쓰도록 여기 한 곳에 둔다 (v3 4차 검토 R4-3).
+// 서류를 읽기 전의 어림은 공제·특약 항목을 몰라 작은 쪽이 0원일 때가 많다. '0원~57,520원'은 0원을 받을 것처럼 읽히므로
+// 큰 쪽만 '많게는 57,520원까지'로 말하고, 덧말(UPTO_HINT)로 서류를 읽으면 정확해진다고 알린다.
+
+/** '많게는 …까지' 옆에 붙이는 덧말 */
+export const UPTO_HINT = "서류를 읽으면 정확해져요";
+/** 금액이 '많게는 …까지'로 나오는 범위인가 (작은 쪽 0원, 큰 쪽 0원 초과) */
+export const isUpTo = (low: number, high: number) => low === 0 && high > 0;
+export const upToText = (high: number) => `많게는 ${won(high)}까지`;
+/** 금액 범위를 말로: 같으면 "약 12,000원", 작은 쪽이 0원이면 "많게는 12,000원까지", 그 밖에는 "8,000원~12,000원" */
+export function rangeText(low: number, high: number): string {
+  if (low === high) return `약 ${won(low)}`;
+  return isUpTo(low, high) ? upToText(high) : `${won(low)}~${won(high)}`;
+}
+/** 범위 + '이에요/예요' — "약 12,000원이에요", "많게는 12,000원까지예요" (문장 끝에 쓴다) */
+export const rangeIs = (low: number, high: number) => josa(rangeText(low, high), "이에요/예요");
+
 export function koDate(iso: string): string {
   if (!iso) return "";
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);

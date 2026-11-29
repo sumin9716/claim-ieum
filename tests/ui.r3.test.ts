@@ -208,7 +208,10 @@ describe("R3-8 어림의 작은 쪽이 0원이면 '많게는 …까지'", () => 
 
     const list = await gapsPage();
     expect(list.text).not.toMatch(ZERO);
-    expect(list.text).toContain("많게는 57,520원까지 — 서류를 읽으면 정확해져요");
+    // 4차 R4-9: 덧말은 카드마다(3차에는 12번) 되풀이하지 않고 목록 위에 한 번 — '많게는 …까지'와 덧말은 여전히 보인다
+    expect(list.text).toContain("많게는 57,520원까지");
+    expect(list.text).toContain("영수증을 읽으면 정확해져요");
+    expect(list.text.match(/정확해져요/g)).toHaveLength(1);
 
     const c = at("u_han", "수성튼튼정형외과의원", "2026-06-02");
     const detail = await casePage(c.id);

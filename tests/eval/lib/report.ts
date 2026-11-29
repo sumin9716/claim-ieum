@@ -59,20 +59,25 @@ const TUNING_SEEDS = "101,202";
 /**
  * 조정 집합 밖의 시드로 잰 보고서의 머리말과 원자료 파일. 시드 짝마다 '그 집합이 언제의 보류 집합이었는가'가 다르다.
  *  - 303·404: 2차 수정의 보류 집합. 3차 수정(R3-7)에서 이 집합의 오독 한 장(견본 1번 영수증 2단계·시드 303)을 보고 규칙을 바꿨으므로 이제는 보류가 아니다.
- *  - 505·606: 3차 수정의 보류 집합(새로 정한 시드). 마지막에 한 번만 잰다.
+ *  - 505·606: 3차 수정의 보류 집합(새로 정한 시드). 4차 수정(R4-7)에서 이 집합의 결과(등록되지 않은 견본 기관 이름 오독 4장이 청구이음 검사를 지남)를 보고
+ *    청구이음 규칙을 더했으므로 그 뒤로는 보류가 아니다. OCR 판독 규칙은 이 결과를 보고 바꾸지 않았다.
  */
 const OTHER_SEEDS: Record<string, { json: string; note: string }> = {
   "303,404": {
     json: "docs/ocr-eval-heldout.json",
     note: "**2차 수정(R2-4) 때 쓴 보류 집합이다(시드 303·404). 그 뒤 3차 수정(R3-7)에서 이 집합에서 나온 오독(견본 1번 영수증 2단계·시드 303, 가상한빛병원 → 가상한빚병원)을 보고 "
       + "규칙을 바꿨으므로 이제는 보류 집합이 아니다 — 조정에 쓴 집합처럼 읽어야 한다.** 3차 수정의 보류 집합은 시드 505·606 이다([ocr-eval-heldout2.md](ocr-eval-heldout2.md)). "
-      + "아래는 3차 수정 뒤의 코드로 다시 잰 값이다(보조).",
+      + "아래는 4차 수정 뒤의 코드(OCR 판독은 3차와 같고, 청구이음의 기관 확인만 더함)로 다시 잰 값이다(보조).",
   },
   "505,606": {
     json: "docs/ocr-eval-heldout2.json",
     note: "**3차 수정(R3-7)의 보류 집합이다(시드 505·606, 이번에 새로 정한 시드).** 규칙은 조정 집합(시드 101·202, [ocr-eval.md](ocr-eval.md)), 2차 보류 집합(303·404)의 한 장, 조정용으로 더 찍은 시드 707·808 의 이름 칸 조각을 보며 정했고, "
       + "이 집합은 규칙을 다 고친 뒤 마지막에 한 번만 쟀으며 그 결과를 보고 규칙을 다시 고치지 않았다. "
-      + "1.1 절의 '2차 후' 행은 그 뒤에 기준값을 보려고 판독 코드의 변형 읽기(src/lib/ocr/fields.ts)만 2차 판으로 바꿔 같은 집합을 잰 것이다(tests/eval/lib/history.ts).",
+      + "1.1 절의 '2차 후' 행은 그 뒤에 기준값을 보려고 판독 코드의 변형 읽기(src/lib/ocr/fields.ts)만 2차 판으로 바꿔 같은 집합을 잰 것이다(tests/eval/lib/history.ts). "
+      + "**4차 수정(R4-7)에서 505·606 의 결과를 보고 청구이음 규칙을 더했다 — 그 뒤로는 보류가 아니다.** 3차 후 이 집합에서 등록 기관 목록에 없는 견본 기관의 이름 오독 4장"
+      + "(가상한빛병원 → 가상한빚병원 2장, 모의중앙종합병원 → 모의중앙총합병원 2장)이 OCR 과 청구이음 검사를 모두 지났고, 4차에서 청구이음이 등록 기관으로 정해지지 않은 "
+      + "기관 이름을 사람 확인으로 보내게 했다. OCR 판독 규칙은 이 결과를 보고 바꾸지 않았으므로 OCR 판정 수치는 3차 후와 같고, '청구이음 검사 뒤' 수치만 바뀐다. "
+      + "다음 판의 규칙을 재려면 새 보류 시드가 필요하다.",
   },
 };
 
@@ -134,10 +139,14 @@ export function renderMarkdown(r: EvalReportX): string {
     p("### 1.1 판 비교 — 같은 평가 집합을 판마다 잰 것");
     p(
       "1차 전: 검토 1차 수정 전의 코드(커밋 6ae80ee). 1차 후: 1차 수정 뒤(커밋 fa59c10) — 식별 항목을 지키는 장치를 더해 오인식은 줄었지만 맞는 값까지 사람 확인으로 넘기는 일이 늘었다. "
-      + "2차 후: 그 오경보를 줄인 판(커밋 65fee96). 3차 후: 지금 — 기관 이름 칸에 1.5배 변형 한 쌍과 1.75배 받침 확인 변형을 더해, 2차 규칙에서 다시 통과하던 받침 하나 오독(가상한빛병원 → 가상한빚병원)을 잡는 판"
+      + "2차 후: 그 오경보를 줄인 판(커밋 65fee96). 3차 후: 기관 이름 칸에 1.5배 변형 한 쌍과 1.75배 받침 확인 변형을 더한 판(커밋 117d722) — "
+      + "303·404 의 그 사진(견본 1번 영수증 2단계·시드 303, 가상한빛병원 → 가상한빚병원)은 잡지만, 505·606 에서는 모든 변형이 같게 틀린 같은 종류 오독 2장(가상한빚병원)과 "
+      + "자음 하나 오독 2장(모의중앙종합병원 → 모의중앙총합병원)이 여전히 OCR 을 통과한다. "
+      + "4차 후: 지금 — OCR 판독은 3차와 같다. 청구이음이 등록 기관(사업자등록번호·요양기관기호·이름)으로 정해지지 않은 서류의 기관 이름을 그대로 믿지 않고 "
+      + "사람 확인(review)으로 보낸다(R4-7) — 위의 오독은 이 확인에서 걸린다. 그래서 OCR 판정 칸은 3차 후와 같고 '청구이음 검사 뒤' 칸만 다르다"
       + "(무엇을 바꿨는지는 4.6.1 절과 6 절). 지난 판의 수치는 tests/eval/lib/history.ts 에 옮겨 적은 것이다.",
     );
-    const cur = { label: "**3차 후 (지금)**", passByLevel: L.map((s) => autoPass(s)), pass: autoPass(o), idWrong: o.wrongAccept.id, money: o.wrongAccept.money,
+    const cur = { label: "**4차 후 (지금)**", passByLevel: L.map((s) => autoPass(s)), pass: autoPass(o), idWrong: o.wrongAccept.id, money: o.wrongAccept.money,
       afterClaim: [o.afterClaim.wrongAny, o.afterClaim.ok] as Ratio, mustRefer: [r.mustRefer.reduce((s, x) => s + x.okWrong, 0), r.mustRefer.reduce((s, x) => s + x.n, 0)] as Ratio,
       byField: o.wrongAcceptByField as Record<string, number> };
     p(table(
@@ -277,7 +286,7 @@ export function renderMarkdown(r: EvalReportX): string {
         ["판", ...keys.map((k) => GRADE_LABEL[k as GradeKey] ?? k), "오경보만으로 넘긴 장 (0·1·2·3단계)"],
         [
           ...before.map((h) => [h.label, ...keys.map((k) => String(h.falseAlarms![k] ?? 0)), (h.onlyFalseAlarm ?? []).map((x) => `${x[0]}/${x[1]}`).join(" · ")]),
-          ["**3차 후 (지금)**", ...keys.map((k) => String(now[k] ?? 0)), rc.onlyFalseAlarm.map((n, i) => `${n}/${rc.notOk[i]}`).join(" · ")],
+          ["**4차 후 (지금)**", ...keys.map((k) => String(now[k] ?? 0)), rc.onlyFalseAlarm.map((n, i) => `${n}/${rc.notOk[i]}`).join(" · ")],
         ],
       ));
     }
@@ -364,7 +373,9 @@ export function renderMarkdown(r: EvalReportX): string {
     ? `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장에서 틀리게 읽힌 식별 항목은 없었다 (95% 상한 ${upper(o.wrongAccept.id)}). ${idGuard}`
     : `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장 가운데 ${o.wrongAccept.id[0]}장에서 식별 항목이 틀린 채 통과했다 (${fieldCounts(o.wrongAcceptByField)}). `
       + `${idGuard} 그래도 같은 오독이 모든 읽기에서 되풀이되면 통과한다(흐린 사진에서 '희 → 회'처럼 획이 하나 다른 글자). `
-      + "환자 성명은 청구이음이 본인 이름과 한 글자까지 대조하므로(4.7 절의 '청구이음 검사 뒤') 그대로 청구되지 않는다. 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.");
+      + "환자 성명은 청구이음이 본인 이름과 한 글자까지 대조하므로(4.7 절의 '청구이음 검사 뒤') 그대로 청구되지 않는다. "
+      + "기관 이름은 청구이음이 등록 기관(사업자등록번호·요양기관기호·이름)으로 찾지 못하면 사람 확인으로 보낸다(4차 수정 R4-7 — 견본 서류의 기관은 등록 목록에 없어 "
+      + "판독이 맞아도 '청구이음 검사 뒤 ok' 에서 빠진다). 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.");
   const missing = Object.keys(o.missingAcceptByField).length;
   if (missing) lines.push(`- **읽지 못한 채 통과한 값**: ${fieldCounts(o.missingAcceptByField)}. 필수 항목이 아니라서 통과한 것이다. 틀린 값은 아니지만, 그 값이 필요한 뒤 단계(예: 처방전의 질병분류기호로 서류 요건을 채우는 일)에서 다시 막힌다.`);
   const refWrong = r.mustRefer.filter((m) => m.okWrong);
@@ -403,7 +414,7 @@ export function renderMarkdown(r: EvalReportX): string {
     "npm run eval:ocr -- --sample 60  # 병원 이력에서 뽑는 장수",
     "npm run eval:ocr -- --cases DIR  # 틀린 값이 통과한 사례의 이미지·읽은 값을 DIR 에 남긴다",
     "npm run eval:ocr -- --report-only  # 다시 읽지 않고 지난 실행의 낱장 기록으로 이 보고서만 다시 쓴다",
-    "npm run eval:ocr -- --photo-seeds 505,606 --out DIR  # 3차 수정의 보류 집합 (docs/ocr-eval-heldout2.md). 303,404 는 2차 때의 보류 집합",
+    "npm run eval:ocr -- --photo-seeds 505,606 --out DIR  # 3차 수정의 보류 집합 (docs/ocr-eval-heldout2.md — 4차에서 이 결과를 보고 청구이음 규칙을 더해 이제는 보류가 아니다). 303,404 는 2차 때의 보류 집합",
     "```",
   );
   return out.join("\n");

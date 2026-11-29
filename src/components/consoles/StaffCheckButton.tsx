@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/components/client";
 
 /**
@@ -12,10 +12,13 @@ export function StaffCheckButton({ receiptNo }: { receiptNo: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // 화면이 준비되기 전(하이드레이션 전)에 누른 것은 아무 일도 하지 않으므로, 준비될 때까지 단추를 막아 둔다 (e2e J-04 가끔 실패)
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   return (
     <div>
       <button
-        type="button" className="btn" disabled={busy}
+        type="button" className="btn" disabled={busy || !ready}
         onClick={async () => {
           setBusy(true);
           setErr("");

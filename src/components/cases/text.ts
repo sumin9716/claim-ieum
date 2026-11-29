@@ -3,8 +3,7 @@
  * 서버·클라이언트 양쪽에서 쓰므로 서버 전용 모듈은 타입으로만 가져온다.
  */
 import type { CaseView } from "@/lib/claims";
-import { isUpTo, upToText } from "@/components/flow/text";
-import { daysLeftText, josa, koDate, won } from "@/lib/format";
+import { daysLeftText, isUpTo, josa, koDate, upToText, won } from "@/lib/format";
 import type { DocType, FieldKey, S24Block, SkipReason, VisitKind } from "@/lib/types";
 
 export const KIND_LABEL: Record<VisitKind, string> = { outpatient: "외래", inpatient: "입원", pharmacy: "약국" };
@@ -15,7 +14,8 @@ const BREAK = "\u200b";
 
 /**
  * 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "약 8,000~12,000원".
- * 작은 쪽이 0원이면 "많게는 12,000원까지" — '약 0~12,000원'은 0원을 받을 것처럼 읽힌다 (v3 3차 검토 R3-8, flow/text 의 upToText)
+ * 작은 쪽이 0원이면 "많게는 12,000원까지" — '약 0~12,000원'은 0원을 받을 것처럼 읽힌다 (v3 3차 검토 R3-8).
+ * 그 말은 서버와 같은 @/lib/format 의 upToText 를 쓴다 (4차 R4-3). 좁은 칸용 줄바꿈 자리와 '약 8,000~12,000원' 꼴만 이 화면의 것이다
  */
 export function rangeWon(low: number, high: number): string {
   if (high === 0) return "0원";
@@ -24,7 +24,8 @@ export function rangeWon(low: number, high: number): string {
 }
 /** 범위 + '이에요/예요' (문장 끝에 쓴다) */
 export const rangeWonIs = (low: number, high: number) => josa(rangeWon(low, high), "이에요/예요");
-export { UPTO_HINT, ieyo, isUpTo } from "@/components/flow/text";
+export { ieyo } from "@/components/flow/text";
+export { UPTO_HINT, isUpTo } from "@/lib/format";
 
 /**
  * 큰 글씨로 보여 줄 때의 짧은 범위: "약 57만~66만원". 1만원이 안 되거나 확정된 금액은 그대로 쓴다.
@@ -252,15 +253,25 @@ export function periodText(date: string, endDate: string, fmt: (iso: string) => 
 export const ESTIMATE_CAVEAT = "서류를 읽기 전의 어림이라 서류와 심사에 따라 달라질 수 있어요.";
 
 /** 어림(exact=false)인 금액이 가진 덧정보 — 본체(claims/board · rules)가 채운다. 서버 전용 모듈을 끌어오지 않으려고 모양만 적는다 */
-type RoughInfo = {
+export type RoughInfo = {
   exact: boolean;
   /** own_docs: 이 건의 서류를 아직 읽지 않음 / group_partner: 공제를 함께 나누는 같은 날 다른 건의 서류를 기다림 (R2-13) */
-  roughReason?: "own_docs" | "group_partner";
+  /** held: 영수증 금액을 사람이 고쳐 찾을 때의 낸 돈과 달라 보험사 담당자가 병원 기록으로 정한다 — 그 전까지 찾을 때의 낸 돈으로 어림 (R4-6) */
+  roughReason?: "own_docs" | "group_partner" | "held";
   waitingFor?: readonly { caseId: string; hospitalName: string; date: string }[];
   /** 범위의 근거 (rules.RoughEstimate.basis — 카드 결제만 / 실손24 조회 / 급여·비급여 나눔). 건 계산이 그대로 넘긴다 (R2-11) */
   basis?: { source: string; text: string };
 };
 const waitsPartner = (e: RoughInfo) => !e.exact && e.roughReason === "group_partner";
+const isHeld = (e: RoughInfo) => !e.exact && e.roughReason === "held";
+
+/**
+ * 고친 금액 때문에 담당자 확인으로 가는 건의 어림 까닭 — 본체(claims/board)의 estimate.notes 첫 줄과 같은 말 (v3 4차 검토 R4-6).
+ * 이 건은 서류를 다 읽었으니 '서류를 읽기 전'·'서류를 읽으면 정확해져요'라고 하지 않는다. 담당자 확인은 가상 우체국보험 규칙이라 '모의'
+ */
+export const HELD_WHY = "고친 영수증 금액은 보험사 담당자가 병원 기록으로 확인해 정해요(모의). 그 전까지는 찾을 때의 낸 돈으로 어림한 금액이에요.";
+/** 받을 돈 덧말에서 held 건을 세는 말 — 본체 claims.estimateNoteText 와 같은 말 */
+const HELD_COUNT = (n: number) => `${n}건은 고친 금액이라 보험사 담당자가 정할 때까지 찾을 때의 낸 돈으로 어림한 금액`;
 
 /**
  * 받을 돈 합계 아래의 덧말. 몇 건은 서류로 확인했는데도 '서류를 읽기 전의 어림'이라고만 하면
@@ -273,7 +284,19 @@ export function estimateNote(open: readonly { estimate: RoughInfo }[]): string |
   const done = open.filter((c) => c.estimate.exact).length;
   if (n === 0 || done === n) return null;
   const partner = open.filter((c) => waitsPartner(c.estimate)).length;
-  const before = n - done - partner;
+  const held = open.filter((c) => isHeld(c.estimate)).length;
+  const before = n - done - partner - held;
+  if (held > 0) {
+    // 고친 금액(held)은 '서류를 읽기 전'으로 세지 않는다 — 문장은 본체의 claims.estimateNoteText 와 같다 (R4-6)
+    if (held === n) return HELD_WHY;
+    const parts = [
+      done > 0 ? `${done}건은 서류로 확인한 금액` : "",
+      before > 0 ? `${before}건은 서류를 읽기 전의 어림` : "",
+      partner > 0 ? `${partner}건은 서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림` : "",
+      HELD_COUNT(held),
+    ].filter(Boolean);
+    return `${n}건 가운데 ${parts.join(", ")}이에요.`;
+  }
   if (partner === 0) {
     if (done === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
     return `${n}건 가운데 ${done}건은 서류로 확인한 금액이고, 나머지 ${n - done}건은 서류를 읽기 전의 어림이에요.`;
@@ -290,9 +313,13 @@ export function estimateNote(open: readonly { estimate: RoughInfo }[]): string |
 /** 합계를 읽어 줄 때의 단서: 어림이 모두 짝 건을 기다리는 것이면 '서류를 읽기 전'이라 하지 않는다 (R2-13) */
 export function estimateCaveat(open: readonly { estimate: RoughInfo }[]): string {
   const rough = open.filter((c) => !c.estimate.exact);
-  return rough.length > 0 && rough.every((c) => waitsPartner(c.estimate))
-    ? "같은 날 다른 건의 서류를 기다리는 어림이라 서류와 심사에 따라 달라질 수 있어요."
-    : ESTIMATE_CAVEAT;
+  if (rough.length > 0 && rough.every((c) => waitsPartner(c.estimate))) return "같은 날 다른 건의 서류를 기다리는 어림이라 서류와 심사에 따라 달라질 수 있어요.";
+  // 고친 금액(held)은 담당자가 정한다 — '서류를 읽기 전'이라 하지 않는다 (R4-6)
+  if (rough.length > 0 && rough.every((c) => isHeld(c.estimate))) return "고친 금액은 보험사 담당자가 병원 기록으로 정하니(모의), 그 전까지의 어림이라 달라질 수 있어요.";
+  if (rough.length > 0 && rough.every((c) => waitsPartner(c.estimate) || isHeld(c.estimate))) {
+    return "같은 날 다른 건의 서류를 기다리거나 보험사 담당자가 정할 금액이 있는 어림이라 달라질 수 있어요.";
+  }
+  return ESTIMATE_CAVEAT;
 }
 
 /**
@@ -308,11 +335,65 @@ export function roughWhy(e: RoughInfo, opts: { receiptRead?: boolean } = {}): { 
     const names = [...new Set(partners.map((m) => m.hospitalName))].join("·");
     return { text: `이 건의 서류는 다 확인했어요. 같은 날 ${names} 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).`, partners };
   }
+  // 고친 금액 때문에 담당자 확인으로 가는 건: 서류는 다 읽었다 — 담당자가 병원 기록으로 정한다고 말한다 (R4-6)
+  if (isHeld(e)) return { text: HELD_WHY, partners: [] };
   const basis = e.basis?.text ? ` ${e.basis.text}` : "";
   const text = opts.receiptRead
     ? `영수증은 읽었지만 다른 서류가 모자라 아직 어림한 금액이에요.${basis} 필요한 서류를 모두 읽으면 정확해져요.`
     : `영수증을 읽기 전이라 어림한 금액이에요.${basis} 서류를 읽으면 정확해져요.`;
   return { text, partners: [] };
+}
+
+// ───────────────────────── 청구서·청구 진행 화면의 어림 안내 (v3 4차 검토 R4-9) ─────────────────────────
+// 같은 안내('…서류를 읽으면 정확해져요')가 건 카드마다·합계에서 되풀이돼 한 화면에 네 번 넘게 나왔다.
+// 공통 안내는 합계 아래에 한 번(roughTotalNote), 건 카드에는 이름표 '예상 보험금 (어림)'과 그 건만의 까닭(roughShort)만 둔다.
+
+/** 건 카드의 짧은 어림 까닭: 같은 날 짝 건을 기다릴 때만(그 건 이름과 링크). 서류를 읽기 전·고친 금액은 이름표 '(어림)'으로 충분하다 */
+export function roughShort(e: RoughInfo): { text: string; partners: { caseId: string; hospitalName: string; date: string }[] } | null {
+  if (e.exact) return null;
+  if (waitsPartner(e) && e.waitingFor?.length) {
+    const partners = [...e.waitingFor];
+    const names = [...new Set(partners.map((m) => m.hospitalName))].join("·");
+    return { text: `같은 날 ${names} 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).`, partners };
+  }
+  // 고친 금액(held)은 청구서 위의 '보험사 담당자가 확인할 것' 칸과 합계 아래 안내가 이미 말한다 — 카드에서 되풀이하지 않는다
+  return null;
+}
+
+/**
+ * 청구서 합계 아래의 어림 안내 한 문단 — 어림인 건들의 까닭을 모아 한 번만 말한다. 어림인 건이 없으면 null.
+ *  stage 'draft' 보내기 전 / 'sent' 보낸 뒤(받은 서류를 읽는 중)
+ *  upTo: 합계의 작은 쪽이 0원 — '적게는 0원일 수도 있어요'를 여기서 한 번 (R3-8)
+ *  hintElsewhere: 같은 화면 위쪽(기다리는 칸·읽기 칸)이 이미 '다 읽으면 정해져요'를 말했으면 true — 되풀이하지 않는다
+ * 범위의 근거(카드 결제만 / 실손24 조회 — R2-11)는 서로 다른 것만 한 번씩 붙인다.
+ */
+export function roughTotalNote(
+  items: readonly { estimate: RoughInfo; route: "s24" | "paper" }[],
+  opts: { stage: "draft" | "sent"; upTo: boolean; hintElsewhere?: boolean },
+): string | null {
+  const rough = items.filter((c) => !c.estimate.exact);
+  if (!rough.length) return null;
+  const own = rough.filter((c) => !waitsPartner(c.estimate) && !isHeld(c.estimate));
+  const out: string[] = [];
+  if (own.length) {
+    let head: string;
+    if (opts.stage === "draft") {
+      head = own.every((c) => c.route === "s24")
+        ? "병원 서류는 보내는 순간에 가요. 보낸 뒤 서류를 읽으면 정확해져요"
+        : "서류를 다 읽기 전이라 낸 돈으로 어림한 금액이에요. 서류를 읽으면 정확해져요";
+    } else {
+      head = opts.hintElsewhere ? "아직 서류를 다 읽기 전이라 낸 돈으로 어림한 금액이에요" : "아직 서류를 다 읽기 전이라 낸 돈으로 어림한 금액이에요. 서류를 다 읽으면 정확해져요";
+    }
+    const tail = !opts.upTo ? "."
+      : /정확해져요$/.test(head) ? " — 서류를 읽기 전에는 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요."
+        : " — 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요.";
+    out.push(head + tail);
+    const bases = [...new Set(own.map((c) => c.estimate.basis?.text).filter((t): t is string => !!t))];
+    out.push(...bases);
+  }
+  if (rough.some((c) => waitsPartner(c.estimate))) out.push("같은 날 다른 건(약국 등)과 공제를 함께 나눠, 그 건의 서류를 기다리는 어림이 있어요.");
+  if (rough.some((c) => isHeld(c.estimate))) out.push(HELD_WHY);
+  return out.join(" ");
 }
 
 /**

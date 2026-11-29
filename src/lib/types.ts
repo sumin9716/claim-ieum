@@ -480,9 +480,11 @@ export interface Estimate {
    * (선택, v3 2차 검토 R2-13) 어림(exact=false)인 이유 — 청구이음의 건 계산(claims/board)이 채운다.
    *  - "own_docs": 이 건의 서류를 아직 읽지 않았다(또는 다 확인하지 않았다)
    *  - "group_partner": 이 건의 서류는 다 확인했지만, 공제를 함께 나누는 같은 날 묶음의 다른 건(waitingFor)이 아직 어림이다
+   *  - "held": (v3 4차 검토 R4-6) 사람이 고친 영수증 금액이 찾을 때의 낸 돈과 달라 보험사 담당자가 병원 기록으로 산정한다 —
+   *    범위는 찾을 때의 낸 돈(카드 결제액 등)으로 어림한 것이다
    * 확정이면 없다.
    */
-  roughReason?: "own_docs" | "group_partner";
+  roughReason?: "own_docs" | "group_partner" | "held";
   /** (선택) roughReason 이 group_partner 일 때, 서류를 읽으면 이 건의 금액이 정해지는 묶음 상대 건 */
   waitingFor?: { caseId: string; hospitalName: string; date: string }[];
 }

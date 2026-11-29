@@ -42,7 +42,10 @@ function caseFact(c: CaseView) {
       // 어림인 이유를 구분한다 — 서류를 다 읽었는데 같은 날 짝 건 때문에 어림인 건을 '읽기 전'이라 하지 않는다 (v3 2차 검토 R2-13)
       : c.estimate.roughReason === "group_partner" && c.estimate.waitingFor?.length
         ? `${rangeText(c.estimate.low, c.estimate.high)} (서류는 읽었고, 같은 날 ${[...new Set(c.estimate.waitingFor.map((w) => w.hospitalName))].join("·")} 건의 서류를 읽으면 정해지는 범위)`
-        : `${rangeText(c.estimate.low, c.estimate.high)} (서류를 읽기 전의 범위)`,
+        // 고친 영수증 금액은 확정이 아니다 — 담당자가 병원 기록으로 정한다 (v3 4차 검토 R4-6)
+        : c.estimate.roughReason === "held"
+          ? `${rangeText(c.estimate.low, c.estimate.high)} (고친 영수증 금액이 찾을 때의 낸 돈과 달라 보험사 담당자가 병원 기록으로 정할 금액 — 찾을 때의 낸 돈 기준 범위, 모의)`
+          : `${rangeText(c.estimate.low, c.estimate.high)} (서류를 읽기 전의 범위)`,
     청구_기한: `${koDate(c.deadline)} (${daysLeftText(c.daysLeft)})${c.urgent ? " — 기한 임박" : ""}`,
     // 기한을 센 기준 — 입원은 퇴원일부터 센다(모의 규칙)
     기한_기준: c.kind === "inpatient" ? "퇴원한 날부터 3년 (입원을 퇴원일로 세는 것은 모의 규칙)" : "진료받은 날부터 3년",

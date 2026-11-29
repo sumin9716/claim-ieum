@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { ClaimBuilder, type PickCase } from "@/components/flow/ClaimBuilder";
 import { Box, NeedSenior } from "@/components/flow/Parts";
-import { roughWhy } from "@/components/cases/text";
 import { docNames, rangeText } from "@/components/flow/text";
 import { casesOf, claimsOf, summaryFor, type CaseView } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -14,6 +13,12 @@ function whyNot(v: CaseView): string {
   if (v.missing.length) return v.route === "s24" ? "병원이 보내 주지 않는 서류가 더 필요해요." : "서류를 사진으로 올려야 해요.";
   return v.explain;
 }
+
+/** 범위의 근거 (rules.RoughEstimate.basis — 건 계산이 그대로 넘긴다. 계약의 Estimate 에는 없는 덧정보라 모양만 본다) */
+const basisOf = (v: CaseView) => {
+  const b = (v.estimate as { basis?: { source: string; text: string } }).basis;
+  return b ? { source: b.source, text: b.text } : undefined;
+};
 
 function toPick(v: CaseView): PickCase {
   const uploaded = v.docs.filter((d) => d.status === "ok" && d.source !== "s24");
@@ -28,9 +33,13 @@ function toPick(v: CaseView): PickCase {
     uploadedNames: docNames(uploaded.map((d) => d.docType)),
     offline: v.s24Now === "HOSPITAL_OFFLINE",
     mates: v.groupMates,
-    // 어림의 근거 한 줄과, 같은 날 짝 건을 기다리는 어림인지 (v3 2차 검토 R2-11 · R2-13)
-    roughWhy: roughWhy(v.estimate, { receiptRead: v.coveredSelf != null })?.text ?? null,
-    partnerWait: !v.estimate.exact && v.estimate.roughReason === "group_partner",
+    // 어림의 까닭(서류를 읽기 전 / 같은 날 짝 건 / 고친 금액)과 범위의 근거 — 화면이 건 카드에는 짧게, 합계 아래에는 한 번 말한다
+    // (v3 2차 검토 R2-11 · R2-13, 4차 R4-6 · R4-9)
+    rough: {
+      exact: v.estimate.exact, roughReason: v.estimate.roughReason,
+      waitingFor: v.estimate.waitingFor?.map((m) => ({ caseId: m.caseId, hospitalName: m.hospitalName, date: m.date })),
+      basis: basisOf(v),
+    },
   };
 }
 

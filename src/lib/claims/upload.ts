@@ -23,7 +23,7 @@ import {
   type Visit, type VisitKind,
 } from "../types";
 import {
-  adoptOrphans, amountHoldOf, amountHoldText, applyDocs, isDead, isHeld, isLive, isOpen, isReceiptType, matchCase, normName, numField, ocrMoneyOf, PAID_MISMATCH,
+  adoptOrphans, amountHoldOf, amountHoldText, applyDocs, isDead, isHeld, isLive, isOpen, isReceiptType, matchCase, normName, numField, ocrMoneyOf, PAID_MISMATCH, RECEIVED_FOUND_HOW,
   PAID_MISMATCH_REASONS, paidReasonLabel, paidReasonOf, reasonFits, receiptPaid, refreshStages, strField, type AmountHoldRecord, type DocKey, type OcrMoney,
   type PaidMismatchReason, type PaidReasonRecord,
 } from "./board";
@@ -62,9 +62,11 @@ export interface DocDetail extends CaseDocView {
   parsed: StoredParsed | null;
   /**
    * (R2-3) 영수증 금액이 찾을 때의 낸 돈과 달라 '확인 필요'인 영수증이면 두 금액 — 확인 화면이 까닭(PAID_MISMATCH_REASONS)을 묻는다.
-   * how: '카드로 결제한 금액' 또는 '실손24 진료내역의 낸 돈'. 해당 없으면 null
+   * how: '카드로 결제한 금액' 또는 '실손24 진료내역의 낸 돈'('실손24 진료 기록의 금액' — 실손24 로 받은 서류). 해당 없으면 null.
+   * reasonAllowed: 까닭을 골라 확인할 수 있는가 (v3 4차 검토 R4-4). 실손24 로 받은 영수증은 같은 병원의 진료 기록과 견주므로 false —
+   * 금액이 다르면 잘못 읽은 것이라 숫자를 고쳐야 한다. 화면은 false 면 까닭 고르기를 숨긴다 (보내면 confirmDoc 이 400)
    */
-  paidMismatch: { receipt: number; found: number; how: string } | null;
+  paidMismatch: { receipt: number; found: number; how: string; reasonAllowed: boolean } | null;
   /** (R2-3) 사람이 고른 '금액이 다른 까닭'의 기록 (고른 까닭으로 통과한 영수증). 없으면 null */
   paidReason: (PaidReasonRecord & { label: string; byName: string | null }) | null;
   /**
@@ -104,6 +106,8 @@ export const MAX_IMAGE_PIXELS = 100_000_000;
 /** 이 확신도 아래로 읽은 값은 사람이 봐야 한다 (계약: OcrField.confidence 60 미만) */
 const SURE = 60;
 const OTHER_PERSON = "다른 분의 서류예요";
+/** 등록 기관으로 정해지지 않은 서류의 기관 이름을 사람에게 묻는 말 (R4-7) */
+export const UNLISTED_HOSPITAL = "등록된 병원·약국 목록에서 찾지 못했어요 — 서류의 병원 이름이 맞는지 확인해 주세요";
 const sha256Hex = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const MONEY: readonly FieldKey[] = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered", "totalAmount", "patientTotal"];
 /** 실제로 있는 날짜인가 (2024-13-40 처럼 모양만 날짜인 글자는 아니다) */
@@ -124,7 +128,9 @@ function toDetail(d: DocRow): DocDetail {
     ...caseDocView(d), mime: d.mime, sha256: d.sha256,
     uploadedByName: nameOf(d.uploadedBy), confirmedBy: d.confirmedBy ?? null, confirmedByName: nameOf(d.confirmedBy),
     receiptNo: d.receiptNo, rxNo: d.rxNo, parsed: d.parsed,
-    paidMismatch: mismatch ? { receipt: receipt!, found: found!, how: foundHow(c!) } : null,
+    paidMismatch: mismatch
+      ? { receipt: receipt!, found: found!, how: d.source === "s24" ? RECEIVED_FOUND_HOW : foundHow(c!), reasonAllowed: d.source !== "s24" }
+      : null,
     paidReason: why ? { ...why, label: paidReasonLabel(why.reason), byName: nameOf(why.by) } : null,
     amountHold: hold && c
       ? { ...hold, label: paidReasonLabel(hold.reason), how: foundHow(c), held: isHeld(d), text: amountHoldText(c, hold) }
@@ -310,8 +316,15 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
   } else if (found.hospital) {
     const fuzzy = found.how === "한 글자 다르게 읽힌 상호" ? `, 서류에는 '${strField(p, "hospitalName")}'` : "";
     out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `${found.hospital.name} (${josa(found.how!, "으로/로")} 찾음${fuzzy})` });
-  } else if (out.hospitalName) out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `등록된 기관에서 찾지 못해 서류에 적힌 이름(${out.hospitalName})을 그대로 써요` });
-  else review("병원(약국) 이름을 읽지 못했어요", "hospitalName");
+  } else if (out.hospitalName && p.fields.hospitalName?.origin === "user") {
+    // 사람이 서류를 보고 확인한 이름이면 그 이름을 쓴다. 그래도 서류 사이 기관 대조의 기준은 되지 않는다 (R3-6 — registryHospital)
+    out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `등록된 기관에서 찾지 못해 사람이 확인한 이름(${out.hospitalName})을 그대로 써요` });
+  } else if (out.hospitalName) {
+    // 등록된 기관(사업자등록번호·요양기관기호·상호)으로 정해지지 않은 서류의 기관 이름은 판독 확신도가 높아도 그대로 믿지 않는다 —
+    // 받침·자음 하나 오독(가상한빛→가상한빚, 종합→총합)이 확신도 94~99로 통과한 적이 있다(평가 사진 시드 505·606, v3 4차 검토 R4-7)
+    review(UNLISTED_HOSPITAL, "hospitalName");
+    out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: false, detail: `등록된 병원·약국 목록에서 찾지 못했어요 (서류의 이름: ${out.hospitalName})` });
+  } else review("병원(약국) 이름을 읽지 못했어요", "hospitalName");
 
   // ── 날짜 ──
   if (out.periodStart && out.periodStart > today()) review("진료일이 오늘보다 뒤로 읽혔어요. 날짜를 확인해 주세요", "periodStart");
@@ -579,9 +592,10 @@ function matchHospitalNames(subject: User, caseIds: ReadonlySet<string>): Set<st
       });
       if (!anchor) continue;
       // 병원 이름 말고는 걸리는 것이 없어야 한다: 그 이름을 또렷하다고 쳐도 판정이 통과이고, 남은 사유가 모두 판독 단계의 것이어야 한다
+      // ('등록된 목록에서 찾지 못했어요'(R4-7)도 병원 이름에 대한 사유다 — 번호로 정해진 영수증과 맞으면 그 기관으로 정리된다)
       const base = assessDoc({ ...p, lines: [] });
       const sure = assessDoc({ ...p, fields: { ...p.fields, hospitalName: { ...f, confidence: 100 } }, lines: [] });
-      if (sure.status !== "ok" || sure.issues.length || !d.issues.every((x) => base.issues.includes(x))) continue;
+      if (sure.status !== "ok" || sure.issues.length || !d.issues.every((x) => base.issues.includes(x) || x === UNLISTED_HOSPITAL)) continue;
       const detail = `${h.name} — 같은 건의 영수증에서 확인한 병원과 같아요 (진료일${moneyCompared ? "·금액" : ""}도 같아요`
         + `${exact ? "" : `, 서류에는 '${raw}'`})`;
       updateDoc(d.id, {
@@ -924,6 +938,10 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const paidReason = opts?.paidReason;
   if (paidReason !== undefined && paidReason !== null && !PAID_MISMATCH_REASONS.some((r) => r.id === paidReason)) {
     throw new AppError("금액이 다른 까닭이 올바르지 않아요.");
+  }
+  // 실손24 로 받은 서류에는 까닭을 고르는 길이 없다 — 받아 두고 아무 효과 없이 같은 글로 되돌리던 것(3차)을 분명히 알린다 (R4-4)
+  if (received && paidReason) {
+    throw new AppError("실손24 로 받은 서류에는 금액이 다른 까닭을 고를 수 없어요 — 병원의 진료 기록과 같은 금액이어야 해요. 서류의 숫자를 다시 확인해 주세요.");
   }
 
   const p: StoredParsed = JSON.parse(JSON.stringify(doc.parsed)) as StoredParsed;

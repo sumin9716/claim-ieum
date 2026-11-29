@@ -8,7 +8,8 @@ import { Speak } from "@/components/Speak";
 import { daysLeftText, koDate, won } from "@/lib/format";
 import type { VisitKind } from "@/lib/types";
 import { Box, FlowSteps, NoBreak } from "./Parts";
-import { KIND, UPTO_HINT, isUpTo, josa, rangeText } from "./text";
+import { roughShort, roughTotalNote, type RoughInfo } from "@/components/cases/text";
+import { KIND, isUpTo, josa, rangeText } from "./text";
 
 /** 고르기 목록의 한 건 — 서버가 본체의 CaseView 에서 화면에 필요한 것만 추려 준다 */
 export interface PickCase {
@@ -39,10 +40,8 @@ export interface PickCase {
   offline: boolean;
   /** 같은 날 묶음(진료 + 약국)의 다른 건 */
   mates: string[];
-  /** 어림이면 그 근거 한 줄 (범위가 왜 넓은지, 또는 어느 짝 건을 기다리는지). 확정이면 null (v3 2차 검토 R2-11) */
-  roughWhy: string | null;
-  /** 서류는 다 읽었지만 같은 날 짝 건 때문에 어림인가 (R2-13) */
-  partnerWait: boolean;
+  /** 어림의 까닭과 범위의 근거 (R2-11 · R2-13 · R4-6). 공통 안내는 합계 아래 한 번, 건 카드에는 짝 건 이름만 (R4-9) */
+  rough: RoughInfo;
 }
 
 interface Props {
@@ -135,10 +134,8 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
   const low = chosen.reduce((s, c) => s + c.low, 0);
   const high = chosen.reduce((s, c) => s + c.high, 0);
   const exact = chosen.length > 0 && chosen.every((c) => c.exact);
-  // 어림의 까닭: 서류를 읽기 전인 건이 하나라도 있으면 그 말을, 모두 같은 날 짝 건을 기다리는 것이면 그 말을 한다 (R2-13)
-  const roughNote = chosen.some((c) => !c.exact && !c.partnerWait)
-    ? "서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 서류를 읽으면 정확해져요."
-    : "서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림이에요. 그 건의 서류를 읽으면 정확해져요.";
+  // 어림의 까닭을 모아 한 문단으로 — 서류를 읽기 전 / 같은 날 짝 건 (R2-13) / 고친 금액 (R4-6). 작은 쪽 0원의 덧말도 여기서 한 번 (R4-9)
+  const roughNote = roughTotalNote(chosen.map((c) => ({ estimate: { ...c.rough, exact: c.exact }, route: c.route })), { stage: "draft", upTo: isUpTo(low, high) }) ?? "";
   const hasS24 = chosen.some((c) => c.route === "s24");
   const anyOffline = chosen.some((c) => c.offline);
   // 같은 날 다녀온 약국·병원이 있는데 하나만 골랐을 때 알려 준다 — 함께 내면 내가 내는 몫을 한 번만 뺀다
@@ -231,7 +228,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
                     <span className="tag f-grey">{KIND[c.kind]}</span>
                   </div>
                   <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
-                  <p>예상 보험금 <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+                  <p>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.low, c.high)}</strong></p>
                   <div className="f-tags">
                     {c.route === "s24"
                       ? <span className="tag">🏥 병원이 서류를 바로 보내요</span>
@@ -274,7 +271,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
           <div className="f-bar" role="region" aria-label="고른 진료 합계">
             <div className="f-line" aria-live="polite">
               <span>고른 진료 <strong>{chosen.length}건</strong></span>
-              <span>{exact ? "예상 보험금" : "예상 보험금(어림)"} <strong className="money">{sumText}</strong></span>
+              <span>{exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{sumText}</strong></span>
             </div>
             <button
               type="button"
@@ -327,8 +324,9 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
               <span className="tag f-grey">{KIND[c.kind]}</span>
             </div>
             <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
-            <p>예상 보험금 <strong className="money">{rangeText(c.low, c.high)}</strong></p>
-            {c.roughWhy && <p className="f-sub">{c.roughWhy}</p>}
+            <p>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+            {/* 건 카드에는 이 건만의 까닭(짝 건)만 — 공통 안내와 범위의 근거는 합계 아래에 한 번 (R4-9) */}
+            {roughShort(c.rough) && <p className="f-sub">{roughShort(c.rough)!.text}</p>}
             <Box kind={c.route === "s24" ? "info" : "plain"} icon={c.route === "s24" ? "🏥" : "📷"} title="서류는 이렇게 가요">
               <p>{howSent(c)}</p>
             </Box>
@@ -340,11 +338,10 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
       <section className="card" aria-label="예상 보험금">
         <p className="f-strong">{exact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
         <p className="f-amount big">{sumText}</p>
-        {chosen.length > 0 && isUpTo(low, high) && <p className="f-sub">{UPTO_HINT} — 적게는 0원일 수도 있어요.</p>}
         <p className="f-sub">
           {exact
             ? "서류를 읽고 계산한 금액이에요."
-            : `${roughNote}${chosen.some((c) => c.route === "s24" && !c.exact) ? " 병원이 보내는 서류는 보낸 뒤에 읽어요." : ""}`}
+            : roughNote}
           {" "}실제 보험금은 우체국보험의 심사 결과에 따라 달라질 수 있어요.
         </p>
       </section>

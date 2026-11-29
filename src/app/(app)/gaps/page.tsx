@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
-import { KIND_LABEL, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
+import { KIND_LABEL, UPTO_HINT, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, isUpTo, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
 import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -59,7 +59,12 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${sum.needDocs + sum.review}건이에요.`
       + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
     : `지금은 청구할 진료가 없어요.${urgentText(sum)}`;
-  const note = estimateNote(open);
+  // '많게는 …까지'의 덧말(서류를 읽으면 정확해져요)은 카드마다 되풀이하지 않고 위에 한 번 (v3 4차 검토 R4-9).
+  // 덧말 문장(note)이 이미 그 말을 하면 따로 붙이지 않는다
+  const baseNote = estimateNote(open);
+  const upToHint = open.some((c) => isUpTo(c.estimate.low, c.estimate.high)) && !/정확해져요/.test(baseNote ?? "")
+    ? `‘많게는 …까지’인 건은 ${UPTO_HINT}.` : null;
+  const note = [baseNote, upToHint].filter(Boolean).join(" ") || null;
   const lockedWhy = ctx.canDraft ? null
     : `내역 확인만 허락받았어요. 청구서 준비는 ${s.name} 님 본인이나 '청구서 작성까지' 허락받은 가족이 할 수 있어요.`;
 

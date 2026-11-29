@@ -4,9 +4,9 @@ import { AutoRefresh } from "@/components/consoles/AutoRefresh";
 import { CLAIM_KIND_LABEL, CLAIM_TAG, DOC_SOURCE_LABEL, REVIEW_STATUS, kst } from "@/components/consoles/labels";
 import { Crumbs } from "@/components/consoles/Shell";
 import { StaffCheckButton } from "@/components/consoles/StaffCheckButton";
-import { won } from "@/lib/format";
+import { rangeText, won } from "@/lib/format";
 import {
-  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, getClaim, getReview, payDueDate,
+  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, getClaim, payDueDate, reviewTotalLabel,
 } from "@/lib/insurer";
 import { maskName } from "@/lib/silson24";
 import { DOC_LABEL, type ClaimStatus, type DocType } from "@/lib/types";
@@ -14,9 +14,12 @@ import { DOC_LABEL, type ClaimStatus, type DocType } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const STAGES: ClaimStatus[] = ["received", "reviewing", "paid"];
-/** 청구인이 보낸 금액: 확정액, 어림 범위, 또는 없음 (어림의 작은 쪽을 청구 금액처럼 보이지 않게 — v3 2차 검토 R2-11) */
+/**
+ * 청구인이 보낸 금액: 확정액, 어림 범위, 또는 없음 (어림의 작은 쪽을 청구 금액처럼 보이지 않게 — v3 2차 검토 R2-11).
+ * 범위는 청구이음과 같은 말(format.rangeText — 작은 쪽이 0원이면 '많게는 …까지', v3 4차 검토 R4-3)
+ */
 const claimantAmount = (amount: number | null, range: { low: number; high: number } | null | undefined) =>
-  amount != null ? won(amount) : range ? `${won(range.low)} ~ ${won(range.high)} (어림)` : "청구인 어림 없음 — 서류로 산정";
+  amount != null ? won(amount) : range ? `${rangeText(range.low, range.high)} (어림)` : "청구인 어림 없음 — 서류로 산정";
 const docLabel = (t: string) => (Object.hasOwn(DOC_LABEL, t) ? DOC_LABEL[t as DocType] : t === "unknown" ? "알 수 없는 서류" : t);
 
 /** 접수 건 상세: 청구 건, 서류, 서류 검토 결과, 지급 계좌 */
@@ -24,7 +27,8 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
   const { receiptNo } = await params;
   const c = getClaim(decodeURIComponent(receiptNo));
   if (!c) notFound();
-  const review = getReview(c.receiptNo);
+  // 저장된 검토 결과(getReview)가 아니라 접수 건에 실린 것 — 지급 뒤에는 합계 줄 이름이 바뀐다 (접수함과 같은 규칙, v3 4차 검토 R4-2)
+  const review = c.review;
   const at = STAGES.indexOf(c.status);
   const paidSum = c.cases.reduce((n, x) => n + x.paid, 0);
 
@@ -187,7 +191,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
               {review.lines.map((l, i) => (
                 <FragmentRow key={i} label={l.label} amount={l.amount} />
               ))}
-              <dt className="total">서류로 확정한 지급 예정액</dt><dd className="total">{won(review.payable)}</dd>
+              <dt className="total">{reviewTotalLabel(c)}</dt><dd className="total">{won(review.payable)}</dd>
             </dl>
             {c.estAmount != null && review.payable !== c.estAmount && (
               <p className="muted">청구서의 예상 보험금 {won(c.estAmount)}과 {won(Math.abs(review.payable - c.estAmount))} 차이가 납니다 — 서류를 읽기 전에는 낸 돈만 알았기 때문입니다.</p>

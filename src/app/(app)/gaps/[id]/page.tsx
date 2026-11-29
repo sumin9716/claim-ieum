@@ -273,12 +273,16 @@ export default async function CaseDetail({ params, searchParams }: {
           <dt>구분</dt><dd>{KIND_LABEL[c.kind]}</dd>
           <dt>진료과</dt><dd>{c.dept ?? "서류를 읽으면 알 수 있어요"}</dd>
           <dt>병명</dt><dd>{diagnosis ? `${diagnosis}${kcd ? ` (${kcd})` : ""}` : kcd ? `분류기호 ${kcd}` : "서류를 읽으면 알 수 있어요"}</dd>
-          <dt>낸 돈</dt><dd><strong>{won(c.paid)}</strong>{c.coveredSelf != null ? <span className="muted"> (영수증에서 읽은 금액)</span> : <span className="muted"> ({c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>}</dd>
+          <dt>낸 돈</dt><dd><strong>{won(c.paid)}</strong>{c.heldPaid != null
+            // 고친 영수증 금액은 담당자가 병원 기록으로 정한다 — 어림과 계산 줄은 찾을 때의 낸 돈을 쓴다 (R4-6)
+            ? <span className="muted"> ({c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>
+            : c.coveredSelf != null ? <span className="muted"> (영수증에서 읽은 금액)</span> : <span className="muted"> ({c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>}</dd>
+          {c.heldPaid != null && <><dt>고친 영수증 금액</dt><dd>{won(c.heldPaid)} <span className="muted">(보험사 담당자가 병원 기록으로 확인해요, 모의)</span></dd></>}
           {foundBy && <><dt>찾은 곳</dt><dd>{foundBy}</dd></>}
         </dl>
         {c.confirmed && c.coveredSelf != null && (
           <details>
-            <summary>영수증에서 읽은 금액 보기</summary>
+            <summary>{c.heldPaid != null ? "고친 영수증 금액 보기" : "영수증에서 읽은 금액 보기"}</summary>
             <dl className="facts">
               <dt>건강보험이 되는 진료 중 내가 낸 돈</dt><dd>{won(c.coveredSelf)}</dd>
               <dt>건강보험이 되지만 전부 내가 낸 돈</dt><dd>{won(c.fullSelf ?? 0)}</dd>

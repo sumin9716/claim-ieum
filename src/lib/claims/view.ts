@@ -4,7 +4,7 @@
  */
 import { AppError, getUser, type Ctx } from "../core";
 import { all, demoNow, run } from "../db";
-import { fixJosa, koDate, won } from "../format";
+import { fixJosa, isUpTo, josa, koDate, rangeIs, rangeText, won } from "../format";
 import { getHospital } from "../hospital";
 import {
   daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore, roughEstimateGroup,
@@ -12,7 +12,7 @@ import {
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
-import { docNeeds, isClaimable, isDead, isHeld, isOpen, loadBoard, zeroText, type Board, type DocNeeds } from "./board";
+import { amountHoldOf, docNeeds, foundShort, isClaimable, isDead, isHeld, isLive, isOpen, loadBoard, zeroText, type AmountHoldRecord, type Board, type DocNeeds } from "./board";
 import { UNREACHABLE_TABLE } from "./schema";
 import { claimMeta, type CaseRow, type DocRow, type ExcludedWhy } from "./store";
 
@@ -58,6 +58,11 @@ export interface CaseView extends GapCase {
   docNotes: string[];
   /** 실손24 로 보내면 병원이 전송할 서류 종류 (종이 경로면 빈 배열) */
   s24DocTypes: DocType[];
+  /**
+   * 사람이 고친 영수증 금액(담당자 확인으로 넘긴 금액). 그런 영수증이 없으면 null.
+   * 그 건의 paid 는 어림에 쓴 찾을 때의 낸 돈(카드 결제액)이다 — 화면의 '낸 돈'과 계산 줄이 같은 금액을 쓰게 (v3 4차 재검증)
+   */
+  heldPaid: number | null;
   docs: CaseDocView[];
   nextAction: NextAction;
   /** 지금 상태를 쉬운 말로 */
@@ -101,7 +106,8 @@ export interface BelowRough {
 }
 
 export function belowRoughText(low: number, high: number, amount: number, items: readonly ExcludedWhy[]): string {
-  const range = rangeText(low, high);
+  // '많게는 …까지'는 '…보다' 앞에 바로 붙이면 어색하다 — '어림한 금액(많게는 …까지)보다'
+  const range = isUpTo(low, high) ? `금액(${rangeText(low, high)})` : rangeText(low, high);
   if (items.length) {
     return `서류를 읽어 보니 보상하지 않는 항목(${items.map((x) => `${x.label} ${won(x.amount)}`).join(", ")})이 있어, `
       + `찾을 때 어림한 ${range}보다 적은 ${won(amount)}이에요. 치료 목적이었다면 보험사에 확인해 보세요.`;
@@ -190,13 +196,16 @@ export function s24Fallback(
 
 const labels = (list: readonly DocRequirement[]) => [...new Set(list.map((r) => r.label))].join(", ");
 
-/** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "8,000원~12,000원" */
-export function rangeText(low: number, high: number): string {
-  return low === high ? `약 ${won(low)}` : `${won(low)}~${won(high)}`;
-}
+/**
+ * 금액 범위를 말로 — format.rangeText 와 같다(서버와 화면이 한 규칙을 쓴다, v3 4차 검토 R4-3).
+ * 같으면 "약 12,000원", 작은 쪽이 0원이면 "많게는 12,000원까지", 그 밖에는 "8,000원~12,000원"
+ */
+export { rangeIs, rangeText };
 
 interface ExplainExtra {
   fb: S24Fallback | null;
+  /** 고친 금액 때문에 담당자 확인으로 넘기는 영수증의 기록 (없으면 null) — R4-6 */
+  hold: AmountHoldRecord | null;
   deadline: string;
   expired: boolean;
   /** 서류로 확정해 보니 받을 보험금이 0 이다 (그 사유) */
@@ -211,6 +220,17 @@ function partnerText(est: Estimate): string {
   if (est.exact || est.roughReason !== "group_partner" || !est.waitingFor?.length) return "";
   const names = [...new Set(est.waitingFor.map((w) => w.hospitalName))].join("·");
   return ` 같은 날 ${names} 건과 공제를 함께 나눠요 — 그 건의 서류를 읽으면 금액이 정해져요. 함께 청구하면 좋아요.`;
+}
+
+/**
+ * 고친 영수증 금액 때문에 보험사 담당자에게 넘기는 건의 설명 (R3-1, v3 4차 검토 R4-6). 고친 금액은 확정 예상액이 아니다 —
+ * 담당자가 병원 기록으로 산정하고, 그 전까지는 찾을 때의 낸 돈(카드 결제액 등)으로 어림한 범위만 말한다.
+ * (3차에서는 '서류 확인이 끝났어요. 예상 보험금은 약 93,000원이에요'처럼 고친 금액을 확정값으로 보였다 — 담당자는 300원 지급)
+ */
+function heldText(c: CaseRow, hold: Pick<AmountHoldRecord, "receipt" | "found">, est: Estimate): string {
+  const how = foundShort(c);
+  return `고친 영수증 금액(${won(hold.receipt)})이 ${josa(`${how}(${won(hold.found)})`, "과/와")} 달라, 보내면 보험사 담당자가 확인한 뒤 지급해요(모의) — `
+    + `지급액은 담당자가 병원 기록으로 산정해요. ${how} 기준으로는 ${rangeIs(est.low, est.high)}.`;
 }
 
 function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirement[], est: Estimate, s24Now: S24Block | null, x: ExplainExtra): string {
@@ -240,16 +260,20 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
     case "review": return "올린 서류에 확인할 곳이 있어요. 읽은 값이 맞는지 봐 주세요.";
     case "reading": return "서류를 읽고 있어요. 잠시만 기다려 주세요.";
     case "ready": {
+      if (x.hold) {
+        // 고친 금액은 확정값이 아니다 — '서류 확인이 끝났어요. 예상 보험금은 …'이라고 하지 않는다 (R4-6)
+        return `${heldText(c, x.hold, est)} ${action === "need_docs" ? `청구하려면 ${labels(missing)}이(가) 더 필요해요.` : "청구서를 만들어 보내면 돼요."}`;
+      }
       const partner = partnerText(est);
       if (fb?.paperReady) {
-        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
+        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
       }
       if (fb && action === "need_docs") {
-        return `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
+        return `서류를 읽었어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
       }
       return action === "need_docs"
-        ? `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
-        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} 청구서를 만들어 보내면 돼요.`;
+        ? `서류를 읽었어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
+        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} 청구서를 만들어 보내면 돼요.`;
     }
     default:
       if (c.route === "s24") {
@@ -335,6 +359,10 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
   // 실손24 로 지금 보낼 수 없는 s24 건은 종이 경로의 서류 요건을 본다 (응답 없음은 잠깐일 수 있어, 사진이 다 있을 때만)
   const fb = live ? s24Fallback(c, b.cases, b.docs) : null;
   const needs = fb && (fb.permanent || fb.paperReady) ? fb.paperNeeds : docNeeds(c, b.cases, b.docs);
+  // 고친 금액 때문에 담당자 확인으로 넘기는 영수증 (보낸 건은 청구 내역이 따로 말한다)
+  const anyHeld = b.docs.find((d) => d.caseId === c.id && isLive(d) && isHeld(d));
+  const heldAmt = anyHeld ? amountHoldOf(anyHeld.parsed) : null;
+  const hold = c.stage !== "claimed" ? heldAmt : null;
 
   let nextAction: NextAction = "none";
   if (nothing) nextAction = "none";
@@ -363,14 +391,16 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     risk,
     required: needs.required, missing: live ? needs.missing : [], docNotes: needs.notes,
     s24DocTypes: c.route === "s24" ? s24DocTypes ?? [] : [],
+    // 고친 금액은 담당자가 확인한다 — 어림은 찾을 때의 낸 돈으로 하므로 '낸 돈'도 그 금액으로 보인다 (R4-6 의 화면 짝)
+    ...(heldAmt ? { paid: heldAmt.found } : {}),
+    heldPaid: heldAmt ? heldAmt.receipt : null,
     docs: b.docs.filter((d) => d.caseId === c.id).map(docView),
     nextAction,
     // 조사는 받침에 맞게 서버에서 끝낸다 — 알림·도우미가 이 문장을 그대로 옮긴다
-    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, deadline, expired, nothing })
-      // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1)
-      + (b.docs.some((d) => d.caseId === c.id && isHeld(d)) && c.stage !== "claimed"
-        ? ` 고친 영수증 금액이 ${c.cardPaymentId ? "카드 결제액" : "실손24 진료내역의 낸 돈"}과 달라, 보내면 보험사 담당자가 확인한 뒤 지급해요(모의).`
-        : "")),
+    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, hold, deadline, expired, nothing })
+      // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1).
+      // ready 단계는 explainOf 가 이 말로 시작한다 (R4-6). 청구서에 담긴 건 등은 그 단계의 말 뒤에 붙인다
+      + (hold && c.stage !== "ready" ? ` ${heldText(c, hold, e.estimate)}` : "")),
     groupMates: c.groupKey ? b.cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m)).map((m) => m.id) : [],
     open,
     hospital: hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null,
@@ -428,6 +458,8 @@ export interface Summary {
    */
   beforeDocs: number;
   waitingPartner: number;
+  /** (v3 4차 검토 R4-6) 고친 영수증 금액 때문에 보험사 담당자가 병원 기록으로 산정할 건 — 찾을 때의 낸 돈으로 어림한다. beforeDocs 에 세지 않는다 */
+  held: number;
   /**
    * 기한이 90일 이하로 남은 건 수와 가장 가까운 기한 — 청구 대상 건과, 청구서에 담겨 본인의 보내기를 기다리는 건을 함께 센다
    * (가족이 준비해 두고 아직 보내지 않은 청구서의 기한도 흐르기 때문 — v3 검토 flow-5)
@@ -473,8 +505,9 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     low: open.reduce((s, v) => s + v.estimate.low, 0),
     high: open.reduce((s, v) => s + v.estimate.high, 0),
     exact: open.every((v) => v.estimate.exact),
-    beforeDocs: open.filter((v) => !v.estimate.exact && v.estimate.roughReason !== "group_partner").length,
+    beforeDocs: open.filter((v) => !v.estimate.exact && v.estimate.roughReason !== "group_partner" && v.estimate.roughReason !== "held").length,
     waitingPartner: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "group_partner").length,
+    held: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "held").length,
     urgent: urgent.length,
     nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0).map((v) => v.deadline).sort()[0] ?? null,
     urgentDrafted: urgent.filter((v) => v.stage === "drafted").length,
@@ -534,16 +567,19 @@ export function urgentText(s: Pick<Summary, "urgent"> & Partial<Pick<Summary, "u
  * 서류를 다 읽은 건까지 '서류를 읽기 전의 어림'으로 세었다). 모두 확정이면(또는 건이 없으면) null.
  * 화면의 components/cases/text.ts estimateNote 를 대신할 수 있게 같은 첫 두 문장을 쓴다.
  */
-export function estimateNoteText(s: Pick<Summary, "open" | "exact" | "beforeDocs" | "waitingPartner">): string | null {
+export function estimateNoteText(s: Pick<Summary, "open" | "exact" | "beforeDocs" | "waitingPartner"> & Partial<Pick<Summary, "held">>): string | null {
   const n = s.open;
   if (n === 0 || s.exact) return null;
-  const rough = s.beforeDocs + s.waitingPartner;
+  const held = s.held ?? 0;
+  const rough = s.beforeDocs + s.waitingPartner + held;
   const done = Math.max(0, n - rough);
-  if (done === 0 && s.waitingPartner === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
+  if (done === 0 && s.waitingPartner === 0 && held === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
   const parts = [
     done > 0 ? `${done}건은 서류로 확인한 금액` : "",
     s.beforeDocs > 0 ? `${s.beforeDocs}건은 서류를 읽기 전의 어림` : "",
     s.waitingPartner > 0 ? `${s.waitingPartner}건은 서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림` : "",
+    // R4-6: 고친 금액은 확정이 아니다 — 담당자가 병원 기록으로 정한다
+    held > 0 ? `${held}건은 고친 금액이라 보험사 담당자가 정할 때까지 찾을 때의 낸 돈으로 어림한 금액` : "",
   ].filter(Boolean);
   return `${n}건 가운데 ${parts.join(", ")}이에요.`;
 }
@@ -552,5 +588,5 @@ export function estimateNoteText(s: Pick<Summary, "open" | "exact" | "beforeDocs
 export function summaryText(s: Pick<Summary, "open" | "low" | "high" | "urgent"> & Partial<Pick<Summary, "urgentDrafted">>, who?: User): string {
   if (!s.open) return (s.urgentDrafted ?? 0) > 0 ? `새로 청구할 진료는 없어요.${urgentText(s)}` : "지금은 받지 못한 보험금이 없어요.";
   const head = who ? `${who.name} 님이 ` : "";
-  return `${head}청구할 수 있는 진료가 ${s.open}건, 모두 받으면 ${rangeText(s.low, s.high)}이에요.${urgentText(s)}`;
+  return `${head}청구할 수 있는 진료가 ${s.open}건, 모두 받으면 ${rangeIs(s.low, s.high)}.${urgentText(s)}`;
 }

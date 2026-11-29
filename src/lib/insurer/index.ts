@@ -401,7 +401,7 @@ function toInboxRow(r: ClaimRow, now: Date): InboxRow {
     cases: JSON.parse(r.cases) as ClaimSubmission["cases"], docs: JSON.parse(r.docs) as ClaimSubmission["docs"],
     draftedByName: r.draftedByName,
     estRange: r.estLow != null && r.estHigh != null ? { low: r.estLow, high: r.estHigh } : null,
-    review: status === "paid" ? paidWording(review) : review, reviewedAt: r.reviewedAt,
+    review: status === "paid" ? paidWording(review, !!staff) : review, reviewedAt: r.reviewedAt,
     // 지급액: 담당자 확인 > 서류 검토 결과 > (사진 서류만 낸 건) 청구서의 금액. 어림 금액(null·범위)으로는 지급하지 않는다
     paidAmount: status !== "paid" ? null : staff ? staff.payable : review ? review.payable : r.estAmount ?? 0,
     payDue: payDueDate(r.receivedAt),
@@ -414,9 +414,23 @@ function toInboxRow(r: ClaimRow, now: Date): InboxRow {
 /** 검토 결과의 합계 줄 이름: 지급 전 '지급 예정액 합계', 지급 뒤 '지급액 합계' (담당자 확인 줄과 같은 말 — R3-5). 저장된 결과는 바꾸지 않는다 */
 export const PLANNED_TOTAL_LABEL = "지급 예정액 합계";
 export const PAID_TOTAL_LABEL = "지급액 합계";
-function paidWording(review: ClaimReview | null): ClaimReview | null {
+/**
+ * 담당자가 원본 기록으로 정해 지급했을 때 서류 검토 결과의 합계 줄 이름 (v3 4차 검토 R4-2). 그 합계는 지급한 금액이 아니다 —
+ * '지급액 합계'라고 하면 담당자 줄의 지급액과 다른 숫자가 같은 이름으로 한 화면에 나온다
+ */
+export const UNUSED_TOTAL_LABEL = "검토 결과 합계 (지급에 쓰지 않음 — 담당자가 원본으로 정한 금액을 지급)";
+function paidWording(review: ClaimReview | null, byStaff = false): ClaimReview | null {
   if (!review || !review.lines.some((l) => l.label === PLANNED_TOTAL_LABEL)) return review;
-  return { ...review, lines: review.lines.map((l) => (l.label === PLANNED_TOTAL_LABEL ? { ...l, label: PAID_TOTAL_LABEL } : l)) };
+  const label = byStaff ? UNUSED_TOTAL_LABEL : PAID_TOTAL_LABEL;
+  return { ...review, lines: review.lines.map((l) => (l.label === PLANNED_TOTAL_LABEL ? { ...l, label } : l)) };
+}
+/**
+ * 접수 건 화면의 '서류로 확정한 …' 합계 이름 (R4-2) — InboxRow.review 의 합계 줄과 같은 규칙:
+ * 지급 전 '서류로 확정한 지급 예정액', 검토 결과로 지급한 뒤 '서류로 확정한 지급액', 담당자가 정해 지급했으면 지급에 쓰지 않았다고 밝힌다
+ */
+export function reviewTotalLabel(row: Pick<InboxRow, "status" | "staff">): string {
+  if (row.staff) return "서류 검토 결과의 금액 (지급에 쓰지 않음 — 담당자가 원본으로 정한 금액을 지급)";
+  return row.status === "paid" ? "서류로 확정한 지급액" : "서류로 확정한 지급 예정액";
 }
 
 const clampLimit = (limit: number | undefined) => Math.min(500, Math.max(1, Math.floor(Number(limit)) || 50));

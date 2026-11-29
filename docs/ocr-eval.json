@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "full",
-  "generatedAt": "2026-11-29T10:57:37.625Z",
+  "generatedAt": "2026-11-29T13:39:57.505Z",
   "today": "2026-11-27",
-  "durationSec": 593.4,
+  "durationSec": 661.1,
   "images": 326,
   "env": {
     "node": "v22.23.5",
@@ -386,13 +386,13 @@
       },
       "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 67,
+        "ok": 44,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2671,
-        "p90": 5391,
-        "mean": 3283
+        "median": 2989,
+        "p90": 5532,
+        "mean": 3526
       },
       "repaired": [
         0,
@@ -579,13 +579,13 @@
       },
       "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 66,
+        "ok": 44,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2761,
-        "p90": 5629,
-        "mean": 3412
+        "median": 2981,
+        "p90": 5590,
+        "mean": 3557
       },
       "repaired": [
         0,
@@ -774,13 +774,13 @@
       },
       "extraWrongInOk": 0,
       "afterClaim": {
-        "ok": 63,
+        "ok": 43,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2356,
-        "p90": 5335,
-        "mean": 3041
+        "median": 3256,
+        "p90": 5220,
+        "mean": 3628
       },
       "repaired": [
         0,
@@ -970,13 +970,13 @@
       },
       "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 44,
+        "ok": 27,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2953,
-        "p90": 5807,
-        "mean": 3678
+        "median": 3606,
+        "p90": 6462,
+        "mean": 4226
       },
       "repaired": [
         0,
@@ -1168,13 +1168,13 @@
     },
     "extraWrongInOk": 3,
     "afterClaim": {
-      "ok": 240,
+      "ok": 158,
       "wrongAny": 0
     },
     "ms": {
-      "median": 2713,
-      "p90": 5585,
-      "mean": 3353
+      "median": 3276,
+      "p90": 5766,
+      "mean": 3734
     },
     "repaired": [
       0,
@@ -1361,13 +1361,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 23,
+          "ok": 0,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3127,
-          "p90": 5807,
-          "mean": 3922
+          "median": 3061,
+          "p90": 6680,
+          "mean": 4113
         },
         "repaired": [
           0,
@@ -1552,13 +1552,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 22,
+          "ok": 0,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3369,
-          "p90": 6718,
-          "mean": 4012
+          "median": 3441,
+          "p90": 6157,
+          "mean": 4266
         },
         "repaired": [
           0,
@@ -1745,13 +1745,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 20,
+          "ok": 0,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2753,
-          "p90": 6371,
-          "mean": 3755
+          "median": 3024,
+          "p90": 5918,
+          "mean": 3879
         },
         "repaired": [
           0,
@@ -1938,13 +1938,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 17,
+          "ok": 0,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3354,
-          "p90": 8057,
-          "mean": 4486
+          "median": 4585,
+          "p90": 8064,
+          "mean": 4869
         },
         "repaired": [
           0,
@@ -2137,9 +2137,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2575,
-          "p90": 4413,
-          "mean": 2928
+          "median": 2953,
+          "p90": 4955,
+          "mean": 3200
         },
         "repaired": [
           0,
@@ -2330,9 +2330,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2663,
-          "p90": 4680,
-          "mean": 3078
+          "median": 2738,
+          "p90": 4962,
+          "mean": 3163
         },
         "repaired": [
           0,
@@ -2525,9 +2525,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2319,
-          "p90": 4208,
-          "mean": 2645
+          "median": 3282,
+          "p90": 5220,
+          "mean": 3488
         },
         "repaired": [
           0,
@@ -2720,9 +2720,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2863,
-          "p90": 4950,
-          "mean": 3229
+          "median": 3535,
+          "p90": 6100,
+          "mean": 3868
         },
         "repaired": [
           0,
@@ -2891,13 +2891,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 15,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 4568,
-          "p90": 5651,
-          "mean": 4773
+          "median": 4968,
+          "p90": 5678,
+          "mean": 4826
         },
         "repaired": [
           0,
@@ -3062,13 +3062,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 15,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 5066,
-          "p90": 6529,
-          "mean": 5172
+          "median": 5220,
+          "p90": 5890,
+          "mean": 5085
         },
         "repaired": [
           0,
@@ -3235,13 +3235,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 13,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 4735,
-          "p90": 6370,
-          "mean": 4926
+          "median": 5111,
+          "p90": 6777,
+          "mean": 5255
         },
         "repaired": [
           0,
@@ -3406,13 +3406,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 13,
+          "ok": 7,
           "wrongAny": 0
         },
         "ms": {
-          "median": 5225,
-          "p90": 8057,
-          "mean": 5656
+          "median": 6161,
+          "p90": 8064,
+          "mean": 6205
         },
         "repaired": [
           0,
@@ -3574,13 +3574,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2604,
-          "p90": 3127,
-          "mean": 2683
+          "median": 3058,
+          "p90": 4783,
+          "mean": 3281
         },
         "repaired": [
           0,
@@ -3740,13 +3740,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2914,
-          "p90": 3543,
-          "mean": 2941
+          "median": 2705,
+          "p90": 3593,
+          "mean": 2925
         },
         "repaired": [
           0,
@@ -3906,13 +3906,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2464,
-          "p90": 3082,
-          "mean": 2571
+          "median": 3253,
+          "p90": 4267,
+          "mean": 3414
         },
         "repaired": [
           0,
@@ -4072,13 +4072,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 3,
+          "ok": 1,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2953,
-          "p90": 3354,
-          "mean": 3043
+          "median": 3360,
+          "p90": 3850,
+          "mean": 3342
         },
         "repaired": [
           0,
@@ -4235,13 +4235,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2415,
-          "p90": 2742,
-          "mean": 2478
+          "median": 2619,
+          "p90": 3032,
+          "mean": 2642
         },
         "repaired": [
           0,
@@ -4396,13 +4396,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2456,
-          "p90": 2711,
-          "mean": 2483
+          "median": 2677,
+          "p90": 2996,
+          "mean": 2666
         },
         "repaired": [
           0,
@@ -4557,13 +4557,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2255,
-          "p90": 2686,
-          "mean": 2305
+          "median": 3256,
+          "p90": 3521,
+          "mean": 3127
         },
         "repaired": [
           0,
@@ -4718,13 +4718,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 5,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2618,
-          "p90": 3025,
-          "mean": 2724
+          "median": 3418,
+          "p90": 4698,
+          "mean": 3572
         },
         "repaired": [
           0,
@@ -4876,13 +4876,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 12,
+          "ok": 8,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3327,
-          "p90": 6604,
-          "mean": 4046
+          "median": 3863,
+          "p90": 7718,
+          "mean": 4485
         },
         "repaired": [
           0,
@@ -5032,13 +5032,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 12,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3208,
-          "p90": 6978,
-          "mean": 4029
+          "median": 3945,
+          "p90": 8107,
+          "mean": 4717
         },
         "repaired": [
           0,
@@ -5190,13 +5190,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 12,
+          "ok": 8,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2887,
-          "p90": 6371,
-          "mean": 3407
+          "median": 3428,
+          "p90": 7408,
+          "mean": 4027
         },
         "repaired": [
           0,
@@ -5348,13 +5348,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3612,
-          "p90": 6752,
-          "mean": 4349
+          "median": 4139,
+          "p90": 8085,
+          "mean": 4848
         },
         "repaired": [
           0,
@@ -5478,13 +5478,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2557,
-          "p90": 5656,
-          "mean": 2891
+          "median": 2742,
+          "p90": 6680,
+          "mean": 3166
         },
         "repaired": [
           0,
@@ -5606,13 +5606,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2781,
-          "p90": 3369,
-          "mean": 2772
+          "median": 2764,
+          "p90": 3818,
+          "mean": 2914
         },
         "repaired": [
           0,
@@ -5734,13 +5734,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2231,
-          "p90": 2584,
-          "mean": 2210
+          "median": 2989,
+          "p90": 3595,
+          "mean": 2903
         },
         "repaired": [
           0,
@@ -5862,13 +5862,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 7,
+          "ok": 4,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2950,
-          "p90": 3331,
-          "mean": 2997
+          "median": 3590,
+          "p90": 4696,
+          "mean": 3619
         },
         "repaired": [
           0,
@@ -6005,13 +6005,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 6,
+          "ok": 4,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2040,
-          "p90": 2335,
-          "mean": 2077
+          "median": 1958,
+          "p90": 2511,
+          "mean": 2037
         },
         "repaired": [
           0,
@@ -6146,13 +6146,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 6,
+          "ok": 4,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2101,
-          "p90": 2157,
-          "mean": 2057
+          "median": 1698,
+          "p90": 2231,
+          "mean": 1781
         },
         "repaired": [
           0,
@@ -6287,13 +6287,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 4,
+          "ok": 3,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1680,
-          "p90": 2018,
-          "mean": 1762
+          "median": 2240,
+          "p90": 3037,
+          "mean": 2328
         },
         "repaired": [
           0,
@@ -6434,9 +6434,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2082,
-          "p90": 2592,
-          "mean": 2168
+          "median": 2627,
+          "p90": 2848,
+          "mean": 2661
         },
         "repaired": [
           0,
@@ -6568,13 +6568,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 7,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1789,
-          "p90": 2243,
-          "mean": 1811
+          "median": 1966,
+          "p90": 2440,
+          "mean": 2043
         },
         "repaired": [
           0,
@@ -6704,13 +6704,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 8,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2035,
-          "p90": 2327,
-          "mean": 1981
+          "median": 2381,
+          "p90": 2738,
+          "mean": 2172
         },
         "repaired": [
           0,
@@ -6840,13 +6840,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 9,
+          "ok": 7,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1775,
-          "p90": 2200,
-          "mean": 1709
+          "median": 2317,
+          "p90": 2624,
+          "mean": 2205
         },
         "repaired": [
           0,
@@ -6980,9 +6980,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2040,
-          "p90": 2313,
-          "mean": 2073
+          "median": 2663,
+          "p90": 3690,
+          "mean": 2605
         },
         "repaired": [
           0,
@@ -7175,13 +7175,13 @@
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 89,
+          "ok": 57,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2754,
-          "p90": 5722,
-          "mean": 3374
+          "median": 3333,
+          "p90": 6018,
+          "mean": 3799
         },
         "repaired": [
           0,
@@ -7374,13 +7374,13 @@
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 84,
+          "ok": 57,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2745,
-          "p90": 5504,
-          "mean": 3380
+          "median": 3418,
+          "p90": 5918,
+          "mean": 3808
         },
         "repaired": [
           0,
@@ -7915,9 +7915,9 @@
     "사진은 실제 휴대전화 사진이 아니라 합성 열화(기울기·조명·그림자·흐림·잡음·축소·JPEG)다. 원근 왜곡(비스듬히 찍힘), 접힌 자국, 구겨짐, 손글씨, 형광펜, 초점이 일부만 맞는 사진은 넣지 못했다.",
     "따라서 이 보고서의 숫자는 '실제 병원 영수증을 실제 휴대전화로 찍었을 때의 성능'이 아니다. 엔진의 판독 규칙과 문턱값은 같은 가상 서식을 보며 정했으므로, 여기의 숫자는 실제 성능의 위쪽 한계에 가깝다고 보아야 한다.",
     "서식 견본 27장은 엔진을 만들 때 통합 테스트로 쓰던 서류다(사진 시드는 다르게 잡았다). 병원 이력 표본은 엔진 개발에 쓰이지 않은 서류지만 서식 틀은 같다.",
-    "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 뭉개진 글자의 잉크 비율 문턱, 질병분류기호의 영문 단독 모델 확인)와 2차 수정에서 오경보를 줄인 규칙은 이 평가 집합(사진 시드 101·202)의 사례를 보며 정했다. 3차 수정의 기관 이름 변형(1.5배 한 쌍·1.75배 받침 확인)은 이 집합과 2차 보류 집합(303·404)에서 나온 오독 한 장, 조정용으로 더 찍은 시드 707·808 의 기관 이름 칸 조각을 보며 정했다. 그래서 이 집합들의 오인식 수용률·자동 통과율은 낙관적이다. 3차 수정의 보류 집합은 새 시드 505·606 이다(`npm run eval:ocr -- --photo-seeds 505,606 --out DIR`, docs/ocr-eval-heldout2.md — 규칙을 다 고친 뒤 한 번만 쟀다). docs/ocr-eval-heldout.md(303·404)는 2차 때의 보류 집합으로, 이제는 보류가 아니다. 보류 집합도 규칙을 정할 때 보지 않은 사진일 뿐 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
+    "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 뭉개진 글자의 잉크 비율 문턱, 질병분류기호의 영문 단독 모델 확인)와 2차 수정에서 오경보를 줄인 규칙은 이 평가 집합(사진 시드 101·202)의 사례를 보며 정했다. 3차 수정의 기관 이름 변형(1.5배 한 쌍·1.75배 받침 확인)은 이 집합과 2차 보류 집합(303·404)에서 나온 오독 한 장, 조정용으로 더 찍은 시드 707·808 의 기관 이름 칸 조각을 보며 정했다. 그래서 이 집합들의 오인식 수용률·자동 통과율은 낙관적이다. 3차 수정의 보류 집합은 새 시드 505·606 이었다(`npm run eval:ocr -- --photo-seeds 505,606 --out DIR`, docs/ocr-eval-heldout2.md — 규칙을 다 고친 뒤 한 번만 쟀다). 4차 수정(R4-7)에서 그 결과를 보고 청구이음의 기관 확인 규칙을 더했으므로(OCR 판독 규칙은 그대로) 505·606 도 이제는 보류가 아니다 — 다음 판을 재려면 새 보류 시드가 필요하다. docs/ocr-eval-heldout.md(303·404)는 2차 때의 보류 집합으로, 이제는 보류가 아니다. 보류 집합도 규칙을 정할 때 보지 않은 사진일 뿐 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
     "오인식 수용률이 0 으로 나와도 '틀린 값이 통과하지 않는다'는 뜻이 아니다. 표본 수로 말할 수 있는 것은 상한뿐이다(표에 95% 상한을 함께 적었다).",
-    "청구이음의 검사 가운데 본인 대조·요양기관 찾기만 쟀다. 중복 검사와 건 묶기(다른 서류와의 대조)는 서류 한 장씩 읽는 이 평가의 범위 밖이다.",
+    "청구이음의 검사 가운데 본인 대조·요양기관 찾기만 쟀다. 중복 검사와 건 묶기(다른 서류와의 대조)는 서류 한 장씩 읽는 이 평가의 범위 밖이다. 4차 수정(R4-7)부터 요양기관 찾기는 등록 기관으로 정해지지 않은 기관 이름을 사람 확인으로 보낸다 — 서식 견본의 기관(가상한빛병원 등)은 등록 목록에 없어, 판독이 맞아도 '청구이음 검사 뒤 ok' 에 들지 않는다.",
     "처리 시간은 평가를 돌린 기계(4코어, 인식 워커 2개, 두 장을 나란히 읽음)에서 잰 값이고, 같은 기계에서 다른 작업이 함께 돌면 달라진다."
   ],
   "photoSeeds": [
@@ -8457,6 +8457,79 @@
     },
     {
       "label": "2차 후",
+      "passByLevel": [
+        [
+          67,
+          70
+        ],
+        [
+          66,
+          70
+        ],
+        [
+          63,
+          70
+        ],
+        [
+          45,
+          70
+        ]
+      ],
+      "pass": [
+        241,
+        280
+      ],
+      "idWrong": [
+        1,
+        241
+      ],
+      "money": [
+        0,
+        160
+      ],
+      "afterClaim": [
+        0,
+        240
+      ],
+      "mustRefer": [
+        0,
+        38
+      ],
+      "byField": {
+        "patientName": 1
+      },
+      "falseAlarms": {
+        "hospitalName": 9,
+        "patientName": 8,
+        "totalAmount": 2,
+        "patientTotal": 2,
+        "fullSelf": 1,
+        "noncovered": 1,
+        "kcd": 1,
+        "receiptNo": 1,
+        "periodStart": 1
+      },
+      "onlyFalseAlarm": [
+        [
+          3,
+          3
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          1,
+          7
+        ],
+        [
+          14,
+          25
+        ]
+      ]
+    },
+    {
+      "label": "3차 후",
       "passByLevel": [
         [
           67,

@@ -175,8 +175,14 @@ describe("R2-4 — 같은 건의 확인된 영수증과 기관 이름을 대조�
     const unlisted = { hospitalName: "가상한빛병원", bizNo: null, receiptNo: "HB-0001", chartNo: null, periodStart: "2026-02-03", periodEnd: "2026-02-03",
       coveredSelf: 12000, coveredInsurer: 28000, fullSelf: 0, noncovered: 0, totalAmount: 40000, patientTotal: 12000 };
     const r1 = await uploadDoc(ctx, await photoReading(receipt(unlisted)), "photo");
-    expect(r1.createdCase).toBe(true);
-    const made = r1.case!;
+    // (4차 R4-7) 등록되지 않은 기관의 이름은 판독이 또렷해도 사람이 확인한다 — 확인하면 그 이름으로 건이 생긴다.
+    // 3차까지는 올리자마자 건이 생겼다(r1.createdCase true). 이 시험의 요점(고른 건에 붙여 이름을 묻는다)은 그대로다
+    expect(r1.doc).toMatchObject({ status: "review" });
+    expect(r1.doc.reviewFields).toContain("hospitalName");
+    const c1 = confirmDoc(ctx, r1.doc.id, {});
+    expect(c1.doc.status).toBe("ok");
+    expect(c1.createdCase).toBe(true);
+    const made = c1.case!;
     const before = casesOfUser("u_kim").length;
     const misread = { ...detail({ ...unlisted, hospitalName: "가상한빚병원" }), rows: [{ ...row("진찰료", 12000, 28000, 0), date: "2026-02-03" }] };
     const r2 = await uploadDoc(ctx, await photoReading(misread), "photo", { caseId: made.id });

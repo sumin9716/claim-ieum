@@ -10,7 +10,7 @@
  *   npm run eval:ocr -- --jobs 3     나란히 읽을 장수 (기본 2)
  *   npm run eval:ocr -- --report-only  다시 읽지 않고 지난 실행의 낱장 기록으로 보고서만 다시 쓴다
  *   npm run eval:ocr -- --photo-seeds 505,606  사진 시드를 바꾼다 (규칙을 맞출 때 본 사진과 다른 사진으로 재 볼 때. --out 과 함께 쓴다)
- *                                    505,606 은 3차 수정의 보류 집합(docs/ocr-eval-heldout2.md), 303,404 는 2차 때의 보류 집합(docs/ocr-eval-heldout.md)
+ *                                    505,606 은 3차 수정의 보류 집합이었다(docs/ocr-eval-heldout2.md — 4차에서 그 결과로 청구이음 규칙을 더해 이제는 보류가 아니다), 303,404 는 2차 때의 보류 집합(docs/ocr-eval-heldout.md)
  *
  * vitest 는 모르는 옵션을 받으면 멈추므로, 옵션을 환경 변수로 옮겨 준다.
  * 프로젝트 루트에서 돌려야 한다(서류 글꼴과 OCR 언어 데이터를 현재 폴더 기준으로 찾는다).
