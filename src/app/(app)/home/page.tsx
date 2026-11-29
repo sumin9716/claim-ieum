@@ -3,8 +3,10 @@ import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { Finder } from "@/components/cases/Finder";
 import { Dday } from "@/components/cases/parts";
-import { KIND_LABEL, estimateText, rangeShort, rangeWon } from "@/components/cases/text";
-import { casesOf, claimsOf, summaryFor } from "@/lib/claims";
+import {
+  BLOCK_SHORT, ESTIMATE_CAVEAT, KIND_LABEL, RIDER_MISSING, deadlineHint, estimateNote, estimateText, rangeShort, rangeWon,
+} from "@/components/cases/text";
+import { casesOf, claimsOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
 import { koDate } from "@/lib/format";
 import { RIDER_KEYS, RIDER_LABEL, planSpec } from "@/lib/rules";
@@ -28,7 +30,7 @@ function PolicyCard({ policy, third, premium }: { policy: Policy; third: boolean
       {riders && (
         <ul className="plain">
           {RIDER_KEYS.map((k) => (
-            <li key={k}>{has[k] ? "✓" : "✕"} {RIDER_LABEL[k]} 특약 — {has[k] ? "가입했어요" : "가입하지 않았어요 (보험금이 나오지 않아요)"}</li>
+            <li key={k}>{has[k] ? "✓" : "✕"} {RIDER_LABEL[k]} 특약 — {has[k] ? "가입했어요" : RIDER_MISSING[k]}</li>
           ))}
         </ul>
       )}
@@ -78,7 +80,8 @@ export default async function Home() {
           blocked={third ? `처음 조회 동의는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님이 본인 화면에서 동의하면 여기서도 함께 볼 수 있어요.` : null}
         />
         <p className="muted small-print">
-          금융위원회가 2027년 1분기에 도입하겠다고 발표한 &lsquo;미청구 보험금 찾기&rsquo;와 같은 방식(카드 결제 + 진료내역 − 이미 청구한 건)을 흉내 낸 모의 화면이에요.
+          금융위원회가 2027년 1분기에 도입하겠다고 발표한 &lsquo;미청구 보험금 찾기&rsquo;(카드 결제내역 × 신용정보원 청구 이력 대조)에,
+          실손24 연결 병원의 진료내역 조회를 더한 모의 화면이에요. 발표된 방식에는 병원 진료내역을 한꺼번에 묻는 단계가 없어, 현금으로 낸 진료는 빠질 수 있어요.
         </p>
         {policy && <PolicyCard policy={policy} third={third} premium={null} />}
       </>
@@ -97,13 +100,18 @@ export default async function Home() {
   const whose = third ? `${s.name} 님이 ` : "";
   const amount = rangeWon(sum.low, sum.high);
   const needWork = sum.needDocs + sum.review;
+  const note = estimateNote(open);
+  // 지난 찾기에서 진료내역을 조회하지 못한 병원 — 그 병원의 진료는 목록에서 빠졌을 수 있다. 건이 하나도 없는 병원도 알린다
+  const unreachable = sum.unreachable.filter((u) => !offline.includes(u.hospitalName));
 
   const say = sum.open
     ? `${whose}받을 수 있는 돈은 ${amount}, 모두 ${sum.open}건이에요.`
       + (first ? ` 그중 ${first.hospitalName} 진료는 청구 기한이 ${first.daysLeft}일 남았어요.` : "")
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
       + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
-    : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.`;
+      // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게 (v3 검토 fidelity-5)
+      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${ESTIMATE_CAVEAT}`)
+    : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.${urgentText(sum)}`;
 
   // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건
   let next: { href: string; label: string; hint: string } | null = null;
@@ -115,7 +123,7 @@ export default async function Home() {
   } else if (first) {
     next = {
       href: `/gaps/${first.id}`, label: "기한이 가까운 것부터 하기",
-      hint: `${first.hospitalName} 진료는 ${first.daysLeft}일 뒤면 청구할 수 없어요.`,
+      hint: deadlineHint(first.hospitalName, first.deadline, first.daysLeft),
     };
   } else if (sum.sendable > 0) {
     next = { href: "/gaps?f=send", label: `바로 보낼 수 있는 ${sum.sendable}건 보기`, hint: "병원이 서류를 직접 보내 줘서, 청구서만 만들면 돼요." };
@@ -136,7 +144,7 @@ export default async function Home() {
           <p className="amount">{rangeShort(sum.low, sum.high)}</p>
           {sum.low !== sum.high && <p>{amount}</p>}
           <p>청구하지 않은 진료 <strong>{sum.open}건</strong></p>
-          {!sum.exact && <p className="hero-note">서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.</p>}
+          {note && <p className="hero-note">{note}</p>}
         </section>
       ) : (
         <section className="card center">
@@ -155,7 +163,7 @@ export default async function Home() {
       {urgent.length > 0 && (
         <section className="card urgent" aria-labelledby="urgent-h">
           <h2 id="urgent-h" className="flat">⏰ 기한이 얼마 남지 않았어요</h2>
-          <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요.</p>
+          <p className="muted">보험금은 진료받은 날(입원은 퇴원한 날 — 모의 규칙)부터 3년 안에 청구해야 받을 수 있어요.</p>
           <ul className="list tight">
             {urgent.slice(0, 3).map((c) => (
               <li key={c.id}>
@@ -213,6 +221,15 @@ export default async function Home() {
         <p className="notice" role="note">
           <strong>⚠ 지금 응답하지 않는 병원이 있어요:</strong> {offline.join(", ")}. 병원 운영시간에 &lsquo;다시 찾기&rsquo;를 누르면 서류를 바로 보낼 수 있어요.
         </p>
+      )}
+      {unreachable.length > 0 && (
+        <div className="notice" role="note">
+          <p><strong>⚠ 지난번 찾기에서 진료내역을 조회하지 못한 병원이 있어요</strong></p>
+          <ul className="plain">
+            {unreachable.map((u) => <li key={u.hospitalId}>{u.hospitalName} — {BLOCK_SHORT[u.reason]}</li>)}
+          </ul>
+          <p>이 병원의 진료는 목록에서 빠졌을 수 있어요. 병원 운영시간에 아래 &lsquo;다시 찾기&rsquo;를 누르면 다시 물어봐요.</p>
+        </div>
       )}
 
       <section className="card" aria-labelledby="sync-h">

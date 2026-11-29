@@ -129,18 +129,41 @@ describe("심사 진행 (시간 경과)", () => {
     const at = T0.toISOString();
     expect([0, 19.9, 20, 59.9, 60, 3600].map((s) => claimStatus(at, later(s)))).toEqual(["received", "received", "reviewing", "reviewing", "paid", "paid"]);
 
-    const { receiptNo } = receiveClaim(submission("u_jung", "c_1"), T0);
-    const late = receiveClaim(submission("u_kim", "c_2"), later(45)).receiptNo;
+    // 사진 서류만 낸 청구(보내기 전에 읽어 금액을 정한 건)는 시간만 지나면 지급된다
+    const paper = { transmissionNo: null, docs: [{ docType: "receipt" as const, source: "photo", sha256: "d".repeat(64) }] };
+    const { receiptNo } = receiveClaim(submission("u_jung", "c_1", paper), T0);
+    const late = receiveClaim(submission("u_kim", "c_2", paper), later(45)).receiptNo;
     const status = (sec: number) => Object.fromEntries(inbox(50, later(sec)).map((r) => [r.receiptNo, r.status]));
     expect(status(46)).toEqual({ [receiptNo]: "reviewing", [late]: "received" });
     expect(status(66)).toEqual({ [receiptNo]: "paid", [late]: "reviewing" });
     expect(status(106)).toEqual({ [receiptNo]: "paid", [late]: "paid" });
-    // 지급액: 지급 전에는 없고, 지급되면 청구서의 예상액(서류 검토 결과가 있으면 그 금액)
+    // 지급액: 지급 전에는 없고, 지급되면 청구서의 예상액
     expect(getClaim(receiptNo, later(59))!.paidAmount).toBeNull();
     expect(getClaim(receiptNo, later(60))!.paidAmount).toBe(63000);
-    attachReview(receiptNo, review, later(61));
-    expect(getClaim(receiptNo, later(62))!.paidAmount).toBe(56800);
     expect(getClaim(late, later(200))!.paidAmount).toBe(63000);
+  });
+
+  // v3 검토 money-4·flow-2: 예전에는 60초가 지나면 검토 결과 없이도 '지급 완료'가 되어 어림 금액이 지급액으로 보였다
+  it("실손24 로 받은 서류가 있는 청구는 서류 검토 결과가 붙기 전에는 '심사 중'에 머물고, 지급액은 검토 결과의 지급액이다", () => {
+    const { receiptNo } = receiveClaim(submission("u_jung", "c_1"), T0);
+    expect(getClaim(receiptNo, later(10))).toMatchObject({ status: "received", waitingForReview: true });
+    expect(getClaim(receiptNo, later(61))).toMatchObject({ status: "reviewing", paidAmount: null, waitingForReview: true });
+    expect(getClaim(receiptNo, later(3600))).toMatchObject({ status: "reviewing", paidAmount: null });
+    // 다 읽지 못한 검토 결과(실패·대기 서류가 남음)로는 지급하지 않는다
+    const partial: ClaimReview = { ...review, docs: [...review.docs, { docType: "prescription", status: "failed", issues: ["읽지 못함"] }] };
+    attachReview(receiptNo, partial, later(3601));
+    expect(getClaim(receiptNo, later(3602))).toMatchObject({ status: "reviewing", paidAmount: null, waitingForReview: true });
+    // 다 읽은 결과가 붙으면 그때 지급된다 — 금액은 청구서의 어림(63,000)이 아니라 검토 결과(56,800)
+    attachReview(receiptNo, review, later(3603));
+    expect(getClaim(receiptNo, later(3604))).toMatchObject({ status: "paid", paidAmount: 56800, waitingForReview: false });
+    // 지급을 마친 뒤에는 금액을 바꾸지 않는다
+    expect(catchApp(() => attachReview(receiptNo, { ...review, payable: 1 }, later(3605))).status).toBe(409);
+    expect(getClaim(receiptNo, later(3606))!.paidAmount).toBe(56800);
+    // 검토 결과가 60초 안에 붙으면 60초에 지급된다
+    const quick = receiveClaim(submission("u_kim", "c_2"), T0).receiptNo;
+    attachReview(quick, review, later(30));
+    expect(getClaim(quick, later(59))!.status).toBe("reviewing");
+    expect(getClaim(quick, later(60))).toMatchObject({ status: "paid", paidAmount: 56800 });
   });
 
   it("화면용 단계 이름과 실제 처리 흐름", () => {
@@ -186,7 +209,8 @@ describe("서류 검토 결과", () => {
     expect(getReview(receiptNo)).toEqual(second);
     expect(getClaim(receiptNo, later(100))!.paidAmount).toBe(0);
     // 계약에 없는 값은 저장하지 않는다
-    attachReview(receiptNo, { ...review, image: "AAAA", docs: [{ docType: "receipt", status: "ok", issues: [], png: "x" }] } as unknown as ClaimReview);
+    // (지급 전이어야 다시 붙일 수 있으므로 시각을 준다 — 지급 뒤에는 409)
+    attachReview(receiptNo, { ...review, image: "AAAA", docs: [{ docType: "receipt", status: "ok", issues: [], png: "x" }] } as unknown as ClaimReview, later(11));
     expect(getReview(receiptNo)).toEqual({ ...review, docs: [{ docType: "receipt", status: "ok", issues: [] }] });
   });
 

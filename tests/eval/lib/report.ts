@@ -259,11 +259,15 @@ export function renderMarkdown(r: EvalReport): string {
   lines.push(o.wrongAccept.money[0] === 0
     ? `- **금액**: 통과한 금액 서류 ${o.wrongAccept.money[1]}장에서 틀린 금액은 나오지 않았다. 다만 이 표본으로 말할 수 있는 것은 "틀린 금액이 통과할 비율이 ${upper(o.wrongAccept.money)}보다 낮을 가능성이 높다"까지다.`
     : `- **금액**: 통과한 금액 서류 ${o.wrongAccept.money[1]}장 가운데 ${o.wrongAccept.money[0]}장에서 틀린 금액이 통과했다 (4.7 절의 사례). 검산이 잡지 못하는 오독이 있다는 뜻이므로 고쳐야 한다.`);
+  // 식별 항목을 지키는 장치 (판독 규칙이 바뀌면 이 글도 함께 고친다)
+  const idGuard = "번호·기호·이름에는 검산식이 없어 같은 칸을 다시 읽어 맞춰 본다: 두 번 같을 때만 문턱 이상의 확신도를 주고(다르면 사람 확인), "
+    + "환자 성명·기관 이름은 값 자리를 다른 전처리(이진화·선명하게)로 더 읽어 다른 글자가 나오면 사람에게 넘기며, "
+    + "질병분류기호는 형식을 엄격히 보고(숫자만 읽힌 것에서 영문자를 만들지 않는다) 영문 단독 모델로 한 번 더 읽고, 확인서에서는 병명과 장(첫 글자)을 대조한다. "
+    + "이 장치의 문턱은 이 평가 집합을 보고 정했으므로, 같은 집합의 숫자는 낙관적이다 — 다른 사진 시드로 잰 결과(`--photo-seeds`)를 함께 봐야 한다.";
   lines.push(o.wrongAccept.id[0] === 0
-    ? `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장에서 틀리게 읽힌 식별 항목은 없었다 (95% 상한 ${upper(o.wrongAccept.id)}).`
+    ? `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장에서 틀리게 읽힌 식별 항목은 없었다 (95% 상한 ${upper(o.wrongAccept.id)}). ${idGuard}`
     : `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장 가운데 ${o.wrongAccept.id[0]}장에서 식별 항목이 틀린 채 통과했다 (${fieldCounts(o.wrongAcceptByField)}). `
-      + "금액과 달리 번호·기호·이름에는 검산식이 없어 '두 번 읽어 같으면 믿는' 방식에 기대는데, 같은 오독이 두 번 되풀이되면 그대로 통과한다. "
-      + "질병분류기호는 형식 검증(영문 1자 + 숫자 2자 + 선택 소수 1~2자)과 병명과의 대조가, 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.");
+      + `${idGuard} 그래도 같은 오독이 모든 읽기에서 되풀이되면 통과한다. 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.`);
   const missing = Object.keys(o.missingAcceptByField).length;
   if (missing) lines.push(`- **읽지 못한 채 통과한 값**: ${fieldCounts(o.missingAcceptByField)}. 필수 항목이 아니라서 통과한 것이다. 틀린 값은 아니지만, 그 값이 필요한 뒤 단계(예: 처방전의 질병분류기호로 서류 요건을 채우는 일)에서 다시 막힌다.`);
   const refWrong = r.mustRefer.filter((m) => m.okWrong);

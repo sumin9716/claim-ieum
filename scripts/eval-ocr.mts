@@ -9,6 +9,7 @@
  *   npm run eval:ocr -- --cases DIR  틀린 값이 통과한 사례의 이미지·읽은 값을 남길 폴더
  *   npm run eval:ocr -- --jobs 3     나란히 읽을 장수 (기본 2)
  *   npm run eval:ocr -- --report-only  다시 읽지 않고 지난 실행의 낱장 기록으로 보고서만 다시 쓴다
+ *   npm run eval:ocr -- --photo-seeds 303,404  사진 시드를 바꾼다 (규칙을 맞출 때 본 사진과 다른 사진으로 재 볼 때. --out 과 함께 쓴다)
  *
  * vitest 는 모르는 옵션을 받으면 멈추므로, 옵션을 환경 변수로 옮겨 준다.
  * 프로젝트 루트에서 돌려야 한다(서류 글꼴과 OCR 언어 데이터를 현재 폴더 기준으로 찾는다).
@@ -37,8 +38,9 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--cases") env.EVAL_CASES_DIR = path.resolve(need(i++, a));
   else if (a === "--jobs") env.EVAL_CONCURRENCY = need(i++, a);
   else if (a === "--report-only") env.EVAL_REPORT_ONLY = "1";
+  else if (a === "--photo-seeds") env.EVAL_PHOTO_SEEDS = need(i++, a);
   else if (a === "--help" || a === "-h") {
-    console.log("사용법: npm run eval:ocr -- [--quick] [--seeds 1|2] [--sample N] [--out DIR] [--cases DIR] [--jobs N] [--report-only]");
+    console.log("사용법: npm run eval:ocr -- [--quick] [--seeds 1|2] [--sample N] [--out DIR] [--cases DIR] [--jobs N] [--report-only] [--photo-seeds A,B]");
     process.exit(0);
   } else {
     console.error(`모르는 옵션입니다: ${a} (--help 로 사용법을 볼 수 있습니다)`);

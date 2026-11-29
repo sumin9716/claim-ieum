@@ -6,14 +6,14 @@
  * 현금으로 내고 실손24 에도 연계되지 않은 기관의 진료는 여기서 찾을 수 없다 — 그런 건은 영수증을 올려야 생긴다(의도된 한계).
  */
 import { audit, helpersOf, notify, type Ctx } from "../core";
-import { run, tx } from "../db";
+import { demoNow, run, tx } from "../db";
 import { deptsOf, findHospitalByName } from "../hospital";
 import { cardPayments } from "../mydata";
 import { blockReason, inquire } from "../silson24";
 import type { CardPayment, DocType, S24Block, VisitRef } from "../types";
 import { adoptOrphans, isOpen, loadBoard, normName, refreshStages } from "./board";
 import { casesOfUser, insertCase, updateCase, type CaseRow } from "./store";
-import { blockText, rangeText, summaryOfBoard, viewsOf, type Summary } from "./view";
+import { blockText, rangeText, saveUnreachable, summaryOfBoard, urgentText, viewsOf, type Summary } from "./view";
 
 /** 병상이 있는 기관에서 이 금액 이상을 한 번에 냈으면 입원이었을 수 있다고 덧붙인다 (시연용으로 정한 값) */
 const MAYBE_INPATIENT_FROM = 300_000;
@@ -51,6 +51,7 @@ export function findGaps(ctx: Ctx): FindResult {
 
   const createdIds: string[] = [];
   let upgraded = 0;
+  const syncedAt = demoNow().toISOString();
 
   tx(() => {
     const cases = casesOfUser(subject.id);
@@ -67,10 +68,13 @@ export function findGaps(ctx: Ctx): FindResult {
         patchLocal(known, patch);
         continue;
       }
-      // 카드 결제로 먼저 찾아 둔 건(병원 기록과 아직 잇지 못한 것)과 같은 진료인가: 병원 + 결제일(= 진료 종료일) + 금액
+      // 카드 결제로 먼저 찾아 둔 건(병원 기록과 아직 잇지 못한 것)과 같은 진료인가: 병원 + 결제일(= 진료 종료일) + 금액.
+      // 금액은 찾을 때의 결제 금액(foundPaid)으로도 본다 — 영수증을 읽어 paid 가 바뀌었어도 같은 진료다.
+      // 청구서에 담겼거나 보낸 건도 짝으로 본다. 빼면 같은 진료가 새 실손24 건으로 하나 더 생겨 두 번 접수됐다 (v3 검토 flow-1).
+      // 그런 건은 병원 기록과 잇기만 하고 경로·단계는 바꾸지 않는다(canReroute 가 거짓)
       const same = cases.find((c) =>
-        !c.visitId && normName(c.hospitalName) === normName(ref.hospitalName) && c.endDate === ref.endDate && c.paid === ref.patientTotal
-        && c.stage !== "claimed" && c.stage !== "drafted");
+        !c.visitId && normName(c.hospitalName) === normName(ref.hospitalName) && c.endDate === ref.endDate
+        && (c.paid === ref.patientTotal || (c.foundPaid ?? null) === ref.patientTotal));
       if (same) {
         const patch: Partial<CaseRow> = {
           visitId: ref.visitId, hospitalId: ref.hospitalId, hospitalType: ref.hospitalType, hospitalName: ref.hospitalName,
@@ -124,18 +128,21 @@ export function findGaps(ctx: Ctx): FindResult {
 
     adoptOrphans(subject);
     refreshStages(subject);
-    run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", new Date().toISOString(), subject.id);
+    // 화면에 보이는 시각이라 시연 시계(날짜는 today())를 쓴다
+    run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", syncedAt, subject.id);
   });
 
-  const fresh = { ...subject, linked: 1, lastSyncAt: new Date().toISOString() };
+  const unreachable = groups.filter((g) => g.status !== "ok").map((g) => ({
+    hospitalId: g.hospitalId, hospitalName: g.hospitalName, reason: g.status as S24Block, message: blockText(g.status as S24Block),
+  }));
+  // 찾기를 마친 뒤에도 '조회하지 못한 병원'을 알릴 수 있게 남겨 둔다 (summaryFor().unreachable)
+  saveUnreachable(subject.id, unreachable, syncedAt);
+  const fresh = { ...subject, linked: 1, lastSyncAt: syncedAt };
   const board = loadBoard(fresh);
   const views = viewsOf(board);
   const summary = summaryOfBoard(board, views);
   const created = new Set(createdIds);
   const found = views.filter((v) => created.has(v.id) && v.open).length;
-  const unreachable = groups.filter((g) => g.status !== "ok").map((g) => ({
-    hospitalId: g.hospitalId, hospitalName: g.hospitalName, reason: g.status as S24Block, message: blockText(g.status as S24Block),
-  }));
 
   audit(
     ctx.me.id, subject.id, "gaps.find",
@@ -144,7 +151,7 @@ export function findGaps(ctx: Ctx): FindResult {
 
   // 새로 찾은 건이 있으면 본인과 연결된 가족에게 알린다
   if (found > 0) {
-    const urgent = summary.urgent ? ` 그중 ${summary.urgent}건은 청구 기한이 석 달도 남지 않았어요.` : "";
+    const urgent = urgentText(summary);
     const total = `지금 청구할 수 있는 진료는 모두 ${summary.open}건, 다 받으면 ${rangeText(summary.low, summary.high)}이에요.`;
     notify(
       subject.id, "gap", `받지 못한 보험금 ${found}건을 찾았어요`,

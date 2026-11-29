@@ -5,7 +5,8 @@
  * - 워커는 globalThis 에 두고 다시 쓴다(개발 서버가 모듈을 다시 읽어도 워커가 쌓이지 않게).
  * - kor+eng 워커 2개를 기본으로 둔다. 실측(4코어)에서 인식만 보면 워커 수에 거의 비례해 빨라지지만
  *   워커마다 메모리가 110MB 쯤 늘고, 전처리가 메인 스레드를 쓰기 때문에 3개부터는 이득이 줄었다.
- * - 한글 명칭 칸은 kor+eng 에서 라틴 문자로 오독되기 쉬워 kor 단독 워커(1개, 처음 쓸 때 만든다)로 다시 읽는다.
+ * - 질병분류기호(영문 + 숫자)는 kor+eng 가 첫 글자 E·J 를 숫자 6·7 로, R 을 B 로 읽는 일이 있어 eng 단독 워커(1개, 처음 쓸 때 만든다)로
+ *   한 번 더 읽어 견준다. kor 단독 워커도 둘 수 있지만, 한글만 있는 줄에서는 kor+eng 와 결과가 같아 지금은 쓰지 않는다.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +14,7 @@ import path from "node:path";
 import { createWorker, type Worker } from "tesseract.js";
 import type { BBox, OcrLine, OcrWord } from "../types";
 
-export type Lang = "kor+eng" | "kor";
+export type Lang = "kor+eng" | "kor" | "eng";
 
 /** 페이지 분할 방식. 6: 한 덩어리의 글 / 7: 한 줄 / 11: 흩어진 글 */
 export type Psm = "4" | "6" | "7" | "11" | "12";
@@ -62,6 +63,7 @@ const g = globalThis as unknown as { __claimIeumOcrV3?: State };
 const MAX_WORKERS: Record<Lang, number> = {
   "kor+eng": Math.max(1, Math.min(4, Number(process.env.OCR_WORKERS) || 2)),
   kor: 1,
+  eng: 1,
 };
 
 let langDirCache: string | null = null;
@@ -116,8 +118,9 @@ function newSlot(lang: Lang): Slot {
 }
 
 function pickSlot(lang: Lang): Slot {
-  const st = (g.__claimIeumOcrV3 ??= { slots: { "kor+eng": [], kor: [] } });
-  const list = (st.slots[lang] = st.slots[lang].filter((s) => !s.dead));
+  const st = (g.__claimIeumOcrV3 ??= { slots: { "kor+eng": [], kor: [], eng: [] } });
+  // 이 판의 코드가 올라오기 전에 만들어진 상태(개발 서버가 모듈만 다시 읽은 경우)에는 새 언어의 자리가 없을 수 있다
+  const list = (st.slots[lang] = (st.slots[lang] ?? []).filter((s) => !s.dead));
   const idle = list.find((s) => s.pending === 0);
   if (idle) return idle;
   if (list.length < MAX_WORKERS[lang]) {
@@ -215,7 +218,7 @@ export async function terminateOcr(): Promise<void> {
   const st = g.__claimIeumOcrV3;
   g.__claimIeumOcrV3 = undefined;
   if (!st) return;
-  const all = [...st.slots["kor+eng"], ...st.slots.kor];
+  const all = [...st.slots["kor+eng"], ...st.slots.kor, ...(st.slots.eng ?? [])];
   await Promise.all(
     all.map(async (s) => {
       try {
@@ -232,5 +235,5 @@ export async function terminateOcr(): Promise<void> {
 /** 지금 떠 있는 워커 수 (테스트용) */
 export function workerCount(): number {
   const st = g.__claimIeumOcrV3;
-  return st ? st.slots["kor+eng"].filter((s) => !s.dead).length + st.slots.kor.filter((s) => !s.dead).length : 0;
+  return st ? [...st.slots["kor+eng"], ...st.slots.kor, ...(st.slots.eng ?? [])].filter((s) => !s.dead).length : 0;
 }

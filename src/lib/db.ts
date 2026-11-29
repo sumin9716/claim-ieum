@@ -15,7 +15,7 @@ import { INSURER_MODULE } from "./insurer/schema";
 import { CLAIMS_MODULE } from "./claims/schema";
 
 /** 스키마가 바뀌면 올린다. 시연용 DB 라 옮기지 않고 새로 만든다 */
-const VERSION = 4;
+const VERSION = 6;
 
 export interface DbModule {
   name: string;
@@ -86,13 +86,36 @@ export function tx<T>(fn: () => T): T {
   }
 }
 
+/** 한국 표준시(UTC+9, 서머타임 없음) */
+const KST_OFFSET_MS = 9 * 3600 * 1000;
+
+/** 그 순간의 한국 날짜(YYYY-MM-DD) */
+export function kstDate(at: Date): string {
+  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /**
- * 오늘 날짜(YYYY-MM-DD). 가상 데이터의 날짜는 모두 이 날을 기준으로 거꾸로 센다.
+ * 오늘 날짜(YYYY-MM-DD, 한국 시각 기준). 가상 데이터의 날짜는 모두 이 날을 기준으로 거꾸로 센다.
+ * 한국 서비스라 UTC 날짜를 쓰면 오전 9시 전에는 하루 늦는다(기한·D-day·오늘 진료 등록이 어긋났다 — v3 검토 money-8·flow-9).
  * 테스트·평가에서 결과가 날마다 달라지지 않게 DEMO_TODAY 로 고정할 수 있다.
+ * at: 날짜를 셀 실제 시각 (생략하면 지금). DEMO_TODAY 가 있으면 무시한다.
  */
-export function today(): string {
+export function today(at: Date = new Date()): string {
   const fixed = process.env.DEMO_TODAY;
-  return fixed && /^\d{4}-\d{2}-\d{2}$/.test(fixed) ? fixed : new Date().toISOString().slice(0, 10);
+  return fixed && /^\d{4}-\d{2}-\d{2}$/.test(fixed) ? fixed : kstDate(at);
+}
+
+/**
+ * 시연 시계: 날짜는 today(), 하루 안의 시각은 실제 한국 시각인 순간.
+ * 접수번호·전송번호(날짜는 today())와 접수 시각·보낸 때·지급 기한이 같은 날짜를 따르게 하려고 쓴다 (v3 검토 fidelity-11·ux-5).
+ * DEMO_TODAY 가 없으면 실제 시각과 같다.
+ * ※ 시간이 흐르는 것(심사 20초·60초 같은 경과 시간)은 이 값이 아니라 실제 시각으로 잰다 —
+ *   DEMO_TODAY 가 고정이면 실제 날짜가 자정을 넘을 때 이 시계는 하루 뒤로 돌아가기 때문이다.
+ * real: 기준이 되는 실제 시각 (생략하면 지금)
+ */
+export function demoNow(real: Date = new Date()): Date {
+  const time = new Date(real.getTime() + KST_OFFSET_MS).toISOString().slice(10); // "THH:MM:SS.sssZ" (한국 시각)
+  return new Date(Date.parse(today(real) + time) - KST_OFFSET_MS);
 }
 
 /** 시연 데이터를 처음 상태로 되돌린다 */

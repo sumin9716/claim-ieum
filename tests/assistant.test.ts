@@ -123,7 +123,9 @@ describe("규칙 기반 답변 (API 키가 없을 때)", () => {
     expect(text).toContain("사진으로 올려");
     expect(text).toContain("카드 전표로는 안 되고");
     expect(text).toContain("수성튼튼정형외과의원");
-    expect(text).toContain("이(가) 필요해요");
+    // 조사는 받침에 맞게 고친다 — '이(가)' 같은 표기를 남기지 않는다 (TODO 조사)
+    expect(text).toMatch(/[이가] 필요해요/);
+    expect(text).not.toContain("이(가)");
   });
 
   it("실손24: 무료이고, 서류 전송이 곧 지급은 아니다", async () => {
@@ -164,5 +166,60 @@ describe("규칙 기반 답변 (API 키가 없을 때)", () => {
       ...facts(self("u_park")), 찾기를_해_봤는가: true,
     }, "뭐가 있나요");
     expect(text).toContain("받지 못한 보험금이 없어요");
+  });
+});
+
+describe("v3 검토 — 도우미 답의 사실 관계", () => {
+  it("fidelity-2: 기한 질문에는 위험도 첫 건이 아니라 기한이 가장 이른 건을 말한다 (한옥분)", async () => {
+    findGaps(self("u_han"));
+    const open = casesOf("u_han").filter((c) => c.open);
+    const earliest = [...open].sort((a, b) => a.daysLeft - b.daysLeft)[0];
+    expect(earliest.hospitalName).toBe("범어든든내과의원");
+    expect(open[0].id).not.toBe(earliest.id); // 위험도 첫 건은 다른 건이다
+    const { text } = await ask(self("u_han"), "기한이 급한 게 있나요?");
+    expect(text).toContain("범어든든내과의원");
+    expect(text).toContain("2028년 10월 28일");
+    const d = facts(self("u_han"));
+    expect(d.요약!.가장_이른_기한).toMatchObject({ 병원: "범어든든내과의원", 기한: "2028년 10월 28일" });
+    expect(d.받지_못한_보험금.some((x) => x.병원 === "범어든든내과의원" && x.남은_날 === earliest.daysLeft)).toBe(true);
+  });
+
+  it("fidelity-3: 입원 건의 기한은 퇴원일 기준이라고 함께 말한다 (박말순)", async () => {
+    findGaps(self("u_parkms"));
+    const d = facts(self("u_parkms"));
+    const g = [...d.받지_못한_보험금].sort((a, b) => a.남은_날 - b.남은_날)[0];
+    const { text } = await ask(self("u_parkms"), "기한이 급한 게 있나요?");
+    expect(text).toContain(g.병원);
+    if (g.종류 === "입원") {
+      expect(text).toContain("퇴원");
+      expect(text).toContain("모의 규칙");
+      expect(g.기한_기준).toContain("퇴원");
+    }
+    expect(text).not.toMatch(/진료받은 날부터 3년 안에.*입원/);
+  });
+
+  it("fidelity-9: 실손24는 병원이 알아서 보내는 것이 아니라 본인이 보낼 때 간다", async () => {
+    findGaps(self("u_kim"));
+    const a = (await ask(self("u_kim"), "실손24로 보내면 병원이 알아서 보내 주나요?")).text;
+    expect(a).toContain("알아서 보내지는 않");
+    expect(a).toContain("'보내기'를 누르면");
+    const b = (await ask(self("u_kim"), "서류가 왜 필요한가요?")).text;
+    expect(b).toContain("알아서 보내지는 않");
+    expect(b).not.toContain("서류를 바로 보내 줘요");
+  });
+
+  it("fidelity-14: '지급까지 얼마나 걸리나요?'에는 지급 기간을, 이미 가족이 연결된 분께는 그 가족을 말한다", async () => {
+    findGaps(self("u_kim"));
+    const pay = (await ask(self("u_kim"), "지급까지 얼마나 걸리나요?")).text;
+    expect(pay).toContain("3영업일");
+    expect(pay).toContain("10영업일");
+    expect(pay).toContain("모의");
+    findGaps(self("u_parkms"));
+    const fam = (await ask(self("u_parkms"), "휴대폰을 못 쓰는데 손녀가 보내 줄 수 있나요?")).text;
+    expect(fam).toContain("윤서연 님(손녀)이 이미 연결돼");
+    expect(fam).not.toContain("요청을 허락하시면");
+    expect(fam).toContain("'보내기'는 본인이");
+    expect(fam).toContain("우체국 창구");
+    expect(facts(self("u_parkms")).연결된_가족).toEqual([{ 이름: "윤서연", 관계: "손녀", 허락: "청구서 작성까지" }]);
   });
 });

@@ -76,25 +76,44 @@ function validDate(y: number, m: number, d: number): string | null {
  * 달력에 없는 날짜(13월, 2월 30일)는 버린다.
  */
 export function parseDates(text: string): string[] {
+  return dateShapes(text).map((d) => d.date).filter((d): d is string => d !== null);
+}
+
+/**
+ * 글 안의 '날짜 모양'을 모두 찾는다. date 는 달력에 있는 날짜면 YYYY-MM-DD, 없으면(13월, 2월 30일) null.
+ * 모양은 있는데 달력에 없는 날짜는 한 글자가 잘못 읽힌 것일 수 있다 — 버렸다는 사실을 부르는 쪽이 알 수 있게 남긴다.
+ */
+function dateShapes(text: string): { date: string | null }[] {
   const t = digitFix(text);
-  const out: string[] = [];
+  const out: { date: string | null }[] = [];
   // 셋째 갈래: 날짜와 시각이 붙어 읽힌 것 ("2026-09-2117:29:53")
   const re = /(?<!\d)((?:19|20)\d{2})\s*(?:[-./,]|년)\s*(\d{1,2})\s*(?:[-./,]|월)\s*(\d{1,2})(?!\d)|(?<!\d)((?:19|20)\d{2})(\d{2})(\d{2})(?!\d)|(?<!\d)((?:19|20)\d{2})[-./](\d{2})[-./](\d{2})(?=\d{1,2}:\d{2})/g;
   for (const m of t.matchAll(re)) {
     const d = m[1] ? validDate(Number(m[1]), Number(m[2]), Number(m[3]))
       : m[4] ? validDate(Number(m[4]), Number(m[5]), Number(m[6]))
       : validDate(Number(m[7]), Number(m[8]), Number(m[9]));
-    if (d) out.push(d);
+    out.push({ date: d });
   }
   return out;
 }
 
 export const parseDate = (text: string): string | null => parseDates(text)[0] ?? null;
 
-/** 기간 "2026-11-03 부터 2026-11-07 까지" → [시작, 종료]. 날짜가 하나뿐이면 그날 하루 */
+/**
+ * 기간 "2026-11-03 부터 2026-11-07 까지" → [시작, 종료]. 날짜가 하나뿐이면 그날 하루.
+ * 날짜 모양이 둘 이상인데 달력에 있는 날짜가 하나만 남으면(끝 날짜 "2026-83-28" 처럼 한 글자가 잘못 읽힘) null —
+ * 남은 하나로 '하루짜리 기간'을 만들면 퇴원일이 입원일로 바뀐 채 통과한다. null 이면 다시 읽기로 넘어간다.
+ */
 export function parsePeriod(text: string): [string, string] | null {
-  const ds = parseDates(text);
+  const shapes = dateShapes(text);
+  const ds = shapes.map((d) => d.date).filter((d): d is string => d !== null);
   if (!ds.length) return null;
+  if (shapes.length >= 2 && ds.length < 2) return null;
+  if (ds.length < 2) {
+    // 끝 날짜가 다음 줄로 넘어가 이 줄에는 앞부분만 있다 ("2026-02-24 부터 2026-") — 하루짜리로 읽으면 퇴원일을 잃는다.
+    // '부터' 가 있거나 끝에 연도 조각이 매달려 있으면 이 글만으로는 기간이 아니다(두 줄을 이은 후보가 따로 있다)
+    if (/부\s*터/.test(text) || /(?:^|\D)(?:19|20)\d{2}\s*(?:[-./,]|년)?\s*$/.test(digitFix(text))) return null;
+  }
   return [ds[0], ds[1] ?? ds[0]];
 }
 
@@ -135,18 +154,41 @@ function digitFixKeepHangul(s: string): string {
   return s.replace(/[oO○]/g, "0").replace(/[lI|!]/g, "1");
 }
 
-/** 질병분류기호 (KCD): 영문 한 글자 + 숫자 두 자리 + (점 + 한두 자리). 예: I10, M17.0, S72.00 */
+/**
+ * 질병분류기호 (KCD): 영문 한 글자 + 숫자 두 자리 + (마침표 + 한두 자리). 예: I10, M17.0, S72.00
+ *
+ * 형식을 엄격히 본다 — 틀린 기호가 통과하는 것보다 못 읽는 편이 낫다(못 읽으면 다시 읽거나 사람이 본다).
+ *  - 첫 글자는 영문이어야 한다. 숫자로 읽힌 첫 글자(1·0·5·8)를 영문(I·O·S·B)으로 바꾸지 않는다:
+ *    'M17.9' 가 '14179' 로 읽힌 것을 'I41.79' 로 만들어 받은 일이 있었다(알려진 문제 K1). 숫자만 읽힌 것에서 영문자를 지어내지 않는다.
+ *    (예외: '$' 와 ']' 는 숫자가 아니라 S·J 의 흔한 오독이라 S·J 로 본다 — 깨끗한 처방전에서도 J18.9 가 ']18.9' 로 읽혔다.
+    이렇게 바꾼 값은 isLooseKcd 가 '의심스러운 모양'으로 알려, 다른 모델로 같은 값이 나와야만 믿는다.)
+ *  - 소수 두 자리(S72.00)는 마침표가 읽혔을 때만 받는다. 마침표 없이 숫자가 넷 이어지면('I4179') 어디서 끊을지 모른다.
+ *    마침표 없이 숫자 셋('M179')은 소수 한 자리로 보되, 마침표가 빠진 것이라 isLooseKcd 로 '의심스러운 모양'임을 알린다.
+ */
 export function parseKcd(text: string): string | null {
   // 첫 글자 S 는 $ 로, 가운뎃점·쉼표는 마침표로 읽히는 일이 있다
-  let t = text.replace(/\s/g, "").replace(/[,·]/g, ".").replace(/^\$/, "S").toUpperCase();
-  // 첫 글자는 영문, 나머지는 숫자여야 한다 — 자리에 따라 헷갈린 글자를 바로잡는다
-  const m = /^([A-Z0-9|!])([0-9OIlSB|!]{2})(?:\.?([0-9OIlSB|!]{1,2}))?$/i.exec(t);
+  const t = text.replace(/\s/g, "").replace(/[,·]/g, ".").replace(/^\$/, "S").replace(/^\]/, "J");
+  const m = /^([A-Za-z])([0-9OoIlSB|!]{2})(?:(\.)([0-9OoIlSB|!]{1,2})|([0-9OoIlSB|!]))?$/.exec(t);
   if (!m) return null;
-  const letter = m[1].replace(/0/, "O").replace(/1|\||!/, "I").replace(/5/, "S").replace(/8/, "B");
-  if (!/^[A-Z]$/.test(letter)) return null;
+  const letter = m[1].toUpperCase();
   const num = (s: string) => s.toUpperCase().replace(/O/g, "0").replace(/[IL|!]/g, "1").replace(/S/g, "5").replace(/B/g, "8");
-  t = letter + num(m[2]) + (m[3] ? `.${num(m[3])}` : "");
-  return /^[A-Z]\d{2}(\.\d{1,2})?$/.test(t) ? t : null;
+  const tail = m[4] ?? m[5];
+  const out = letter + num(m[2]) + (tail ? `.${num(tail)}` : "");
+  return /^[A-Z]\d{2}(\.\d{1,2})?$/.test(out) ? out : null;
+}
+
+/**
+ * 읽은 글자가 질병분류기호의 모양에서 조금 벗어났는가 — 숫자 자리에 영문(O·I·l·S·B)이 섞였거나, 마침표가 빠졌거나, 첫 글자가 '$'.
+ * parseKcd 가 받아들여도 이런 값은 그 칸을 다른 설정으로 다시 읽어 같은 값이 나올 때만 믿는다.
+ */
+export function isLooseKcd(raw: string): boolean {
+  const t = raw.replace(/\s/g, "").replace(/[,·]/g, ".");
+  if (/^[$\]]/.test(t)) return true;
+  // 첫 글자가 소문자면(l → I 인지 L 인지) 모양이 흔들린 것이다
+  const m = /^[A-Z](.*)$/.exec(t);
+  if (!m) return true;
+  if (/[^0-9.]/.test(m[1])) return true;
+  return !/^\d{2}(\.\d{1,2})?$/.test(m[1]);
 }
 
 /** 사람 이름: 한글 2~5자. 가려진 표기(홍*동)는 읽을 수 없는 것으로 본다 */

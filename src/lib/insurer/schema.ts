@@ -6,7 +6,9 @@ import type { DbModule } from "../db";
 
 const SCHEMA = `
 CREATE TABLE ins_claims (
-  receiptNo TEXT PRIMARY KEY, receivedAt TEXT NOT NULL,
+  -- receivedAt: 화면에 보이는 접수 시각(시연 시계 demoNow — 날짜가 접수번호와 같다)
+  -- clockAt: 심사 20초·60초를 재는 실제 시각 (DEMO_TODAY 와 상관없이 흐른다)
+  receiptNo TEXT PRIMARY KEY, receivedAt TEXT NOT NULL, clockAt TEXT NOT NULL,
   claimId TEXT NOT NULL UNIQUE, userId TEXT NOT NULL, insuredName TEXT NOT NULL,
   policyId TEXT NOT NULL, product TEXT NOT NULL, account TEXT NOT NULL,
   estAmount INTEGER NOT NULL, transmissionNo TEXT,

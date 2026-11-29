@@ -361,3 +361,12 @@ describe("세부 항목 꼬리표 → 보상 제외·3대 비급여 금액 (tagA
     expect(tagAmounts([{ tag: "upper_room", noncovered: 600_000, days: 2 }]).excluded).toBe(400_000);
   });
 });
+
+describe("위험도 사유 문구 (fidelity-7)", () => {
+  it("확인하지 못한 설문을 사실처럼 말하지 않는다 — 금액 구간 사유는 설계 가정으로만 말한다", () => {
+    const base: RiskInput = { daysLeft: 400, amount: 0, paperRoute: false, extraDocs: false, age: 60, hasFamily: true };
+    const texts = [20_000, 50_000, 150_000, 500_000].flatMap((amount) => riskScore({ ...base, amount }).reasons);
+    expect(texts.some((t) => t.includes("포기하는 일이 많"))).toBe(false);
+    expect(riskScore({ ...base, amount: 150_000 }).reasons).toContain("금액이 아주 크지는 않아 미루기 쉬워요.");
+  });
+});

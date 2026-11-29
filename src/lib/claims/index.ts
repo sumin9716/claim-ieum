@@ -7,24 +7,24 @@
  *   찾기      findGaps(ctx)
  *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
  *   서류      uploadDoc · confirmDoc · removeDoc · docDetail · docImage
- *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoUnlistedPhotos · demoPhotoOfVisit
- *   청구서    draftClaim · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
+ *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
+ *   청구서    draftClaim · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
  *
  * 접근 통제: ctx 를 받는 함수는 언제나 ctx.subject 의 자료만 다룬다(남의 건·서류·청구서는 404).
  * userId 를 받는 함수(casesOf · claimsOf · summaryFor)는 호출자가 ctx.subject.id 를 넘겨야 한다.
  */
 export { findGaps, type FindResult } from "./find";
 export {
-  casesOf, caseView, summaryFor, summaryText, rangeText, blockText,
-  type CaseView, type CaseDocView, type NextAction, type Summary,
+  casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, blockText,
+  type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable,
 } from "./view";
 export {
   uploadDoc, confirmDoc, removeDoc, docDetail, docImage,
-  fetchFromHospitalApp, demoPhoto, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES,
+  fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
   type UploadSource, type UploadOptions, type UploadResult, type DocDetail, type Corrections, type UnlistedVisit,
 } from "./upload";
 export {
-  draftClaim, sendClaim, discardDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
+  draftClaim, sendClaim, discardDraft, removeFromDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
   type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs,
 } from "./claim";
 export { zeroText } from "./board";

@@ -2,8 +2,8 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
-import { KIND_LABEL, SKIP_TITLE, fixJosa, rangeWon, toCard } from "@/components/cases/text";
-import { casesOf, summaryFor, zeroText, type CaseView } from "@/lib/claims";
+import { ESTIMATE_CAVEAT, KIND_LABEL, SKIP_TITLE, estimateNote, fixJosa, rangeWon, toCard } from "@/components/cases/text";
+import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
 import type { SkipReason } from "@/lib/types";
@@ -54,9 +54,12 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
   const title = third ? `${s.name} 님이 받을 돈` : "받을 돈";
   const say = sum.open
     ? `${third ? `${s.name} 님이 ` : ""}청구할 수 있는 진료는 ${sum.open}건이고, 모두 받으면 ${rangeWon(sum.low, sum.high)}이에요.`
-      + (sum.urgent ? ` 그중 ${sum.urgent}건은 기한이 석 달도 남지 않았어요.` : "")
+      // 기한 임박 건수에는 보내기를 기다리는 청구서의 건도 들어 있어 따로 말한다 (v3 검토 flow-5)
+      + urgentText(sum)
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${sum.needDocs + sum.review}건이에요.`
-    : "지금은 청구할 진료가 없어요.";
+      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${ESTIMATE_CAVEAT}`)
+    : `지금은 청구할 진료가 없어요.${urgentText(sum)}`;
+  const note = estimateNote(open);
   const lockedWhy = ctx.canDraft ? null
     : `내역 확인만 허락받았어요. 청구서 준비는 ${s.name} 님 본인이나 '청구서 작성까지' 허락받은 가족이 할 수 있어요.`;
 
@@ -70,7 +73,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       {sum.open > 0 ? (
         <p className="lead">
           {sum.open}건 · 모두 받으면 <strong className="money">{rangeWon(sum.low, sum.high)}</strong>
-          {!sum.exact && <><br /><span className="muted">서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.</span></>}
+          {note && <><br /><span className="muted">{note}</span></>}
         </p>
       ) : (
         <div className="card center">

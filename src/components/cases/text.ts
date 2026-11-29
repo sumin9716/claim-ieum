@@ -3,7 +3,7 @@
  * 서버·클라이언트 양쪽에서 쓰므로 서버 전용 모듈은 타입으로만 가져온다.
  */
 import type { CaseView } from "@/lib/claims";
-import { daysLeftText, won } from "@/lib/format";
+import { daysLeftText, koDate, won } from "@/lib/format";
 import type { DocType, FieldKey, S24Block, SkipReason, VisitKind } from "@/lib/types";
 
 export const KIND_LABEL: Record<VisitKind, string> = { outpatient: "외래", inpatient: "입원", pharmacy: "약국" };
@@ -149,24 +149,9 @@ export const SOURCE_LABEL: Record<"s24" | "app" | "photo", string> = { s24: "실
 
 /**
  * 본체가 만든 문장의 "서류은(는)" · "서류이(가)" 같은 조사를 앞말의 받침에 맞춰 고른다 (표시용 다듬기).
- * 괄호 같은 기호는 건너뛰고 바로 앞의 한글을 본다.
+ * 본체(lib/format)의 것과 규칙이 같아 한 벌만 둔다 — lib/format 은 서버 전용 모듈을 끌어오지 않는다.
  */
-export function fixJosa(text: string): string {
-  return text.replace(/(은\(는\)|이\(가\)|을\(를\)|과\(와\)|으로\(로\))/g, (m: string, _g: string, at: number) => {
-    let i = at - 1;
-    while (i >= 0 && !/[가-힣]/.test(text[i])) i--;
-    if (i < 0) return m;
-    const jong = (text.charCodeAt(i) - 0xac00) % 28;
-    const has = jong !== 0;
-    switch (m) {
-      case "은(는)": return has ? "은" : "는";
-      case "이(가)": return has ? "이" : "가";
-      case "을(를)": return has ? "을" : "를";
-      case "과(와)": return has ? "과" : "와";
-      default: return has && jong !== 8 ? "으로" : "로";
-    }
-  });
-}
+export { fixJosa } from "@/lib/format";
 
 /** 쓸 수 없는 서류의 사유를 보고 '이렇게 하세요'를 덧붙인다 */
 export function nextStepFor(issue: string): string {
@@ -249,3 +234,52 @@ export function toCard(c: CaseView): CardData {
 export function periodText(date: string, endDate: string, fmt: (iso: string) => string): string {
   return endDate && endDate !== date ? `${fmt(date)} ~ ${fmt(endDate)}` : fmt(date);
 }
+
+// ───────────────────────── 어림·기한·보험 문구 (v3 검토 fidelity-3·5·10·13, ux-10) ─────────────────────────
+
+/** 서류를 읽기 전의 금액에 붙이는 단서 — 찾기 결과·읽어 주기·첫 화면이 같은 말을 쓴다 */
+export const ESTIMATE_CAVEAT = "서류를 읽기 전의 어림이라 서류와 심사에 따라 달라질 수 있어요.";
+
+/**
+ * 받을 돈 합계 아래의 덧말. 몇 건은 서류로 확인했는데도 '서류를 읽기 전의 어림'이라고만 하면
+ * 올린 서류가 소용없었던 것처럼 보인다 (v3 검토 ux-10) — 확인한 건수를 함께 말한다. 모두 확인했으면 null
+ */
+export function estimateNote(open: readonly { estimate: { exact: boolean } }[]): string | null {
+  const n = open.length;
+  const done = open.filter((c) => c.estimate.exact).length;
+  if (n === 0 || done === n) return null;
+  if (done === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
+  return `${n}건 가운데 ${done}건은 서류로 확인한 금액이고, 나머지 ${n - done}건은 서류를 읽기 전의 어림이에요.`;
+}
+
+/**
+ * '다음 할 일'의 기한 한 문장. 남은 날이 0 이면 오늘이 마지막 날이다(rules/deadline) —
+ * 'N일 뒤면 청구할 수 없어요'는 기한을 하루 앞당겨 말했다 (v3 검토 fidelity-10)
+ */
+export function deadlineHint(hospitalName: string, deadline: string, daysLeft: number): string {
+  if (daysLeft < 0) return `${hospitalName} 진료는 청구할 수 있는 기한(${koDate(deadline)})이 지났어요.`;
+  if (daysLeft === 0) return `${hospitalName} 진료는 오늘(${koDate(deadline)})까지 청구할 수 있어요.`;
+  return `${hospitalName} 진료는 ${koDate(deadline)}까지 청구할 수 있어요(${daysLeft}일 남음).`;
+}
+
+/**
+ * 청구 기한을 어디서부터 세는지. 입원을 퇴원일부터 세는 것은 모의 규칙이라 그렇게 밝힌다 (v3 검토 fidelity-3).
+ * 실무 안내는 진료(의료비가 생긴 날)마다 건별로 센다 — 입원 첫날분은 더 이를 수 있다.
+ */
+export function deadlineBasis(kind: VisitKind): string {
+  const law = "보험금은 3년 안에 청구해야 받을 수 있어요(청구할 수 있는 기한 — 법률 용어로 소멸시효, 상법 제662조).";
+  return kind === "inpatient"
+    ? `${law} 이 화면은 입원을 퇴원한 날부터 셌어요 — 모의 규칙이에요. 입원 첫날부터 따지면 기한이 더 이를 수 있으니 되도록 일찍 청구하세요.`
+    : `${law} 진료받은 날부터 세요. 하루라도 지나면 받지 못해요.`;
+}
+
+/**
+ * 3세대·4세대 비급여 특약에 들지 않았을 때의 말. 주사는 특약이 없어도 항암제·항생제(항진균제 포함)·희귀의약품 주사는
+ * 기본형에서 보장한다(research_coverage: 3세대 비급여 3대 특약) — '보험금이 나오지 않아요'라고 다 막으면 청구를 포기하게 된다
+ * (v3 검토 fidelity-13). 이 시연의 산식은 그 예외를 따로 가리지 않는다(약관 확인 필요).
+ */
+export const RIDER_MISSING: Record<"manual" | "injection" | "mri", string> = {
+  manual: "가입하지 않았어요 (도수치료·체외충격파·증식치료는 보험금이 나오지 않아요)",
+  injection: "가입하지 않았어요 (영양제 같은 비급여 주사는 보험금이 나오지 않아요. 항암제·항생제 주사는 기본 보장이에요)",
+  mri: "가입하지 않았어요 (비급여 MRI·MRA 검사는 보험금이 나오지 않아요)",
+};

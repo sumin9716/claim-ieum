@@ -72,7 +72,8 @@ export function riskScore(input: RiskInput): Risk {
   let abandon = 0;
   if (amount < 30_000) abandon += add(10, "금액이 적어서 그냥 넘기기 쉬워요.");
   else if (amount < 100_000) abandon += add(7, "금액이 크지 않아 미루기 쉬워요.");
-  else if (amount < 300_000) abandon += add(4, "30만원이 안 되는 청구는 포기하는 일이 많아요.");
+  // 설계 가정을 사실처럼 말하지 않는다 — 근거로 삼은 설문은 원문을 확인하지 못했다 (v3 검토 fidelity-7)
+  else if (amount < 300_000) abandon += add(4, "금액이 아주 크지는 않아 미루기 쉬워요.");
   if (input.paperRoute) abandon += add(10, "병원에서 종이 서류를 받아 사진으로 올려야 해요.");
   if (input.extraDocs) abandon += add(5, "영수증 말고도 서류가 더 필요해요.");
   if (input.paidDoc) abandon += add(3, "돈을 내고 떼야 하는 서류가 있어요.");

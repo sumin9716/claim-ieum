@@ -558,12 +558,15 @@ describe("policyOn — 진료일에 유효한 계약", () => {
 });
 
 describe("roughEstimate — 서류 확인 전의 범위", () => {
-  it("4세대: 낸 돈 50,000 → 모두 급여면 40,000, 모두 비급여면 20,000 → 20,000~40,000, 금액은 적은 쪽", () => {
+  // v3 검토 money-1: 예전 기대(20,000~40,000)는 두 끝점만 본 것이라 틀렸다. 4세대는 급여·비급여 공제를 따로 빼므로
+  // 급여 10,000 + 비급여 40,000 이면 0 + 10,000 = 10,000 으로 두 끝점보다 적다 → low 는 10,000
+  it("4세대: 낸 돈 50,000 → 모두 급여면 40,000, 모두 비급여면 20,000, 섞이면 10,000까지 → 10,000~40,000, 금액은 적은 쪽", () => {
     const e = roughEstimate({ paid: 50_000, kind: "outpatient", hospitalType: "clinic" }, pol("gen4"));
-    expect(e).toMatchObject({ low: 20_000, high: 40_000, amount: 20_000, exact: false, skipReason: null });
-    expect(e.lines.map((l) => l.amount)).toEqual([50_000, 40_000, 20_000, 20_000]);
+    expect(e).toMatchObject({ low: 10_000, high: 40_000, amount: 10_000, exact: false, skipReason: null });
+    expect(e.lines.map((l) => l.amount)).toEqual([50_000, 40_000, 20_000, 10_000, 10_000]);
     expect(e.lines[1].label).toContain("급여");
     expect(e.lines[2].label).toContain("비급여");
+    expect(e.lines[3].label).toContain("섞여");
     expect(e.notes.some((n) => n.includes("어림"))).toBe(true);
   });
 

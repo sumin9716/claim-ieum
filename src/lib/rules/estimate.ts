@@ -505,6 +505,7 @@ export function estimateGroup(
       : "가입하지 않은 특약의 항목(도수치료·비급여 주사·MRI)은 뺐어요.");
   }
   if (parts.some((p) => p.pharmacyOut > 0)) notes.add("약국에서 낸 약값은 이 상품이 보장하지 않아요.");
+  if (spec.rider.caveat && parts.some((p) => sumRider(p.rider) > 0)) notes.add(spec.rider.caveat);
   notes.add(DISCLAIMER);
   const noteList = [...notes];
 
@@ -644,54 +645,242 @@ export interface RoughEstimate extends Estimate {
 }
 
 /**
- * 급여·비급여 구성을 모를 때의 범위. "낸 돈이 모두 급여"와 "모두 비급여" 두 가정으로 계산해
- * low(작은 쪽)~high(큰 쪽)를 내고, amount 는 기대를 부풀리지 않으려고 작은 쪽을 쓴다.
- * 보상 제외 항목·특약·연간 한도는 서류를 읽기 전에는 알 수 없어 반영하지 않는다.
+ * 급여·비급여 구성을 모를 때의 범위. low ~ high 는 '낸 돈이 어떻게 나뉘어 있었든' 확정 계산(estimateGroup)이
+ * 그 안에 들어오도록 잡는다. amount 는 기대를 부풀리지 않으려고 작은 쪽(low)을 쓴다.
+ * 서류를 읽기 전에는 보상 제외 항목·가입하지 않은 특약 항목·이미 쓴 연간 한도를 알 수 없어 반영하지 않고, notes 로 알린다.
  */
 export function roughEstimate(input: RoughInput, policy: Policy): RoughEstimate {
   return roughEstimateGroup([{ id: "rough", ...input }], policy).total;
 }
 
+/** 어림에서 낸 돈을 나눠 보는 칸: 급여(C) · 일반 비급여(N) · 가입한 3대 비급여 특약 항목(R) */
+type MixKey = "C" | "N" | "R";
+interface Mix { C: number; N: number; R: number; rider: RiderKey | null }
+
+/**
+ * 공제·한도가 꺾이는 금액(묶음 합계 기준). 산식은 칸마다 이 점들 사이에서 1차식이므로,
+ * 최솟값·최댓값은 '한 칸을 뺀 나머지 칸이 모두 꺾이는 점(또는 0·낸 돈)에 있는' 구성 가운데 하나에서 나온다
+ * (구간마다 선형계획의 꼭짓점). 쓰이지 않는 점이 더 들어가도 결과는 같고 계산만 늘어나므로, 칸마다 그 칸에 걸리는 규칙의 점만 넣는다.
+ * 약국 건은 두 끝점만 보므로 약국 처방조제 공제(2·3세대, 외래와 따로)의 점은 필요 없다.
+ */
+function roughBreakpoints(
+  spec: PlanSpec, members: readonly RoughInput[],
+): Record<MixKey, number[]> {
+  const out: Record<MixKey, number[]> = { C: [], N: [], R: [] };
+  const add = (keys: MixKey[], flat: number, pcts: number[], limits: number[]) => {
+    for (const k of keys) {
+      const list = out[k];
+      list.push(flat);
+      for (const p of pcts) if (p > 0) list.push((100 * flat) / p);
+      for (const L of limits) {
+        list.push(L + flat);
+        for (const p of pcts) if (p < 100) list.push((100 * L) / (100 - p), flat + (100 * L) / (100 - p));
+      }
+    }
+  };
+  const o = spec.outpatient;
+  const types = new Set(members.filter((m) => m.kind !== "inpatient").map((m) => (m.kind === "pharmacy" ? "pharmacy" : m.hospitalType ?? "clinic")));
+  if (types.size) {
+    const flats = [...new Set([...types].map((t) => o.flat[t]))];
+    if (o.method === "split") {
+      for (const f of flats) add(["C"], f, [o.pctCovered], [o.perVisitLimit]);
+      add(["N"], o.flatNoncovered, [o.pctNoncovered], [o.perVisitLimit]);
+    } else {
+      // 급여·비급여를 한 번에 공제하는 판: 낸 돈이 어느 칸에 있든 같은 점에서 꺾인다
+      for (const f of flats) add(["C", "N"], f, [o.pctCovered, o.pctNoncovered], [o.perVisitLimit]);
+    }
+  }
+  if (members.some((m) => m.kind === "inpatient")) {
+    const ip = spec.inpatient;
+    if (ip.split) {
+      add(["C"], 0, [ip.pctCovered], [ip.annualLimit]);
+      add(["N"], 0, [ip.pctNoncovered], [ip.annualLimit]);
+      if (ip.selfPayCap && ip.pctCovered > 0) out.C.push((100 * ip.selfPayCap.amount) / ip.pctCovered);
+    } else {
+      const pcts = [ip.pctCovered, ip.pctNoncovered];
+      add(["C", "N"], ip.flat, pcts, [ip.annualLimit]);
+      if (ip.selfPayCap) {
+        for (const p of pcts) if (p > 0) out.C.push((100 * ip.selfPayCap.amount) / p, ip.flat + (100 * (ip.selfPayCap.amount - ip.flat)) / p);
+        out.N.push(...out.C.slice(-2 * pcts.length));
+      }
+    }
+  }
+  const rd = spec.rider;
+  if (rd.mode === "rider") add(["R"], rd.flat, [rd.pct], RIDER_KEYS.map((k) => rd.limits[k].amount));
+  return out;
+}
+
+/**
+ * 한 건의 낸 돈 P 를 칸에 나누는 후보. offset 은 같은 묶음의 앞선 건들이 이미 그 칸에 넣은 금액이다
+ * (4세대·노후실손은 외래+약국을 합쳐 공제하므로 꺾이는 점도 묶음 합계로 따진다).
+ */
+function mixesOf(P: number, keys: readonly MixKey[], bp: Record<MixKey, number[]>, offset: Mix): Omit<Mix, "rider">[] {
+  const valuesFor = (k: MixKey) => {
+    const set = new Set<number>([0, P]);
+    for (const b of bp[k]) {
+      const x = b - offset[k];
+      // 영수증 금액은 10원 단위라 꺾이는 점도 그 단위의 양옆으로 본다
+      if (x > 0 && x < P) { set.add(Math.floor(x / ROUND_UNIT) * ROUND_UNIT); set.add(Math.ceil(x / ROUND_UNIT) * ROUND_UNIT); }
+    }
+    return [...set];
+  };
+  const values = Object.fromEntries(keys.map((k) => [k, valuesFor(k)])) as Record<MixKey, number[]>;
+  const out: Omit<Mix, "rider">[] = [];
+  for (const free of keys) {
+    const others = keys.filter((k) => k !== free);
+    const walk = (i: number, acc: Record<MixKey, number>, sum: number) => {
+      if (sum > P) return;
+      if (i === others.length) { out.push({ ...acc, [free]: P - sum }); return; }
+      for (const v of values[others[i]]) walk(i + 1, { ...acc, [others[i]]: v }, sum + v);
+    };
+    walk(0, { C: 0, N: 0, R: 0 }, 0);
+  }
+  return out;
+}
+
+/** 후보가 이보다 많아지면(같은 묶음에 외래가 여럿인 드문 경우) 뒤의 건은 '한 칸에 모두' 구성만 본다 */
+const MAX_ROUGH_CANDIDATES = 4000;
+
 /**
  * 같은 날 묶음의 대략 계산. 4세대·노후실손처럼 외래와 약국을 합쳐 공제하는 판에서는
  * 약값만 따로 보면 공제 미만이어도 묶으면 받을 돈이 생기므로, 묶음 단위로 보고 건별로 나눠 준다.
+ *
+ * 범위를 잡는 방법 (v3 검토 money-1·2·3 — 두 끝점만 보면 확정액이 범위 밖으로 나갔다):
+ *  - 외래·입원 건의 낸 돈은 급여·일반 비급여·(가입한) 3대 비급여 특약 항목이 어떤 비율로든 섞였을 수 있다고 본다.
+ *    4세대는 급여와 비급여에서 공제를 따로 빼고(섞이면 두 번), 특약 항목은 자기부담을 따로 빼되 통원 1회 한도를 받지 않으며
+ *    4세대 급여·비급여는 1회 한도를 따로 받는다. 그래서 끝점(모두 급여·모두 비급여)만으로는 최솟값·최댓값이 나오지 않는다.
+ *  - 약국 건은 3대 비급여가 없다고 보고 '모두 급여' 또는 '모두 비급여'로만 본다.
+ *  - 3대 비급여는 한 진료에 한 가지만 있다고 본다(여러 가지면 항목마다 자기부담이 빠져 더 적을 수 있다 — notes 로 알린다).
+ * 산식(estimateGroup)은 바꾸지 않았다. 확정 계산은 4세대 급여·비급여 따로 공제, 특약 자기부담처럼 제도에서 온 규칙이고,
+ * 틀린 것은 어림이 그 규칙이 만들 수 있는 금액을 다 덮지 못한 쪽이기 때문이다.
  */
 export function roughEstimateGroup(
   members: readonly (RoughInput & { id: string })[], policy: Policy,
 ): { total: RoughEstimate; cases: { id: string; estimate: RoughEstimate }[] } {
-  const base = (m: RoughInput & { id: string }, allCovered: boolean): RuleCase => ({
-    id: m.id, kind: m.kind, hospitalType: m.hospitalType, date: "", endDate: "", kcd: null, groupKey: "rough",
-    coveredSelf: allCovered ? pos(m.paid) : 0, fullSelf: 0, noncovered: allCovered ? 0 : pos(m.paid),
-    excluded: 0, manual: 0, injection: 0, mri: 0,
-  });
-  const a = estimateGroup(members.map((m) => base(m, true)), policy);
-  const b = estimateGroup(members.map((m) => base(m, false)), policy);
+  // 후보 구성마다 확정 계산을 돌려 한 묶음에 수 ms 가 걸린다. 같은 입력은 같은 결과이므로(순수 함수) 기억해 둔다
+  const key = JSON.stringify([policy.plan, policy.variant, policy.riderManual, policy.riderInjection, policy.riderMri,
+    members.map((m) => [m.id, m.paid, m.kind, m.hospitalType])]);
+  const hit = roughCache.get(key);
+  if (hit) return structuredClone(hit);
+  const out = roughCompute(members, policy);
+  if (roughCache.size >= 5000) roughCache.clear();
+  roughCache.set(key, structuredClone(out));
+  return out;
+}
+
+type RoughGroup = { total: RoughEstimate; cases: { id: string; estimate: RoughEstimate }[] };
+const roughCache = new Map<string, RoughGroup>();
+
+function roughCompute(members: readonly (RoughInput & { id: string })[], policy: Policy): RoughGroup {
   const spec = planSpec(policy);
+  const flag: Record<RiderKey, number> = { manual: policy.riderManual, injection: policy.riderInjection, mri: policy.riderMri };
+  const riders = spec.rider.mode === "rider" ? RIDER_KEYS.filter((k) => flag[k]) : [];
+  const paidAll = members.reduce((s, m) => s + pos(m.paid), 0);
+  // 특약 항목군은 공제식이 같고 연간 한도만 다르다. 낸 돈이 가장 작은 한도에도 못 미치면 한 가지만 봐도 된다
+  const riderVariants: (RiderKey | null)[] = !riders.length ? [null]
+    : paidAll >= Math.min(...riders.map((k) => spec.rider.limits[k].amount)) ? riders : [riders[0]];
+  const bp = roughBreakpoints(spec, members);
+
+  const caseOf = (m: RoughInput & { id: string }, x: Mix): RuleCase => ({
+    id: m.id, kind: m.kind, hospitalType: m.hospitalType, date: "", endDate: "", kcd: null, groupKey: "rough",
+    coveredSelf: x.C, fullSelf: 0, noncovered: x.N + x.R, excluded: 0,
+    manual: x.rider === "manual" ? x.R : 0, injection: x.rider === "injection" ? x.R : 0, mri: x.rider === "mri" ? x.R : 0,
+  });
+  /** 모든 건을 한 칸에 넣은 구성 (약국 건에는 특약 항목이 없다고 보아 '모두 특약'이면 급여로 둔다) */
+  const all = (k: MixKey, rider: RiderKey | null = null) => members.map((m): Mix => {
+    const at = k === "R" && m.kind === "pharmacy" ? "C" : k;
+    return { C: 0, N: 0, R: 0, [at]: pos(m.paid), rider };
+  });
+
+  // 후보 구성 만들기: 약국 건을 먼저 정하고(두 끝점), 외래·입원 건은 앞선 건들의 칸 합계에 맞춰 꺾이는 점을 고른다
+  const order = members.map((_, i) => i).sort((a, b) => Number(members[b].kind === "pharmacy") - Number(members[a].kind === "pharmacy"));
+  let cands: Mix[][] = [];
+  for (const rider of riderVariants) {
+    let partial: Mix[][] = [members.map(() => ({ C: 0, N: 0, R: 0, rider }))];
+    for (const i of order) {
+      const m = members[i];
+      const P = pos(m.paid);
+      const next: Mix[][] = [];
+      for (const cur of partial) {
+        const offset: Mix = { C: 0, N: 0, R: 0, rider };
+        for (const x of cur) { offset.C += x.C; offset.N += x.N; offset.R += x.R; }
+        const keys: MixKey[] = m.kind === "pharmacy" ? [] : rider ? ["C", "N", "R"] : ["C", "N"];
+        const opts = m.kind === "pharmacy" || partial.length * 50 > MAX_ROUGH_CANDIDATES
+          ? [{ C: P, N: 0, R: 0 }, { C: 0, N: P, R: 0 }, ...(keys.includes("R") ? [{ C: 0, N: 0, R: P }] : [])]
+          : mixesOf(P, keys, bp, offset);
+        for (const o of opts) next.push(cur.map((x, j) => (j === i ? { ...o, rider } : x)));
+      }
+      partial = next;
+    }
+    cands = cands.concat(partial);
+  }
+
+  const evalMix = (mix: Mix[]) => estimateGroup(members.map((m, i) => caseOf(m, mix[i])), policy);
+  const a = evalMix(all("C"));
+  const b = evalMix(all("N"));
+  const r = riders.length ? evalMix(all("R", riders[0])) : null;
+  const n = members.length;
+  const lo = members.map(() => Infinity);
+  const hi = members.map(() => -Infinity);
+  let tLo = Infinity;
+  let tHi = -Infinity;
+  const seen = new Set<string>();
+  for (const mix of cands) {
+    const key = mix.map((x) => `${x.C},${x.N},${x.R},${x.rider}`).join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const g = evalMix(mix);
+    tLo = Math.min(tLo, g.estimate.amount);
+    tHi = Math.max(tHi, g.estimate.amount);
+    for (let i = 0; i < n; i++) {
+      lo[i] = Math.min(lo[i], g.cases[i].estimate.amount);
+      hi[i] = Math.max(hi[i], g.cases[i].estimate.amount);
+    }
+  }
+
+  const endLow = Math.min(a.estimate.amount, b.estimate.amount, r?.estimate.amount ?? Infinity);
+  const endHigh = Math.max(a.estimate.amount, b.estimate.amount, r?.estimate.amount ?? -Infinity);
   const notes = [
     ...spec.caveats,
     "영수증을 읽기 전이라 낸 돈만으로 어림한 범위예요. 서류를 확인하면 금액이 정해져요.",
-    "보상하지 않는 항목이 들어 있으면 이보다 적을 수 있어요.",
-    DISCLAIMER,
   ];
-  const make = (paid: number, x: number, y: number, reasonA: SkipReason | null): RoughEstimate => {
-    const low = Math.min(x, y);
-    const high = Math.max(x, y);
-    return {
-      amount: low, low, high, exact: false, notes,
-      lines: [
-        { label: "낸 돈", amount: paid },
-        { label: "모두 급여 진료였다고 보면", amount: x },
-        { label: "모두 비급여 진료였다고 보면", amount: y },
-        { label: low === high ? "예상 보험금" : "예상 보험금 (적은 쪽 기준)", amount: low },
-      ],
-      skipReason: high > 0 ? null : (reasonA ?? "below_deductible"),
-    };
+  if (spec.outpatient.method === "split" && tLo < endLow) {
+    notes.push("4세대는 급여와 비급여에서 공제를 따로 빼요. 둘이 섞인 진료는 범위의 적은 쪽에 가까울 수 있어요.");
+  }
+  if (riders.length) {
+    notes.push("도수치료·비급여 주사·MRI는 특약 자기부담이 따로 빠지고 통원 1회 한도를 받지 않아, 들어 있으면 범위가 넓어져요.");
+    if (spec.rider.caveat) notes.push(spec.rider.caveat);
+    if (riders.length > 1) notes.push("도수치료·비급여 주사·MRI가 한 번에 두 가지 넘게 들어 있으면 항목마다 자기부담이 빠져 이보다 적을 수 있어요.");
+  }
+  if (spec.rider.mode === "rider" && riders.length < RIDER_KEYS.length) {
+    const missing = RIDER_KEYS.filter((k) => !flag[k]).map((k) => RIDER_LABEL[k]).join("·");
+    notes.push(`가입하지 않은 특약의 항목(${missing})이 들어 있으면 그 금액은 보상받지 못해 이보다 적을 수 있어요.`);
+  }
+  notes.push("보상하지 않는 항목이 들어 있거나 올해 연간 한도를 이미 많이 썼으면 이보다 적을 수 있어요.", DISCLAIMER);
+
+  const make = (
+    paid: number, low: number, high: number, ends: { a: number; b: number; r: number | null }, reasonA: SkipReason | null,
+  ): RoughEstimate => {
+    const lines: EstimateLine[] = [
+      { label: "낸 돈", amount: paid },
+      { label: "모두 급여 진료였다고 보면", amount: ends.a },
+      { label: "모두 비급여 진료였다고 보면", amount: ends.b },
+    ];
+    if (ends.r != null) lines.push({ label: "모두 도수치료·주사·MRI 같은 특약 항목이었다고 보면", amount: ends.r });
+    const endsLow = Math.min(ends.a, ends.b, ends.r ?? Infinity);
+    const endsHigh = Math.max(ends.a, ends.b, ends.r ?? -Infinity);
+    if (low < endsLow) lines.push({ label: "여러 항목이 섞여 공제가 따로 빠지면 가장 적게", amount: low });
+    if (high > endsHigh) lines.push({ label: "한도를 따로 받는 항목이 섞이면 가장 많이", amount: high });
+    lines.push({ label: low === high ? "예상 보험금" : "예상 보험금 (적은 쪽 기준)", amount: low });
+    return { amount: low, low, high, exact: false, notes, lines, skipReason: high > 0 ? null : (reasonA ?? "below_deductible") };
   };
   return {
-    total: make(members.reduce((s, m) => s + pos(m.paid), 0), a.estimate.amount, b.estimate.amount, a.skipReason),
+    total: make(paidAll, tLo, tHi, { a: a.estimate.amount, b: b.estimate.amount, r: r?.estimate.amount ?? null }, a.skipReason),
     cases: members.map((m, i) => ({
       id: m.id,
-      estimate: make(pos(m.paid), a.cases[i].estimate.amount, b.cases[i].estimate.amount, a.cases[i].skipReason),
+      estimate: make(pos(m.paid), lo[i], hi[i], {
+        a: a.cases[i].estimate.amount, b: b.cases[i].estimate.amount, r: r ? r.cases[i].estimate.amount : null,
+      }, a.cases[i].skipReason),
     })),
   };
 }

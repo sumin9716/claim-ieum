@@ -4,13 +4,13 @@
  * 검산: 줄마다 네 금액의 합 = 총액(row_split), 열마다 줄의 합 = 합계 행(rows_sum), 합계 행의 네 금액 합 = 총액(sum_total).
  */
 import type { OcrCheck, ParsedRow } from "../types";
-import { findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, pick, type Ctx, type MoneyRead } from "./fields";
-import { extractReceiptIds, type Draft, newDraft, periodCheck, toMoneyIn } from "./extract-receipt";
+import { findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, type Ctx, type MoneyRead } from "./fields";
+import { extractReceiptIds, idField, NAME_CHECK, type Draft, newDraft, parseOrgName, periodCheck, toMoneyIn } from "./extract-receipt";
 import { cxOf, cyOf, type Cell } from "./layout";
 import { hangul, matchLabel, snap, type LabelKey } from "./lexicon";
 import { parseDate, parseMoney } from "./normalize";
 import { areaOf, bandOf, findColumns, inferColumns, type Column } from "./table";
-import { MONEY_KEYS, MONEY_LABEL, verifyMoney, type MoneyIn, type MoneyKey } from "./verify";
+import { MONEY_KEYS, MONEY_LABEL, verifyMoney, won, type MoneyIn, type MoneyKey } from "./verify";
 
 const COLS: LabelKey[] = [
   "colCategory", "colDate", "colCode", "colName", "colUnit", "colQty", "colDays", "colTotal",
@@ -46,6 +46,7 @@ function codeOf(text: string): string | null {
 
 const SUM_KEYS = ["total", "coveredSelf", "coveredInsurer", "fullSelf", "noncovered"] as const;
 type SumKey = (typeof SUM_KEYS)[number];
+const toKeyOf: Record<SumKey, MoneyKey> = { total: "totalAmount", coveredSelf: "coveredSelf", coveredInsurer: "coveredInsurer", fullSelf: "fullSelf", noncovered: "noncovered" };
 const COL_OF: Record<SumKey, LabelKey> = {
   total: "colTotal", coveredSelf: "colCoveredSelf", coveredInsurer: "colCoveredInsurer", fullSelf: "colFullSelf", noncovered: "colNoncovered",
 };
@@ -138,6 +139,33 @@ export async function extractDetail(ctx: Ctx, allowRepair: boolean): Promise<Dra
   }
   d.rows = rows;
 
+  // ── 한 줄의 오독을 두 식으로 바로잡기 ──
+  // 줄 하나만 '네 금액의 합 ≠ 총액' 이고, 그 줄의 한 칸을 그 줄의 식으로 다시 셈한 값으로 바꾸면 그 열의 줄의 합까지 하단 합계와
+  // 같아지는 경우가 정확히 하나뿐이면 바로잡는다. 서로 다른 두 식(줄의 식, 열의 합 = 따로 읽은 하단 합계)이 같은 값을 가리킬 때만이다.
+  // (깨끗한 세부내역서에서 본인부담금 2,180 이 21,180 으로 읽혀 6줄 전체를 사람이 다시 봐야 했던 일이 있었다)
+  const repairs: string[] = [];
+  if (allowRepair && splitBad === 1 && unreadRows === 0 && foot) {
+    const bad = rows.find((r) => (r.coveredSelf as number) + (r.coveredInsurer as number) + (r.fullSelf as number) + (r.noncovered as number) !== r.total);
+    if (bad) {
+      const footOf = (k: SumKey) => [foot[k].value, sub?.[k].value].filter((x): x is number => x !== null && x !== undefined);
+      const colOf = (k: SumKey) => rows.reduce((s, r) => s + (r[k] as number), 0);
+      const parts = SUM_KEYS.filter((k) => k !== "total");
+      const want = (k: SumKey): number => {
+        const rest = parts.filter((x) => x !== k).reduce((s, x) => s + (bad[x] as number), 0);
+        return k === "total" ? rest : (bad.total as number) - rest;
+      };
+      const fixes = SUM_KEYS.map((k) => ({ k, value: want(k) }))
+        .filter(({ k, value }) => value >= 0 && value !== bad[k] && footOf(k).includes(colOf(k) - (bad[k] as number) + value));
+      if (fixes.length === 1) {
+        const { k, value } = fixes[0];
+        repairs.push(`${bad.name ?? "이름 없는 줄"}의 ${k === "total" ? "총액" : MONEY_LABEL[toKeyOf[k]]} ${won(bad[k] as number)} → ${won(value)} (줄의 식과 열의 합이 같은 값을 가리켜 바로잡음)`);
+        bad[k] = value;
+        bad.confidence = Math.min(bad.confidence, 70);
+        splitBad = 0;
+      }
+    }
+  }
+
   // ── 열 합 = 합계 행 ──
   const colSum: Record<SumKey, number | null> = { total: 0, coveredSelf: 0, coveredInsurer: 0, fullSelf: 0, noncovered: 0 };
   for (const k of SUM_KEYS) {
@@ -181,7 +209,7 @@ export async function extractDetail(ctx: Ctx, allowRepair: boolean): Promise<Dra
   for (const k of SUM_KEYS) {
     const want = v.fields[toKey[k]].value;
     if (colSum[k] === null || want === null) { bad.push(`${k === "total" ? "총액" : MONEY_LABEL[toKey[k]]}: 읽지 못한 줄이 있음`); continue; }
-    if (colSum[k] !== want) bad.push(`${k === "total" ? "총액" : MONEY_LABEL[toKey[k]]}: 줄의 합 ${colSum[k]} ≠ 합계 ${want}`);
+    if (colSum[k] !== want) bad.push(`${k === "total" ? "총액" : MONEY_LABEL[toKey[k]]}: 줄의 합 ${won(colSum[k] as number)} ≠ 합계 ${won(want)}`);
   }
   sumCheck.ok = bad.length === 0 && rows.length > 0;
   sumCheck.detail = !rows.length ? "세부내역 줄을 읽지 못했어요" : bad.length ? bad.join(" / ") : `${rows.length}줄의 합이 하단 합계와 같아요`;
@@ -192,16 +220,31 @@ export async function extractDetail(ctx: Ctx, allowRepair: boolean): Promise<Dra
     detail: !rows.length ? "세부내역 줄을 읽지 못했어요"
       : splitBad || unreadRows ? `${rows.length}줄 가운데 ${splitBad}줄이 맞지 않고 ${unreadRows}줄은 금액을 읽지 못했어요` : `${rows.length}줄 모두 맞아요`,
   });
+  for (const r of repairs) d.checks.push({ id: "repair", label: "검산식으로 바로잡은 줄", ok: true, detail: r });
   // 줄의 합이 하단 합계와 같으면 합계 금액은 두 가지로 확인된 값이다
   if (sumCheck.ok) for (const k of MONEY_KEYS) { const f = d.fields[k]; if (f && f.value !== null && f.origin !== "repaired") f.confidence = Math.max(f.confidence, 90); }
 
-  // 요양기관 명칭
-  const org = pick(ctx, ["hospitalName"], (t) => (hangul(t).length >= 3 ? t.replace(/\s+/g, "").replace(/(대표자).*$/, "") : null), ["inline", "right", "next"]);
-  d.fields.hospitalName = org
-    ? { value: org.value, confidence: org.confidence, bbox: org.bbox, raw: org.raw, origin: "ocr" }
-    : { value: null, confidence: 0, bbox: null, raw: null, origin: "ocr" };
+  // 요양기관 명칭: 영수증과 같은 파서(앞의 라벨 조각·쌍점을 뗀다)를 쓰고, 같은 칸을 한 번 더 읽어 확인한다
+  d.fields.hospitalName = await idField(ctx, ["hospitalName"], (t) => {
+    const v = parseOrgName(t);
+    return v && hangul(v).length >= 3 ? v : null;
+  }, ["inline", "right", "next"], NAME_CHECK);
 
-  const pc = periodCheck((d.fields.periodStart?.value as string | null) ?? null, (d.fields.periodEnd?.value as string | null) ?? null);
+  const start = (d.fields.periodStart?.value as string | null) ?? null, end = (d.fields.periodEnd?.value as string | null) ?? null;
+  const pc = periodCheck(start, end);
   if (pc) d.checks.push(pc);
+  // 줄의 일자는 진료기간 안에 있어야 한다 — 진료기간을 따로 확인해 주는 근거다.
+  // (끝 날짜가 다음 줄로 넘어가 '2026-02-24 ~ 2026-02-24' 로 읽혔는데 줄은 2월 28일까지 있었던 일이 있었다)
+  if (start && end && start <= end) {
+    const outside = rows.map((r) => r.date).filter((x): x is string => !!x && (x < start || x > end));
+    if (outside.length) {
+      const sorted = [...new Set(outside)].sort();
+      d.checks.push({
+        id: "period_rows", label: "세부내역 줄의 일자 ⊂ 진료기간", ok: false,
+        detail: `진료기간(${start} ~ ${end}) 밖의 일자가 ${outside.length}줄 있어요 (${sorted[0]}${sorted.length > 1 ? ` ~ ${sorted[sorted.length - 1]}` : ""})`,
+      });
+      for (const k of ["periodStart", "periodEnd"] as const) { const f = d.fields[k]; if (f) f.confidence = Math.min(f.confidence, 55); }
+    }
+  }
   return d;
 }

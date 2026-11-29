@@ -5,7 +5,7 @@
 import { all, get, run, today, tx } from "../db";
 import { addDays, ageOn, daysBetween } from "../dates";
 import { docTypesFor, makeDocModel } from "../docs/model";
-import type { DocModel, DocType, Hospital, LinkStatus, RxDrug, Visit, VisitItem, VisitKind } from "../types";
+import { patientTotal, type DocModel, type DocType, type Hospital, type LinkStatus, type RxDrug, type Visit, type VisitItem, type VisitKind } from "../types";
 import { bill, coveredCopay, type BillLine } from "./billing";
 import {
   CATALOG, DIAGNOSES, DRUGS, catalogItem, catalogOf, defaultDiagnosis, diagnosisOf, dispensingFeeCodes,
@@ -255,8 +255,69 @@ const isDate = (s: unknown): s is string =>
 
 const fail = (error: string) => ({ error });
 
+/** 등록하면 만들어질 수납 한 건 (아직 저장하지 않은 것) */
+interface VisitPlan {
+  visit: Visit;
+  items: VisitItem[];
+  drugs: RxDrug[];
+  /** 처음 온 환자면 새로 발급할 환자등록번호를 저장해야 한다 */
+  newChart: boolean;
+}
+
 /** 수납 등록: 카탈로그 항목으로 본인부담을 계산해 진료 기록과 세부 항목을 만든다 */
 export function createVisit(input: NewVisitInput): Visit | { error: string } {
+  // 번호를 고르는 것(읽기)과 저장(쓰기)을 한 트랜잭션에 묶어 같은 번호가 두 번 나가지 않게 한다
+  return tx((): Visit | { error: string } => {
+    const plan = planVisit(input);
+    if ("error" in plan) return plan;
+    const v = plan.visit;
+    if (plan.newChart) run(INSERT_PATIENT, v.hospitalId, v.patientName, v.patientBirth, v.chartNo);
+    run(
+      INSERT_VISIT,
+      v.id, v.hospitalId, v.receiptNo, v.chartNo, v.patientName, v.patientBirth, v.date, v.endDate, v.kind, v.dept, v.doctor, v.kcd, v.diagnosis,
+      v.coveredSelf, v.coveredInsurer, v.fullSelf, v.noncovered, v.paidBy, v.rxNo, 0,
+    );
+    for (const i of plan.items) {
+      run(INSERT_ITEM, v.id, i.seq, i.date, i.category, i.code, i.name, i.unitPrice, i.qty, i.days, i.total, i.coveredSelf, i.coveredInsurer, i.fullSelf, i.noncovered, i.tag);
+    }
+    for (const x of plan.drugs) run(INSERT_DRUG, v.id, x.seq, x.name, x.dose, x.perDay, x.days, x.usage);
+    return getVisit(v.id)!;
+  });
+}
+
+export interface VisitPreview {
+  /** 등록하면 만들어질 수납 기록 (영수증번호·진료과·상병·의사·교부번호가 채워져 있다 — 지금 등록하면 받을 번호) */
+  visit: Visit;
+  items: VisitItem[];
+  drugs: RxDrug[];
+  /** 적용된 급여 본인부담 규칙 */
+  rule: string | null;
+  docTypes: DocType[];
+  /** 진료비 총액 · 환자부담 총액 */
+  total: number;
+  patientTotal: number;
+}
+
+/**
+ * 수납 미리 계산: createVisit 과 같은 계산(planVisit)을 하되 아무것도 저장하지 않는다.
+ * (예전에는 API 쪽에서 실제로 등록한 뒤 ROLLBACK 했다 — 다른 트랜잭션 안에서 부르면 깨지고, 병원 모듈 밖에서 DB 를 직접 다뤘다)
+ */
+export function previewVisit(input: NewVisitInput): VisitPreview | { error: string } {
+  const plan = planVisit(input);
+  if ("error" in plan) return plan;
+  const { visit, items, drugs } = plan;
+  const hospital = getHospital(visit.hospitalId)!;
+  return {
+    visit, items, drugs,
+    rule: coveredCopay({ hospitalType: hospital.type, kind: visit.kind, age: ageOn(visit.patientBirth, visit.date) }, visit.coveredSelf + visit.coveredInsurer).rule,
+    docTypes: docTypesFor(visit, hospital),
+    total: visit.coveredSelf + visit.coveredInsurer + visit.fullSelf + visit.noncovered,
+    patientTotal: patientTotal(visit),
+  };
+}
+
+/** 입력을 확인하고 본인부담·진료과·상병·번호를 정한다. DB 는 읽기만 한다 */
+function planVisit(input: NewVisitInput): VisitPlan | { error: string } {
   const hospital = getHospital(input?.hospitalId);
   if (!hospital) return fail("병원을 찾지 못했어요.");
   const name = (input.patientName ?? "").trim();
@@ -318,8 +379,7 @@ export function createVisit(input: NewVisitInput): Visit | { error: string } {
     return fail(catalogItem(code) ? `이 기관의 ${KIND_LABEL[kind]} 수납에는 쓸 수 없는 항목이에요: ${code}` : `카탈로그에 없는 항목이에요: ${code}`);
   }
 
-  const patient = { name, birth };
-  return tx((): Visit | { error: string } => {
+  {
     // 약국: 어느 처방전을 조제한 것인지 잇는다
     let rx: Visit | undefined;
     if (kind === "pharmacy") {
@@ -380,10 +440,10 @@ export function createVisit(input: NewVisitInput): Visit | { error: string } {
 
     // 번호 발급: 환자등록번호(있으면 그대로) · 영수증번호 · 처방전 교부번호 · 기록 id
     let chartNo = get<{ chartNo: string }>("SELECT chartNo FROM hosp_patients WHERE hospitalId = ? AND name = ? AND birth = ?", hospital.id, name, birth)?.chartNo;
+    const newChart = !chartNo;
     if (!chartNo) {
       chartNo = issueChartNo(hospital.id, hospital.type, name, birth,
         (x) => !!get("SELECT 1 AS x FROM hosp_patients WHERE hospitalId = ? AND chartNo = ?", hospital.id, x));
-      run(INSERT_PATIENT, hospital.id, name, birth, chartNo);
     }
     const receiptNo = issueReceiptNo(hospital.id, hospital.type, endDate,
       (x) => !!get("SELECT 1 AS x FROM hosp_visits WHERE hospitalId = ? AND receiptNo = ?", hospital.id, x));
@@ -393,17 +453,18 @@ export function createVisit(input: NewVisitInput): Visit | { error: string } {
     const last = get<{ n: number | null }>("SELECT MAX(CAST(SUBSTR(id, 2) AS INTEGER)) AS n FROM hosp_visits")?.n ?? 0;
     const id = visitIdOf(last + 1);
 
-    run(
-      INSERT_VISIT,
-      id, hospital.id, receiptNo, chartNo, name, birth, date, endDate, kind, dept, doctor, dx.kcd, dx.name,
-      b.coveredSelf, b.coveredInsurer, b.fullSelf, b.noncovered, input.paidBy, rxNo, 0,
-    );
-    for (const i of b.items) {
-      run(INSERT_ITEM, id, i.seq, i.date, i.category, i.code, i.name, i.unitPrice, i.qty, i.days, i.total, i.coveredSelf, i.coveredInsurer, i.fullSelf, i.noncovered, i.tag);
-    }
-    for (const x of drugs) run(INSERT_DRUG, id, x.seq, x.name, x.dose, x.perDay, x.days, x.usage);
-    return getVisit(id)!;
-  });
+    const visit: Visit = {
+      id, hospitalId: hospital.id, receiptNo, chartNo, patientName: name, patientBirth: birth, date, endDate, kind, dept, doctor,
+      kcd: dx.kcd, diagnosis: dx.name, coveredSelf: b.coveredSelf, coveredInsurer: b.coveredInsurer, fullSelf: b.fullSelf,
+      noncovered: b.noncovered, paidBy: input.paidBy, rxNo,
+    };
+    return {
+      visit,
+      items: b.items.map((i) => ({ visitId: id, ...i })),
+      drugs: drugs.map((x) => ({ visitId: id, ...x })),
+      newChart,
+    };
+  }
 }
 
 const KIND_LABEL: Record<VisitKind, string> = { outpatient: "외래", inpatient: "입원", pharmacy: "조제" };

@@ -6,12 +6,17 @@
  *   심사 대상 건은 우체국금융개발원 보험지급심사팀의 서류 심사(조사 대상이면 조사) → 지급 결정.
  *   지급 기일은 접수 후 3영업일(조사가 필요하면 10영업일), 금융업무 마감(16:30) 뒤 접수는 다음 영업일 접수로 본다.
  * 시연에서는 이 과정을 시간 경과로 흉내 낸다(접수 → 20초 뒤 심사 중 → 60초 뒤 지급 완료).
+ * 다만 실손24 로 받은 서류는 접수 뒤에 읽어야 금액이 정해지므로, 그 서류의 검토 결과가 붙기 전에는
+ * 60초가 지나도 '심사 중'에 머문다(어림 금액으로 지급하지 않는다 — v3 검토 money-4·flow-2).
+ *
+ * 시각: 접수번호의 날짜와 화면의 접수 시각·지급 기한은 시연 시계(db.demoNow — 날짜는 today())를 따르고,
+ * 심사 단계를 정하는 경과 시간은 실제 시각으로 잰다.
  *
  * 가상 설정: 실제 우체국보험과 연동하지 않는다. 접수번호 형식·심사 단계 이름은 지어낸 것이다.
  */
 import { AppError, getUser, policiesOf } from "../core";
 import { addDays } from "../dates";
-import { all, get, run, today, tx } from "../db";
+import { all, demoNow, get, kstDate, run, tx } from "../db";
 import type { ClaimStatus, DocType } from "../types";
 
 export interface ClaimSubmission {
@@ -44,6 +49,7 @@ const bad = (message: string) => new AppError(message, 400);
  * 보험금은 계약자 본인 명의 계좌로만 지급한다 — 계좌가 본인 것과 다르면 받지 않는다(AppError 400).
  * 같은 청구(claimId)가 다시 오면 새로 접수하지 않고 처음 접수번호를 돌려준다(두 번 누름 방지).
  */
+/** now: 접수한 실제 시각 (생략하면 지금). 화면의 접수 시각은 그 순간의 시연 시계(demoNow)로 적는다 */
 export function receiveClaim(s: ClaimSubmission, now: Date = new Date()): { receiptNo: string } {
   if (!s || typeof s.claimId !== "string" || !s.claimId.trim()) throw bad("청구서 번호가 없어요.");
   const user = getUser(s.userId);
@@ -69,16 +75,17 @@ export function receiveClaim(s: ClaimSubmission, now: Date = new Date()): { rece
       if (dup.userId !== user.id) throw new AppError("이미 다른 계약자의 청구로 접수된 번호예요.", 409);
       return { receiptNo: dup.receiptNo };
     }
-    // 번호의 날짜는 시연 기준일(today)이다. 일련번호는 그날 안에서 1부터 센다
-    const prefix = `EP-${today().replaceAll("-", "")}-`;
+    // 번호의 날짜는 시연 기준일(today)이다 — 접수 시각(시연 시계)의 한국 날짜와 같다. 일련번호는 그날 안에서 1부터 센다
+    const receivedAt = demoNow(now);
+    const prefix = `EP-${kstDate(receivedAt).replaceAll("-", "")}-`;
     const last = get<{ n: number | null }>(
       "SELECT MAX(CAST(SUBSTR(receiptNo, ?) AS INTEGER)) AS n FROM ins_claims WHERE receiptNo LIKE ?", prefix.length + 1, `${prefix}%`,
     )?.n ?? 0;
     const receiptNo = prefix + String(last + 1).padStart(5, "0");
     run(
-      "INSERT INTO ins_claims (receiptNo,receivedAt,claimId,userId,insuredName,policyId,product,account,estAmount,transmissionNo,cases,docs,draftedByName)"
-      + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-      receiptNo, now.toISOString(), s.claimId, user.id, user.name, s.policyId, String(s.product ?? ""), user.account,
+      "INSERT INTO ins_claims (receiptNo,receivedAt,clockAt,claimId,userId,insuredName,policyId,product,account,estAmount,transmissionNo,cases,docs,draftedByName)"
+      + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      receiptNo, receivedAt.toISOString(), now.toISOString(), s.claimId, user.id, user.name, s.policyId, String(s.product ?? ""), user.account,
       Math.round(s.estAmount), s.transmissionNo || null, JSON.stringify(cases), JSON.stringify(docs), s.draftedByName || null,
     );
     return { receiptNo };
@@ -87,7 +94,10 @@ export function receiveClaim(s: ClaimSubmission, now: Date = new Date()): { rece
 
 // ───────────────────────── 심사 진행 (시간 경과로 흉내) ─────────────────────────
 
-/** 시연용 심사 진행: 접수 → 20초 뒤 심사 중 → 60초 뒤 지급 완료 */
+/**
+ * 시연용 심사 진행: 접수 → 20초 뒤 심사 중 → 60초 뒤 지급 완료 (경과 시간만 본 단계).
+ * 실제 접수 건의 단계는 stageOf 가 정한다 — 읽어야 할 서류가 있으면 검토 결과가 붙을 때까지 지급하지 않는다.
+ */
 export const REVIEW_AFTER_SEC = 20;
 export const PAID_AFTER_SEC = 60;
 export function claimStatus(sentAt: string, now: Date): ClaimStatus {
@@ -177,11 +187,24 @@ function cleanReview(r: ClaimReview): ClaimReview {
   };
 }
 
-/** 접수 건에 서류 검토 결과를 붙인다. 다시 붙이면 새 결과로 바뀐다 */
+/**
+ * 서류를 다 읽은 검토 결과인가: 읽지 못했거나(failed) 아직 읽지 않은(pending) 서류가 남아 있으면 금액이 정해지지 않았다.
+ * 사람이 확인해야 하는 서류(review)는 읽기는 끝난 것으로 본다 — 확인은 심사의 몫이다(모의 규칙).
+ */
+export const reviewComplete = (r: ClaimReview | null): boolean =>
+  !!r && !r.docs.some((d) => d.status === "failed" || d.status === "pending");
+
+/**
+ * 접수 건에 서류 검토 결과를 붙인다. 지급 전이면 다시 붙여 새 결과로 바꿀 수 있다.
+ * 이미 지급을 마친 건은 금액을 바꾸지 않는다(AppError 409) — 지급 알림과 지급액이 어긋나지 않게 하려고.
+ * now: 붙인 실제 시각 (생략하면 지금). reviewedAt 은 화면에 보이는 시각이라 시연 시계로 적는다.
+ */
 export function attachReview(receiptNo: string, review: ClaimReview, now: Date = new Date()): void {
   const clean = cleanReview(review);
-  const done = run("UPDATE ins_claims SET review = ?, reviewedAt = ? WHERE receiptNo = ?", JSON.stringify(clean), now.toISOString(), receiptNo ?? "");
-  if (Number(done.changes) === 0) throw new AppError("접수 건을 찾지 못했어요.", 404);
+  const row = receiptNo ? get<ClaimRow>("SELECT * FROM ins_claims WHERE receiptNo = ?", receiptNo) : undefined;
+  if (!row) throw new AppError("접수 건을 찾지 못했어요.", 404);
+  if (stageOf(row, now).status === "paid") throw new AppError("이미 지급을 마친 청구라 서류 검토 결과를 바꿀 수 없어요.", 409);
+  run("UPDATE ins_claims SET review = ?, reviewedAt = ? WHERE receiptNo = ?", JSON.stringify(clean), demoNow(now).toISOString(), receiptNo);
 }
 
 /** 접수 건의 서류 검토 결과. 아직 없으면(접수 건이 없을 때도) null */
@@ -200,21 +223,40 @@ export interface InboxRow extends ClaimSubmission {
   /** 서류 검토 결과와 붙인 시각 (아직 없으면 null) */
   review?: ClaimReview | null;
   reviewedAt?: string | null;
-  /** 지급 완료일 때의 지급액: 서류 검토 결과가 있으면 그 금액, 없으면 청구서의 예상액. 지급 전이면 null */
+  /**
+   * 지급 완료일 때의 지급액. 접수 뒤 읽을 서류(실손24 전송)가 있는 건은 언제나 서류 검토 결과의 지급액이고,
+   * 사진 서류만 낸 건(보내기 전에 이미 읽어 금액을 정한 건)은 검토 결과가 없으면 청구서의 예상액이다. 지급 전이면 null
+   */
   paidAmount?: number | null;
   /** 실제 절차라면 지급될 기한 (접수 후 3영업일) */
   payDue?: string;
+  /** 접수 뒤 읽어야 할 서류가 있어 검토 결과를 기다리는 중 (이때는 시간이 지나도 '심사 중'에 머문다) */
+  waitingForReview?: boolean;
 }
 
 interface ClaimRow {
-  receiptNo: string; receivedAt: string; claimId: string; userId: string; insuredName: string; policyId: string; product: string;
+  receiptNo: string; receivedAt: string; clockAt: string; claimId: string; userId: string; insuredName: string; policyId: string; product: string;
   account: string; estAmount: number; transmissionNo: string | null; cases: string; docs: string; draftedByName: string | null;
   review: string | null; reviewedAt: string | null;
 }
 
-function toInboxRow(r: ClaimRow, now: Date): InboxRow {
-  const status = claimStatus(r.receivedAt, now);
+/** 접수 뒤 읽어야 금액이 정해지는 서류(실손24 로 받은 서류)가 있는 접수 건인가 */
+const needsReview = (r: Pick<ClaimRow, "transmissionNo" | "docs">) =>
+  !!r.transmissionNo || (JSON.parse(r.docs) as ClaimSubmission["docs"]).some((d) => d.source === "s24");
+
+/**
+ * 접수 건의 단계. 경과 시간(claimStatus)을 따르되, 읽어야 할 서류가 있는 건은
+ * 다 읽은 검토 결과(reviewComplete)가 붙기 전까지 '지급 완료'로 넘어가지 않는다.
+ */
+function stageOf(r: ClaimRow, now: Date): { status: ClaimStatus; waiting: boolean; review: ClaimReview | null } {
   const review = r.review ? (JSON.parse(r.review) as ClaimReview) : null;
+  const waiting = needsReview(r) && !reviewComplete(review);
+  const byTime = claimStatus(r.clockAt, now);
+  return { status: byTime === "paid" && waiting ? "reviewing" : byTime, waiting, review };
+}
+
+function toInboxRow(r: ClaimRow, now: Date): InboxRow {
+  const { status, waiting, review } = stageOf(r, now);
   return {
     receiptNo: r.receiptNo, receivedAt: r.receivedAt, status,
     claimId: r.claimId, userId: r.userId, insuredName: r.insuredName, policyId: r.policyId, product: r.product, account: r.account,
@@ -224,6 +266,7 @@ function toInboxRow(r: ClaimRow, now: Date): InboxRow {
     review, reviewedAt: r.reviewedAt,
     paidAmount: status === "paid" ? (review ? review.payable : r.estAmount) : null,
     payDue: payDueDate(r.receivedAt),
+    waitingForReview: waiting,
   };
 }
 

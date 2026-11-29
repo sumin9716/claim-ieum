@@ -5,6 +5,8 @@ import { handler } from "@/lib/http";
 /** 화면에서 받는 사진 한 장의 한도 (본체의 한도 20MB 보다 좁게 잡는다 — 휴대전화 사진은 보통 2~8MB) */
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
+/** multipart 의 머리·경계 글자 몫 — 실험실 화면(api/lab/read)과 같은 여유 */
+const FORM_SLACK = 64 * 1024;
 
 /** 파일 머리의 표식으로 실제 형식을 본다 (확장자·Content-Type 은 믿지 않는다) */
 function sniff(b: Buffer): string | null {
@@ -15,6 +17,31 @@ function sniff(b: Buffer): string | null {
 }
 
 /**
+ * 본문을 한도까지만 읽어 FormData 로 푼다. content-length 가 없거나 거짓이어도 한도를 넘게 받지 않는다.
+ * 형식이 틀리면 null, 한도를 넘으면 413.
+ */
+async function readForm(req: Request): Promise<FormData | null> {
+  if (!req.body) return null;
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BYTES + FORM_SLACK) {
+      await reader.cancel().catch(() => {});
+      throw new AppError("사진이 너무 커요. 10MB 이하로 올려 주세요.", 413);
+    }
+    chunks.push(value);
+  }
+  const headers = new Headers();
+  const type = req.headers.get("content-type");
+  if (type) headers.set("content-type", type);
+  return new Response(Buffer.concat(chunks), { headers }).formData().catch(() => null);
+}
+
+/**
  * 서류 사진 한 장 올리기 (multipart/form-data).
  *   image   사진 파일 (PNG·JPEG·WebP, 10MB 이하)
  *   caseId  어느 진료 건의 서류인지 (없으면 서류에 적힌 병원·날짜로 맞는 건을 찾거나 새 건을 만든다)
@@ -22,7 +49,12 @@ function sniff(b: Buffer): string | null {
  * 남의 서류·중복·카드 전표·읽지 못한 사진은 오류가 아니라 doc.status "rejected" 와 사유로 돌아온다.
  */
 export const POST = handler(async (ctx, req: Request) => {
-  const form = await req.formData().catch(() => null);
+  // 본문을 읽기 전에 밝힌 크기부터 본다. formData() 는 본문을 통째로 메모리에 올리므로, 크기를 나중에 보면
+  // 어차피 거절할 400MB 요청이 서버 메모리를 600MB 넘게 늘렸다 (v3 검토 access-6)
+  const declared = Number(req.headers.get("content-length") ?? 0);
+  if (declared > MAX_BYTES + FORM_SLACK) throw new AppError("사진이 너무 커요. 10MB 이하로 올려 주세요.", 413);
+  // 크기를 밝히지 않은 요청(chunked)은 읽으면서 센다 — 한도를 넘는 순간 멈춘다
+  const form = await readForm(req);
   if (!form) throw new AppError("사진을 올리는 형식이 올바르지 않아요.");
   const file = form.get("image");
   if (!(file instanceof File)) throw new AppError("올릴 사진을 골라 주세요.");

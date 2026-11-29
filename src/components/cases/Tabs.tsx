@@ -33,7 +33,13 @@ export function Tabs({ seniorView }: { seniorView: boolean }) {
           </Link>
         );
       })}
-      <ActionButton path="/api/session" method="DELETE" goto="/" className="tab-btn"><span aria-hidden>🚪</span>나가기</ActionButton>
+      {/* 옆의 '도우미'와 모양이 같아 잘못 누르기 쉽다 — 한 번 더 묻는다 (v3 검토 ux-9) */}
+      <ActionButton
+        path="/api/session" method="DELETE" goto="/" className="tab-btn"
+        confirmText="청구이음에서 나갈까요? 다시 들어오려면 처음 화면에서 사람을 다시 골라야 해요."
+      >
+        <span aria-hidden>🚪</span>나가기
+      </ActionButton>
     </nav>
   );
 }

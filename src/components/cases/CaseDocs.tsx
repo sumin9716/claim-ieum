@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocDetail, UploadResult } from "@/lib/claims";
 import { DocCard } from "./DocCard";
 import { CaseDemo, type DemoType } from "./DemoBox";
@@ -32,11 +32,39 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
 
   const live = docs.filter((d) => d.status !== "rejected");
   const rejected = docs.filter((d) => d.status === "rejected");
+  // 읽은 값을 확인해야 하는 서류는 올리기 단추와 시연 도우미보다 앞에 둔다 — '읽은 값 확인하러 가기'(#review)가
+  // 필요한 서류 목록이 아니라 확인할 서류에 바로 닿게 (v3 검토 ux-3)
+  const toCheck = live.filter((d) => d.status === "review" && d.readState === "done");
+  const others = live.filter((d) => !toCheck.includes(d));
+  const reviewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const go = () => {
+      if (window.location.hash !== "#review") return;
+      const el = reviewRef.current ?? document.getElementById("docs");
+      el?.scrollIntoView({ block: "start" });
+      el?.focus({ preventScroll: true });
+    };
+    go();
+    window.addEventListener("hashchange", go);
+    return () => window.removeEventListener("hashchange", go);
+  }, []);
   const start = (label: string, job: () => Promise<UploadResult>) => { setChanged(null); run(label, job); };
   const onChanged = (r: UploadResult | null) => { clear(); setChanged(r); router.refresh(); };
 
+  const card = (d: DocDetail) => (
+    <li key={d.id}>
+      <DocCard doc={d} subjectName={subjectName} canEdit={canDraft} lockedWhy={lockedWhy} onChanged={onChanged} />
+    </li>
+  );
+
   return (
     <>
+      {toCheck.length > 0 && (
+        <div id="review" ref={reviewRef} tabIndex={-1} className="review-first" aria-labelledby="review-h">
+          <h3 id="review-h">⚠ 읽은 값을 확인할 서류 {toCheck.length}장</h3>
+          <ul className="list">{toCheck.map(card)}</ul>
+        </div>
+      )}
       {upload && <Uploader caseId={caseId} disabled={!canDraft || !!busy} disabledWhy={canDraft ? null : lockedWhy} run={start} />}
       {busy && <Reading label={busy} />}
       {err && <p className="error" role="alert">{err}</p>}
@@ -44,16 +72,10 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
 
       {demo && canDraft && <CaseDemo caseId={caseId} hasApp={demo.hasApp} types={demo.types} busy={!!busy} run={start} />}
 
-      {live.length > 0 && (
+      {others.length > 0 && (
         <>
-          <h3>{live.every((d) => d.source === "s24") ? "병원이 보낸 서류" : "올린 서류"} {live.length}장</h3>
-          <ul className="list">
-            {live.map((d) => (
-              <li key={d.id}>
-                <DocCard doc={d} subjectName={subjectName} canEdit={canDraft} lockedWhy={lockedWhy} onChanged={onChanged} />
-              </li>
-            ))}
-          </ul>
+          <h3>{toCheck.length ? "그 밖의 서류" : others.every((d) => d.source === "s24") ? "병원이 보낸 서류" : "올린 서류"} {others.length}장</h3>
+          <ul className="list">{others.map(card)}</ul>
         </>
       )}
       {rejected.length > 0 && (

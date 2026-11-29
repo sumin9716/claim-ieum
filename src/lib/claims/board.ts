@@ -6,11 +6,13 @@
  * 병원·실손24 에는 묻지 않는다(조회 이력이 남는 실손24 조회는 '찾기'에서만 한다).
  */
 import { age as ageOf, helpersOf, policiesOf } from "../core";
+import { daysBetween } from "../dates";
 import { today } from "../db";
+import { josa, won } from "../format";
 import { claimHistory, type ClaimHistoryRow } from "../mydata";
 import {
-  assignGroupKeys, deadlineOf, estimateCases, isExpired, missingDocs, policyOn, requiredDocs, roughEstimateGroup, ruleCaseOf, tagAmounts,
-  type DocRequirement, type RoughEstimate,
+  assignGroupKeys, deadlineOf, emptyUsage, estimateCases, isExpired, missingDocs, policyOn, requiredDocs, roughEstimateGroup, ruleCaseOf,
+  planSpec, tagAmounts, usageKey, type DocRequirement, type RoughEstimate, type Usage,
 } from "../rules";
 import type { DocType, Estimate, Policy, SkipReason, User, VisitKind } from "../types";
 import {
@@ -75,9 +77,14 @@ export interface ApplyResult {
   mismatch: boolean;
   /** 이름을 읽지 못한 비급여 줄의 금액 합 */
   unnamedNoncovered: number;
-  /** 같은 진료의 서류끼리 질병분류기호가 달라 나중 서류를 '확인 필요'로 돌렸다 */
+  /** 같은 진료의 서류끼리 질병분류기호가 달라 서류를 '확인 필요'로 돌렸다 */
   kcdConflict: boolean;
+  /** 영수증의 환자부담 총액이 찾을 때의 낸 돈(카드 결제 · 실손24 조회)과 달라 영수증을 '확인 필요'로 돌렸다 */
+  paidMismatch: boolean;
 }
+
+const MONEY_KEYS = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered", "totalAmount", "patientTotal"] as const;
+const PAID_MISMATCH = "영수증의 환자부담 총액";
 
 /**
  * 건에 붙은 서류에서 금액·종류·질병분류기호·꼬리표를 다시 뽑아 건에 적는다.
@@ -87,10 +94,29 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
   const mine = docs.filter((d) => d.caseId === c.id && isLive(d));
   // 같은 종류가 여럿이면 나중에 온 것을 쓴다
   const last = (pred: (d: DocRow) => boolean) => [...mine].reverse().find(pred);
-  const receipt = last((d) => isReceiptType(d.docType) && moneyUsable(d, c));
+  let receipt = last((d) => isReceiptType(d.docType) && moneyUsable(d, c));
   let detail = last((d) => d.docType === "detail" && moneyUsable(d, c));
   const patch: Partial<CaseRow> = {};
-  const out: ApplyResult = { mismatch: false, unnamedNoncovered: 0, kcdConflict: false };
+  const out: ApplyResult = { mismatch: false, unnamedNoncovered: 0, kcdConflict: false, paidMismatch: false };
+
+  // 찾을 때 알았던 낸 돈(카드 결제 금액 · 실손24 조회의 환자부담 총액)은 서류와 따로 온 확인값이다.
+  // 영수증의 금액이 그와 다르면 잘못 읽었거나(사람이 잘못 고친 것 포함) 다른 진료의 영수증이다 — 건의 금액에 쓰지 않고 사람이 보게 한다
+  const foundPaid = c.foundPaid ?? null;
+  if (receipt?.parsed && foundPaid !== null) {
+    const p = receipt.parsed;
+    const total = numField(p, "coveredSelf")! + numField(p, "fullSelf")! + numField(p, "noncovered")!;
+    if (total !== foundPaid) {
+      out.paidMismatch = true;
+      const how = c.cardPaymentId ? "카드로 결제한 금액" : "실손24 진료내역의 낸 돈";
+      const issue = `${PAID_MISMATCH}(${won(total)})이 ${josa(`${how}(${won(foundPaid)})`, "과/와")} 달라요. `
+        + "같은 진료의 영수증인지, 금액을 바르게 읽고 적었는지 확인해 주세요";
+      updateDoc(receipt.id, {
+        status: "review", issues: [...receipt.issues.filter((x) => !x.startsWith(PAID_MISMATCH)), issue],
+        reviewFields: [...new Set([...receipt.reviewFields, ...MONEY_KEYS])],
+      });
+      receipt = undefined;
+    }
+  }
 
   if (receipt?.parsed) {
     const p = receipt.parsed;
@@ -138,7 +164,10 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
   }
 
   if (detail?.parsed) {
-    const tagged = tagRows(detail.parsed.rows);
+    // 세부내역서의 일수 칸은 판독하지 않는다 — 입원 건이면 입원 기간(박)을 상급병실료 일수로 쓴다 (tagRows 참고)
+    const kind = patch.kind ?? c.kind;
+    const stay = kind === "inpatient" ? daysBetween(patch.date ?? c.date, patch.endDate ?? c.endDate) : 0;
+    const tagged = tagRows(detail.parsed.rows, { stayDays: stay });
     const amounts = tagAmounts(tagged.items);
     patch.excluded = amounts.excluded;
     patch.manual = amounts.manual;
@@ -155,18 +184,50 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
   }
 
   // 질병분류기호와 처방전 교부번호: 처방전·확인서에서 (검증을 통과한 서류만)
+  const kcdOf = (d: DocRow) => strField(d.parsed, "kcd")!.toUpperCase();
   const kcdDocs = mine.filter((d) => d.status === "ok" && !!strField(d.parsed, "kcd"));
-  const kcds = new Set(kcdDocs.map((d) => strField(d.parsed, "kcd")!.toUpperCase()));
+  const kcds = new Set(kcdDocs.map(kcdOf));
+  const flipped = new Set<string>();
+  const restored = new Set<string>();
+  let kcd: string | null = kcdDocs.length ? strField(kcdDocs[kcdDocs.length - 1].parsed, "kcd") : null;
+  // 사람이 확인한 질병분류기호가 하나로 정해져 있으면 그것이 기준이다
+  const confirmedKcd = new Set(kcdDocs.filter((d) => d.parsed?.fields.kcd?.origin === "user").map(kcdOf));
+  const ref = confirmedKcd.size === 1 ? [...confirmedKcd][0] : null;
+  const kcdIssue = (x: string) => x.startsWith("다른 서류와 질병분류기호") || x.startsWith("확인된 다른 서류의 질병분류기호");
   if (kcds.size > 1) {
-    // 같은 진료의 서류인데 질병분류기호가 다르면 어느 하나는 잘못 읽은 것이다 — 나중에 온 서류를 사람이 보게 한다
-    const later = kcdDocs[kcdDocs.length - 1];
-    const issue = `다른 서류와 질병분류기호가 달라요 (${[...kcds].join(" / ")}). 어느 것이 맞는지 확인해 주세요`;
-    updateDoc(later.id, { status: "review", issues: [...later.issues.filter((x) => !x.startsWith("다른 서류와 질병분류기호")), issue], reviewFields: [...new Set([...later.reviewFields, "kcd"] as const)] });
+    // 같은 진료의 서류인데 질병분류기호가 다르면 어느 하나는 잘못 읽은 것이다. 어느 쪽이 맞는지는 순서로 알 수 없다
+    // (먼저 올린 서류가 틀리게 읽혔을 수도 있다). 기준(사람이 확인한 값)이 있으면 그와 다른 서류만,
+    // 없으면 서로 다른 값의 서류를 모두 '확인 필요'로 돌리고 건의 질병분류기호는 비워 둔다 — 확인 필요 서류는 사람이 고칠 수 있다
+    const list = [...kcds].join(" / ");
+    for (const d of kcdDocs) {
+      if (ref !== null && kcdOf(d) === ref) continue;
+      const issue = ref !== null
+        ? `확인된 다른 서류의 질병분류기호(${ref})와 달라요 (이 서류: ${kcdOf(d)}). 어느 것이 맞는지 확인해 주세요`
+        : `다른 서류와 질병분류기호가 달라요 (${list}). 어느 것이 맞는지 확인해 주세요`;
+      updateDoc(d.id, { status: "review", issues: [...d.issues.filter((x) => !kcdIssue(x)), issue], reviewFields: [...new Set([...d.reviewFields, "kcd"] as const)] });
+      flipped.add(d.id);
+    }
     out.kcdConflict = true;
+    kcd = ref !== null ? strField(kcdDocs.find((d) => kcdOf(d) === ref)!.parsed, "kcd") : null;
   }
-  const withKcd = kcds.size > 1 ? kcdDocs[0] : kcdDocs[kcdDocs.length - 1];
-  patch.kcd = withKcd ? strField(withKcd.parsed, "kcd") : null;
-  const rx = last((d) => d.status === "ok" && d.docType === "prescription" && !!d.rxNo);
+  if (ref !== null) {
+    // 충돌 때문에만 '확인 필요'로 돌렸던 서류가 기준과 같은 값이면 다시 통과로 돌린다 (맞게 읽은 서류를 사람이 또 확인하지 않아도 되게).
+    // 기준과 다른 값이면 무엇과 다른지 사유를 새로 적는다
+    for (const d of mine) {
+      if (d.status !== "review" || !strField(d.parsed, "kcd")) continue;
+      if (kcdOf(d) !== ref) {
+        if (!d.issues.some(kcdIssue)) continue;
+        const issue = `확인된 다른 서류의 질병분류기호(${ref})와 달라요 (이 서류: ${kcdOf(d)}). 어느 것이 맞는지 확인해 주세요`;
+        if (!d.issues.includes(issue)) updateDoc(d.id, { issues: [...d.issues.filter((x) => !kcdIssue(x)), issue] });
+        continue;
+      }
+      if (!d.issues.length || !d.issues.every(kcdIssue) || !d.reviewFields.every((f) => f === "kcd")) continue;
+      updateDoc(d.id, { status: "ok", issues: [], reviewFields: [] });
+      restored.add(d.id);
+    }
+  }
+  patch.kcd = kcd;
+  const rx = last((d) => (d.status === "ok" || restored.has(d.id)) && !flipped.has(d.id) && d.docType === "prescription" && !!d.rxNo);
   patch.rxNo = rx?.rxNo ?? null;
 
   // 금액이 확정됐는가: 영수증이 있고, 비급여가 있으면 세부내역서로 무엇인지까지 확인돼야 한다
@@ -181,8 +242,14 @@ export interface CaseEst {
   estimate: Estimate;
   /** 예상 보험금이 0 일 때의 사유 */
   zeroReason: SkipReason | null;
-  /** 이 가운데 비급여로 받는 보험금 (4세대 비급여 보험료 차등제 누계용) */
+  /** 이 가운데 비급여로 받는 보험금 (4세대 비급여 보험료 차등제 누계용). 낸 돈만 아는 건은 알 수 없어 0 */
   noncoveredPay: number;
+  /**
+   * 비급여로 받을 수 있는 보험금의 큰 쪽. 확정된 건은 noncoveredPay 와 같다.
+   * 낸 돈만 아는 건(실손24 로 보내기 전의 건 등)은 급여·비급여 구분을 몰라 범위의 큰 쪽을 둔다 —
+   * 4세대 차등제 안내가 '비급여 보험금을 받게 될 수 있다'를 알릴 때 쓴다
+   */
+  noncoveredPayMax: number;
   policyId: string | null;
 }
 
@@ -204,46 +271,98 @@ const zeroEstimate = (paid: number, reason: SkipReason): Estimate => ({
   notes: [ZERO_TEXT[reason]],
 });
 
+/** 청구 이력의 한 줄과 같은 진료의 건 (병원 이름 + 진료일, 입원은 퇴원일도 본다) */
+const sameVisit = (c: CaseRow, h: ClaimHistoryRow) =>
+  normName(h.hospitalName) === normName(c.hospitalName) && (h.date === c.date || h.endDate === c.endDate);
+
+/**
+ * 다른 경로(창구·앱·팩스 등)로 이미 청구해 지급받은 진료가 쓴 연간 한도 — 계약 연도(usageKey)별.
+ * 신용정보원 이력에는 진료일·지급액만 있고 항목 구분이 없어, 통원 횟수·처방조제 건수·입원 지급액만 센다(모의 규칙).
+ * 그 진료에 든 3대 비급여 특약 항목(도수치료 등)의 한도 사용분은 알 수 없어 세지 않고, 해당 건의 계산 근거에 알린다.
+ * 청구이음으로 보낸 건(stage claimed)은 그 건 자체가 확정 계산에 들어가므로 빼서 두 번 세지 않는다.
+ */
+function historyUsage(cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[]): Record<string, Usage> {
+  const initial: Record<string, Usage> = {};
+  for (const h of history) {
+    if (!(h.paidAmount > 0)) continue;
+    const matched = cases.filter((c) => sameVisit(c, h));
+    if (matched.some((c) => c.stage === "claimed" || c.stage === "drafted")) continue;
+    const policy = policyOn(policies, h.date);
+    if (!policy) continue;
+    const kind: VisitKind = matched[0]?.kind ?? (h.endDate > h.date ? "inpatient" : /약국/.test(h.hospitalName) ? "pharmacy" : "outpatient");
+    const u = (initial[usageKey(policy, h.date)] ??= emptyUsage());
+    if (kind === "inpatient") u.inpatientPaid += h.paidAmount;
+    else if (kind === "pharmacy") u.pharmacyCount += 1;
+    else u.outpatientCount += 1;
+  }
+  return initial;
+}
+
+const NOTE_OTHER_CHANNEL = "다른 경로로 이미 청구한 진료는 통원 횟수와 입원 지급액만 셌어요. "
+  + "그 진료에 든 특약 항목(도수치료·비급여 주사·MRI)의 연간 한도 사용분은 알 수 없어 빼지 않았어요. 실제 지급액은 더 적을 수 있어요.";
+
 /**
  * 건마다의 예상 보험금.
  *  - 서류로 금액이 확정된 건(confirmed): rules.estimateCases 로 날짜순으로 연간 한도를 쌓아 가며 계산한다.
- *    이미 보낸 건도 함께 넣어 그 건이 쓴 한도까지 반영한다.
+ *    이미 보낸 건도 함께 넣어 그 건이 쓴 한도까지 반영하고, 다른 경로로 청구한 이력(history)도 한도 누계의 처음 값으로 넣는다.
+ *    다만 같은 묶음에 공제를 함께 나누는 건(같은 날의 다른 외래, 4세대·노후실손의 외래 + 약국)이 아직 확정되지 않았으면
+ *    그 건은 묶음과 함께 어림으로 낸다 — 확정된 건만 따로 계산하면 공제를 혼자 다 떠안아 '받을 돈 없음'으로 잘못 나올 수 있다.
  *  - 아직 낸 돈만 아는 건: 같은 묶음의 건들과 함께 rules.roughEstimateGroup 으로 범위를 낸다.
  */
-export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy[]): Map<string, CaseEst> {
+export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[] = []): Map<string, CaseEst> {
   const out = new Map<string, CaseEst>();
-  const exact = cases.filter((c) => c.confirmed && !isDead(c));
+  const groupOf = (c: CaseRow) => c.groupKey || c.id;
+  /** 두 건이 공제를 함께 나누는가: 외래끼리는 어느 판이든, 약국은 외래와 합쳐 공제하는 판(merged)에서만 */
+  const shares = (a: CaseRow, b: CaseRow) => {
+    if (a.kind !== "pharmacy" && b.kind !== "pharmacy") return true;
+    const policy = policyOn(policies, a.date);
+    return !!policy && planSpec(policy).pharmacy.mode === "merged";
+  };
+  // 함께 청구될 수 있는 건끼리만 본다: 둘 다 아직 청구서에 없거나 같은 청구서에 담긴 건. 이미 따로 보낸 건은 그 청구대로 계산한다
+  const waiting = (c: CaseRow) => !!c.groupKey
+    && cases.some((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && !m.confirmed
+      && (m.claimId ?? null) === (c.claimId ?? null) && shares(c, m));
+  const exact = cases.filter((c) => c.confirmed && !isDead(c) && !waiting(c));
   const ruleCases = exact.flatMap((c) => {
     const r = ruleCaseOf(c, c.rxNo);
     return r ? [r] : [];
   });
-  for (const r of estimateCases(ruleCases, policies)) {
-    out.set(r.id, { estimate: r.estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, policyId: r.policyId });
+  const initial = historyUsage(cases, policies, history);
+  const byId = new Map(cases.map((c) => [c.id, c]));
+  for (const r of estimateCases(ruleCases, policies, initial)) {
+    let estimate = r.estimate;
+    const c = byId.get(r.id);
+    const policy = r.policyId ? policies.find((p) => p.id === r.policyId) : undefined;
+    if (c && policy && initial[usageKey(policy, c.date)] && c.manual + c.injection + c.mri > 0) {
+      estimate = { ...estimate, notes: [...estimate.notes, NOTE_OTHER_CHANNEL] };
+    }
+    out.set(r.id, { estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, noncoveredPayMax: r.noncoveredPay, policyId: r.policyId });
   }
 
   const roughByGroup = new Map<string, Map<string, RoughEstimate>>();
   for (const c of cases) {
     if (out.has(c.id)) continue;
     if (isDead(c)) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, policyId: null });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, noncoveredPayMax: 0, policyId: null });
       continue;
     }
     const policy = policyOn(policies, c.date);
     if (!policy) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, policyId: null });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null });
       continue;
     }
-    const key = `${policy.id}|${c.groupKey || c.id}`;
+    const key = `${policy.id}|${groupOf(c)}`;
     let group = roughByGroup.get(key);
     if (!group) {
       // 묶음의 건을 모두 넣어야 4세대·노후실손의 '외래+약국 합산 공제'가 반영된다
-      const members = cases.filter((m) => (m.groupKey || m.id) === (c.groupKey || c.id) && !isDead(m));
+      const members = cases.filter((m) => groupOf(m) === groupOf(c) && !isDead(m));
       const rough = roughEstimateGroup(members.map((m) => ({ id: m.id, paid: m.paid, kind: m.kind, hospitalType: m.hospitalType })), policy);
       group = new Map(rough.cases.map((x) => [x.id, x.estimate]));
       roughByGroup.set(key, group);
     }
     const est = group.get(c.id)!;
-    out.set(c.id, { estimate: est, zeroReason: est.skipReason, noncoveredPay: 0, policyId: policy.id });
+    // 급여·비급여 구분을 모르니 비급여 보험금은 0 부터 '받을 수 있는 큰 쪽'까지다 (범위의 큰 쪽은 어느 구성보다도 크다)
+    out.set(c.id, { estimate: est, zeroReason: est.skipReason, noncoveredPay: 0, noncoveredPayMax: Math.max(0, est.high), policyId: policy.id });
   }
   return out;
 }
@@ -305,7 +424,9 @@ export function docNeeds(c: CaseRow, cases: readonly CaseRow[], docs: readonly D
   if (c.route !== "s24") return { required: req.required, notes, missing: uncovered, soft: [], have: [...own] };
   const soft = uncovered.filter((r) => !r.paperOnly);
   if (soft.some((r) => r.id === "kcd")) {
-    notes.push("이 진료에는 병원이 보낼 처방전이 없어요. 보험사가 병명을 확인하는 서류(통원확인서 등)를 더 달라고 할 수 있어요.");
+    // 이 시연의 우체국보험(가상)에는 보완 요청 단계가 없다 — 요청이 온다고 약속하지 않고 사실만 알린다
+    notes.push("이 진료에는 병원이 보낼 처방전이 없어요. 보험사가 병명을 확인하는 서류(통원확인서 등)를 더 달라고 할 수 있어요. "
+      + "미리 통원확인서를 올려 두면 확실해요. (이 시연에는 보험사의 보완 요청 단계가 없어요)");
   }
   return { required: req.required, notes, missing: uncovered.filter((r) => r.paperOnly), soft, have: [...own] };
 }
@@ -322,7 +443,7 @@ export interface Board {
   est: Map<string, CaseEst>;
   age: number;
   hasFamily: boolean;
-  /** 청구이음으로 청구를 보내 본 적이 있는가 */
+  /** 청구를 해 본 적이 있는가 — 청구이음으로 보낸 것과, 신용정보원 이력에 다른 경로로 청구한 것으로 나오는 건 */
   everClaimed: boolean;
 }
 
@@ -336,11 +457,13 @@ export function loadBoard(user: User): Board {
     cases = casesOfUser(user.id);
   }
   const claims = claimsOfUser(user.id);
+  const history = claimHistory(user);
   return {
     user, today: now, policies, cases, docs: docsOfUser(user.id), claims,
-    est: estimateAll(cases, policies),
+    est: estimateAll(cases, policies, history),
     age: ageOf(user), hasFamily: helpersOf(user.id).length > 0,
-    everClaimed: claims.some((c) => c.state === "sent"),
+    // 위험도 사유 '아직 청구해 본 적이 없어요'가 창구 등 다른 경로로 청구한 이력과 어긋나지 않게 이력도 본다
+    everClaimed: claims.some((c) => c.state === "sent") || history.length > 0,
   };
 }
 
@@ -386,7 +509,7 @@ export function refreshStages(user: User): void {
   // ③ 서류와 금액에 따른 단계
   cases = casesOfUser(user.id);
   const docs = docsOfUser(user.id);
-  const est = estimateAll(cases, policies);
+  const est = estimateAll(cases, policies, history);
   for (const c of cases) {
     if (!isOpen(c)) continue;
     const mine = docs.filter((d) => d.caseId === c.id && d.status !== "rejected");
@@ -395,8 +518,12 @@ export function refreshStages(user: User): void {
     let skip: SkipReason | null = null;
     if (mine.some((d) => d.readState === "pending")) stage = "reading";
     else if (mine.some((d) => d.status === "review")) stage = "review";
-    else if (c.confirmed) {
+    else if (c.confirmed && e.estimate.exact) {
       if (e.estimate.amount > 0) stage = "ready";
+      else { stage = "skipped"; skip = e.zeroReason ?? "below_deductible"; }
+    } else if (c.confirmed) {
+      // 서류는 다 확인했지만 같은 묶음의 다른 건이 아직 어림이다 — 묶음을 함께 계산해 받을 몫이 있으면 청구할 수 있다
+      if (e.estimate.high > 0) stage = "ready";
       else { stage = "skipped"; skip = e.zeroReason ?? "below_deductible"; }
     } else if (e.estimate.high <= 0) { stage = "skipped"; skip = e.zeroReason ?? "below_deductible"; }
     else stage = "found";

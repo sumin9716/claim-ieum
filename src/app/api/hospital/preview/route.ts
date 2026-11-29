@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { previewVisit } from "../_lib/dry-run";
+import { previewVisit } from "@/lib/hospital";
 import { fail, guarded, readJson } from "../_lib/http";
 import { parseVisitInput } from "../_lib/visit-input";
 

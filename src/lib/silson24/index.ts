@@ -11,10 +11,10 @@
  */
 import { AppError } from "../core";
 import { addYears } from "../dates";
-import { all, get, run, today, tx } from "../db";
-import { renderDoc } from "../docs";
+import { all, demoNow, get, run, today, tx } from "../db";
+import { renderDocAsync } from "../docs";
 import { buildDoc, docTypesOf, getHospital, getVisit, listHospitals, visitsOfPatient } from "../hospital";
-import { TRANSMITTABLE, patientTotal } from "../types";
+import { DOC_LABEL, TRANSMITTABLE, patientTotal } from "../types";
 import type { DocType, Hospital, HospitalType, S24Block, User, Visit, VisitRef } from "../types";
 import { open, seal, sha256Hex, type EnvelopeLabel } from "./envelope";
 
@@ -128,7 +128,8 @@ export function inquire(patient: User, requester: User): InquiryGroup[] {
 
   run(
     "INSERT INTO s24_inquiries (at,requesterId,requesterName,patientId,patientName,hospitals,offline,visits) VALUES (?,?,?,?,?,?,?,?)",
-    new Date().toISOString(), requester.id, requester.name, patient.id, patient.name,
+    // 화면에 보이는 시각이라 시연 시계로 적는다 (날짜가 today() 와 같다)
+    demoNow().toISOString(), requester.id, requester.name, patient.id, patient.name,
     groups.filter((g) => g.status === "ok").length, groups.filter((g) => g.status !== "ok").length,
     groups.reduce((n, g) => n + g.visits.length, 0),
   );
@@ -200,14 +201,21 @@ export interface TransmitOptions {
 interface Target { visit: Visit; hospital: Hospital; docTypes: DocType[] }
 interface DocMeta { visitId: string; hospitalId: string; hospitalName: string; docType: DocType; sha256: string; bytes: number }
 
+/** 다음 차례까지 이벤트 루프를 한 번 내준다 — 서류 사이에 다른 요청이 끼어들 수 있게 */
+const yieldToLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /**
  * 요청한 진료 건의 전송 가능 서류를 병원에서 받아 보험사(호출자)에게 넘긴다.
  * 하나라도 보낼 수 없으면 아무것도 보내지 않고 status "failed" 와 사유를 돌려준다(이 시도도 이력에 남는다).
- * 본인이 아닌 사람이 전송하려 하면 AppError(403).
+ * 본인이 아닌 사람이 전송하려 하면 AppError(403) 로 거부한다(돌려준 Promise 가 거부된다).
+ *
+ * 비동기 함수다: 서류를 한 장씩 작업 스레드에서 그리고(docs.renderDocAsync) 장 사이에 이벤트 루프를 내준다.
+ * 예전에는 동기로 그려서 40건(최대 100장 남짓)을 보내는 동안 서버 전체가 수십 초 멈췄다 (v3 검토 flow-8).
+ * 그래서 같은 청구를 두 번 보내는 것을 막는 일은 부르는 쪽이 따로 해야 한다(동기성에 기댈 수 없다).
  */
-export function transmit(
+export async function transmit(
   patient: User, requester: User, visitIds: string[], opts: TransmitOptions = {},
-): { transmission: Transmission; docs: ReceivedDoc[] } {
+): Promise<{ transmission: Transmission; docs: ReceivedDoc[] }> {
   // 나의부모/제3자 청구: 타인은 청구서를 작성해 줄 수 있을 뿐, 전송은 본인이 직접 해야 완료된다
   if (requester.id !== patient.id) throw new AppError("본인만 전송할 수 있어요", 403);
   if (!Array.isArray(visitIds)) throw new AppError("보낼 진료를 골라 주세요.");
@@ -257,18 +265,24 @@ export function transmit(
 
   // ② 병원 시스템: 요청받은 건의 서류만 발급해 보험사 키로 봉한다. 봉한 뒤에는 중계가 내용을 볼 수 없다
   const envelopes: { label: EnvelopeLabel; hospitalName: string; docType: DocType; sealed: Buffer }[] = [];
+  let at: { target: Target; docType: DocType } | null = null;
   try {
     for (const t of targets) {
       for (const docType of t.docTypes) {
+        at = { target: t, docType };
         const model = buildDoc(t.visit.id, docType);
         if (!model) throw new Error(`${t.hospital.name}에서 ${docType} 서류를 뗄 수 없습니다.`);
         const label: EnvelopeLabel = { insurer: head.insurer, hospitalId: t.hospital.id, visitId: t.visit.id, docType };
-        envelopes.push({ label, hospitalName: t.hospital.name, docType, sealed: seal(renderDoc(model), label) });
+        envelopes.push({ label, hospitalName: t.hospital.name, docType, sealed: seal(await renderDocAsync(model), label) });
+        await yieldToLoop();
       }
     }
   } catch (e) {
-    // 한 장이라도 발급하지 못하면 아무것도 보내지 않는다. 사유는 숨기지 않고 이력과 호출자에게 남긴다
-    const detail = `${FAILURE_LABELS.ISSUE_FAILED}: ${e instanceof Error ? e.message : String(e)}`;
+    // 한 장이라도 발급하지 못하면 아무것도 보내지 않는다. 사유는 숨기지 않되(어느 병원·어느 서류인지), 내부 오류 문구는
+    // 서버 경로·라이브러리 이름이 섞일 수 있어 이력과 화면에 싣지 않고 서버 기록에만 남긴다
+    console.error("실손24 전송: 병원 서류 발급 실패", at?.target.visit.id, at?.docType, e);
+    const where = at ? `${at.target.hospital.name} ${at.target.visit.date} 진료의 ${DOC_LABEL[at.docType]}` : "요청한 진료의 서류";
+    const detail = `${FAILURE_LABELS.ISSUE_FAILED}: ${where}`;
     return { transmission: record(head, [], "ISSUE_FAILED", detail, targets.map((t) => ({ visitId: t.visit.id, reason: "ISSUE_FAILED" }))), docs: [] };
   }
 
@@ -293,7 +307,8 @@ function record(
   metas: DocMeta[], failureCode: TransmitFailure | null, failureDetail: string | null,
   blocked: { visitId: string; reason: TransmitFailure }[],
 ): Transmission {
-  const at = new Date().toISOString();
+  // 화면에 보이는 전송 시각은 시연 시계로 적는다 — 전송번호의 날짜(today)와 같은 날이 되게
+  const at = demoNow().toISOString();
   const id = tx(() => {
     // 번호의 날짜는 시연 기준일(today)이다. 일련번호는 그날 안에서 1부터 센다
     const prefix = `S24-${today().replaceAll("-", "")}-`;
@@ -364,6 +379,46 @@ export function getTransmission(id: string): Transmission | undefined {
 
 const clampLimit = (limit: number | undefined) => Math.min(500, Math.max(1, Math.floor(Number(limit)) || 50));
 
+/** 한 진료 건이 전송 이력에 남긴 기록: 서류가 지나간 전송(item)과 그 건 때문에 막힌 전송(blocked) */
+export interface VisitTransmission {
+  transmission: Transmission;
+  /** 이 진료의 서류가 지나갔으면 그 기록 (종류·크기만) */
+  item: Transmission["items"][number] | null;
+  /** 이 진료가 보내지지 못한 사유 (실패한 전송일 때) */
+  blocked: TransmitFailure | null;
+}
+/**
+ * 그 진료 건이 지나간(또는 막힌) 전송, 최근 것부터. 병원 화면이 '실손24 전송됨'을 보여 줄 때 쓴다.
+ * 예전에는 화면이 최근 500건을 모두 읽어 거르는 바람에 그보다 오래된 전송은 빠졌다.
+ */
+export function transmissionsOfVisit(visitId: string): VisitTransmission[] {
+  if (!visitId) return [];
+  const rows = all<TransmissionRow>(
+    `SELECT * FROM s24_transmissions t
+      WHERE EXISTS (SELECT 1 FROM s24_transmission_docs d WHERE d.transmissionId = t.id AND d.visitId = ?)
+         OR EXISTS (SELECT 1 FROM json_each(t.blocked) b WHERE json_extract(b.value, '$.visitId') = ?)
+      ORDER BY t.rowid DESC`,
+    visitId, visitId,
+  );
+  return rows.map((r) => {
+    const transmission = toTransmission(r);
+    return {
+      transmission,
+      item: transmission.items.find((i) => i.visitId === visitId) ?? null,
+      blocked: transmission.blocked?.find((b) => b.visitId === visitId)?.reason ?? null,
+    };
+  });
+}
+
+/** 전송이 끝난(성공한) 진료 건 id — 병원 수납 목록에 '전송됨'을 표시할 때 쓴다 */
+export function sentVisitIds(visitIds?: readonly string[]): Set<string> {
+  const rows = all<{ visitId: string }>(
+    "SELECT DISTINCT d.visitId FROM s24_transmission_docs d JOIN s24_transmissions t ON t.id = d.transmissionId WHERE t.status = 'sent'",
+  );
+  const set = new Set(rows.map((r) => r.visitId));
+  return visitIds ? new Set(visitIds.filter((id) => set.has(id))) : set;
+}
+
 /** 전송 이력, 최근 것부터. patientId 를 주면 그 가입자의 것만 (실손24 의 '청구이력'에 해당) */
 export function listTransmissions(limit = 50, patientId?: string): Transmission[] {
   const rows = patientId
@@ -409,12 +464,16 @@ export function linkStats(): { byType: LinkStat[]; all: LinkStat } {
 
 /**
  * 실제 실손24 의 연계 현황 — 가상 병원 15곳의 비율 옆에 견줄 참고 수치.
- * 근거: 금융위원회 점검회의 보도(2026.11.18 기준 57,258곳·54.2%), 대상 기관 수는 2단계 시행 때의 발표값.
+ * 근거(research_silson24.md): 금융위원회 점검회의 보도 2026.11.18 기준 57,258곳·54.2%.
+ * 그 보도는 대상 기관 수를 함께 밝히지 않았다. 조사에서 확인한 가장 최근 대상 수는 2026.9.28 의 105,643곳이고
+ * (57,258 / 105,643 ≈ 54.2% 로 비율과 맞는다), 2단계 시행 때(2025.10.25)의 104,541곳과는 기준일이 달라
+ * 한 문장에 섞으면 나눗셈이 맞지 않는다 — 그래서 대상 수에는 기준일을 따로 단다 (v3 검토 fidelity-8).
  */
 export const REAL_LINK_STATUS = {
   asOf: "2026-11-18",
   linked: 57258,
   percent: 54.2,
-  /** 1단계(병원·보건소 7,725곳) + 2단계(의원·약국 96,719곳) */
-  target: 104541,
+  /** 대상 요양기관 수와 그 기준일 */
+  target: 105643,
+  targetAsOf: "2026-09-28",
 } as const;

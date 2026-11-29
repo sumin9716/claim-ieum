@@ -142,7 +142,7 @@ export default function Silson24Hub() {
       </div>
       <p className="notice">
         <strong>참고 (실제 제도의 수치 — 위 가상 데이터와 무관)</strong>: {REAL_LINK_STATUS.asOf} 기준 실제 연계 기관은{" "}
-        {REAL_LINK_STATUS.linked.toLocaleString("ko-KR")}곳({REAL_LINK_STATUS.percent}%), 대상은 {REAL_LINK_STATUS.target.toLocaleString("ko-KR")}곳입니다(금융위원회 점검회의 보도).
+        {REAL_LINK_STATUS.linked.toLocaleString("ko-KR")}곳({REAL_LINK_STATUS.percent}%), 대상 기관은 {REAL_LINK_STATUS.target.toLocaleString("ko-KR")}곳({REAL_LINK_STATUS.targetAsOf} 기준)입니다(금융위원회 보도).
       </p>
 
       <h3>기관별</h3>

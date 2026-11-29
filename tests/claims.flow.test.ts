@@ -131,7 +131,7 @@ describe("서류 올리기 — K5: 현금으로 낸 미연계 안과 (카드에�
     // ⑤ 올린 서류만으로 청구: 실손24 전송 없이 바로 접수되고, 금액은 이미 확정이다
     const draft = draftClaim(kim, [made.id]);
     expect(draft).toMatchObject({ state: "draft", estAmount: 58400, estLow: 58400, estHigh: 58400, estExact: true, paperCases: 1, s24Cases: 0, draftedByOther: false });
-    const sent = sendClaim(kim, draft.id);
+    const sent = await sendClaim(kim, draft.id);
     if (!sent.sent) throw new Error(sent.reason);
     expect(sent).toMatchObject({ transmissionNo: null, docsToRead: 0 });
     expect(sent.receiptNo).toMatch(/^EP-20261127-\d{5}$/);
@@ -247,7 +247,7 @@ describe("청구서 — 가족이 작성하고 본인이 보낸다", () => {
     expect(insurerClaimsOf("u_lee")).toEqual([]);
 
     // ── 본인이 보낸다 ──
-    const sent = sendClaim(lee, draft.id);
+    const sent = await sendClaim(lee, draft.id);
     if (!sent.sent) throw new Error(sent.reason);
     expect(sent.transmissionNo).toMatch(/^S24-20261127-\d{5}$/);
     expect(sent.receiptNo).toMatch(/^EP-20261127-\d{5}$/);
@@ -325,7 +325,7 @@ describe("청구서 — 가족이 작성하고 본인이 보낸다", () => {
     expect(caseView(lee, fill.id).stage).toBe("claimed");
 
     // ── 보내기를 두 번 눌러도 한 번만 접수된다. 보낸 청구서는 지울 수 없다 ──
-    const twice = sendClaim(lee, draft.id);
+    const twice = await sendClaim(lee, draft.id);
     expect(twice).toMatchObject({ sent: true, receiptNo: sent.receiptNo });
     expect(insurerClaimsOf("u_lee")).toHaveLength(1);
     expect(listTransmissions(50, "u_lee")).toHaveLength(1);
@@ -391,7 +391,7 @@ describe("청구서 — 서류가 모자란 입원 건, 병원이 응답하지 �
     const clinic = findHospitalByName("범어든든내과의원")!;
     setOnline(clinic.id, false);
 
-    const r = sendClaim(kim, draft.id);
+    const r = await sendClaim(kim, draft.id);
     expect(r.sent).toBe(false);
     if (r.sent) return;
     expect(r.failureCode).toBe("HOSPITAL_OFFLINE");
@@ -409,7 +409,7 @@ describe("청구서 — 서류가 모자란 입원 건, 병원이 응답하지 �
 
     // 병원이 다시 응답하면 같은 청구서를 그대로 보낼 수 있다
     setOnline(clinic.id, true);
-    const again = sendClaim(kim, draft.id);
+    const again = await sendClaim(kim, draft.id);
     if (!again.sent) throw new Error(again.reason);
     expect(again.claim).toMatchObject({ state: "sent", lastError: null });
     expect(again.docsToRead).toBe(3);

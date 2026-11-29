@@ -62,6 +62,7 @@ export default function InsurerInbox() {
                   <td data-label="상태">
                     <span className={CLAIM_TAG[r.status]}>{STAGE_LABELS[r.status].label}</span>
                     {r.paidAmount != null && <div className="muted nowrap">{won(r.paidAmount)} 지급</div>}
+                    {r.waitingForReview && r.status === "reviewing" && <div className="muted nowrap">서류 읽는 중 — 지급 대기</div>}
                   </td>
                   <td data-label="피보험자">{maskName(r.insuredName)}</td>
                   <td data-label="상품">{r.product}</td>

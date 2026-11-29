@@ -50,7 +50,7 @@ function Card({ c, picked, onPick, canDraft, lockedWhy }: {
             ? <Link className="btn primary" href={`/claim?cases=${c.id}`}>청구서 준비하기</Link>
             : <button type="button" className="btn primary" disabled aria-describedby={hintId}>청구서 준비하기</button>
         ) : c.nextAction === "review" ? (
-          <Link className="btn primary" href={`/gaps/${c.id}#docs`}>읽은 값 확인하기</Link>
+          <Link className="btn primary" href={`/gaps/${c.id}#review`}>읽은 값 확인하기</Link>
         ) : (
           <Link className="btn primary" href={`/gaps/${c.id}#docs`}>{canDraft ? "서류 올리기" : "필요한 서류 보기"}</Link>
         )}

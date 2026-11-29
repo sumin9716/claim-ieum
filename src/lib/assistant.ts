@@ -6,8 +6,9 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { casesOf, claimsOf, rangeText, summaryFor, zeroText, type CaseView, type ClaimView } from "./claims";
-import { policiesOf, type Ctx } from "./core";
-import { daysLeftText, koDate, won } from "./format";
+import { getUser, helpersOf, policiesOf, type Ctx } from "./core";
+import { daysLeftText, fixJosa, koDate, won } from "./format";
+import { PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED } from "./insurer";
 import { planSpec } from "./rules";
 import type { VisitKind } from "./types";
 
@@ -21,7 +22,7 @@ export const POST_CALL_CENTER = "1599-0100";
 export const S24_CALL_CENTER = "1811-3000";
 
 const KIND: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
-/** 자료에 싣는 건 수의 상한 — 위험도 높은 순으로 이만큼만 (나머지는 건수로만 알린다) */
+/** 자료에 싣는 건 수의 상한 — 위험도 높은 순으로 이만큼만, 기한이 가장 이른 건은 언제나 넣는다 (나머지는 건수로만 알린다) */
 const MAX_CASES = 12;
 
 const NEXT: Record<CaseView["nextAction"], string> = {
@@ -39,11 +40,22 @@ function caseFact(c: CaseView) {
     낸_돈: won(c.paid),
     예상_보험금: c.estimate.exact ? `약 ${won(c.estimate.amount)}` : `${rangeText(c.estimate.low, c.estimate.high)} (서류를 읽기 전의 범위)`,
     청구_기한: `${koDate(c.deadline)} (${daysLeftText(c.daysLeft)})${c.urgent ? " — 기한 임박" : ""}`,
+    // 기한을 센 기준 — 입원은 퇴원일부터 센다(모의 규칙)
+    기한_기준: c.kind === "inpatient" ? "퇴원한 날부터 3년 (입원을 퇴원일로 세는 것은 모의 규칙)" : "진료받은 날부터 3년",
+    남은_날: c.daysLeft,
     서류_받는_길: c.route === "s24" ? "병원이 실손24로 우체국보험에 전송" : "병원에서 서류를 받아 사진으로 올리기",
     다음_할_일: NEXT[c.nextAction],
     모자란_서류: c.missing.map((m) => m.label),
-    설명: c.explain,
+    설명: fixJosa(c.explain),
   };
+}
+
+/** 위험도 순으로 자르되, 기한이 가장 이른 건은 빠지지 않게 한다 (v3 검토 fidelity-2 — 기한 질문에 그 건이 없으면 답할 수 없었다) */
+function pickCases(open: readonly CaseView[]): CaseView[] {
+  const top = open.slice(0, MAX_CASES);
+  const earliest = [...open].sort((a, b) => a.daysLeft - b.daysLeft || a.id.localeCompare(b.id))[0];
+  if (earliest && !top.includes(earliest)) top[top.length - 1] = earliest;
+  return top;
 }
 
 function claimFact(c: ClaimView) {
@@ -68,6 +80,7 @@ export function facts(ctx: Ctx) {
   const summary = summaryFor(subject.id);
   const open = cases.filter((c) => c.open);
   const skipped = cases.filter((c) => c.stage === "skipped");
+  const earliest = [...open].sort((a, b) => a.daysLeft - b.daysLeft || a.id.localeCompare(b.id))[0];
   const reasons = new Map<string, number>();
   for (const c of skipped) {
     const text = zeroText(c.skipReason ?? "below_deductible");
@@ -85,15 +98,20 @@ export function facts(ctx: Ctx) {
       예상_금액: summary.open ? rangeText(summary.low, summary.high) : "0원",
       금액이_확정됐는가: summary.exact,
       기한_임박_건수: summary.urgent,
+      가장_이른_기한: earliest ? { 병원: earliest.hospitalName, 진료일: koDate(earliest.date), 기한: koDate(earliest.deadline), 남은_날: earliest.daysLeft } : null,
       바로_보낼_수_있는_건수: summary.sendable,
       서류가_더_필요한_건수: summary.needDocs,
       확인이_필요한_건수: summary.review,
       본인의_보내기를_기다리는_청구서_수: summary.drafts,
     },
-    받지_못한_보험금: open.slice(0, MAX_CASES).map(caseFact),
+    받지_못한_보험금: pickCases(open).map(caseFact),
     자료에_싣지_않은_건수: Math.max(0, open.length - MAX_CASES),
     청구_대상이_아닌_진료: [...reasons].map(([사유, 건수]) => ({ 사유, 건수 })),
     청구서: claims.map(claimFact),
+    // 이미 연결된 가족 (이름·관계·허락 범위만 — 연락처는 넣지 않는다)
+    연결된_가족: helpersOf(subject.id).map((h) => ({
+      이름: getUser(h.delegateId)?.name ?? "가족", 관계: h.relation, 허락: h.scope === "claim" ? "청구서 작성까지" : "내역 확인만",
+    })),
   };
 }
 
@@ -108,13 +126,15 @@ const SYSTEM = `당신은 우체국보험 앱에 실린 모의 서비스 '청구
 
 알고 있어야 할 사실:
 - 청구이음은 카드 결제내역과 실손24 진료내역에서 아직 청구하지 않은 진료를 찾아 줍니다. 처음 화면의 '찾기'를 눌러야 찾습니다.
-- 실손24에 연결된 병원의 진료는 병원이 서류(영수증, 세부내역서, 처방전)를 우체국보험으로 바로 보내 줍니다. 실손24는 무료입니다.
+- 실손24는 병원이 알아서 서류를 보내 주는 서비스가 아닙니다. 본인이 진료 건을 골라 '보내기'를 누르면, 그때 병원이 서류(영수증, 세부내역서, 처방전)를 실손24를 거쳐 우체국보험으로 보냅니다. 실손24에 연결된 병원의 진료만 되고, 실손24가 시작되기 전이나 병원이 연결되기 전의 진료는 안 됩니다. 실손24는 무료입니다.
 - 실손24에 연결되지 않은 병원이나 전산 청구가 시작되기 전의 진료는, 병원에서 서류를 받아 사진으로 찍어 올려야 합니다. 현금으로 내서 목록에 없는 진료도 영수증 사진을 올리면 찾을 수 있습니다. 카드 전표로는 청구할 수 없고 진료비 영수증이 필요합니다.
 - 입·퇴원확인서나 통원확인서 같은 서류는 실손24로 전송되지 않아 사진으로 올려야 합니다.
 - 예상 금액은 서류를 읽기 전에는 낸 돈으로 어림한 범위이고, 서류를 읽은 뒤에 정해집니다.
 - 서류를 보냈다고 곧 지급되는 것은 아닙니다. 심사와 지급은 우체국보험이 합니다.
 - 가족은 허락을 받으면 청구서 작성까지 도울 수 있습니다. 마지막 '보내기'는 언제나 계약자 본인이 해야 하고, 보험금은 본인 명의 계좌로만 들어옵니다.
-- 보험금은 진료받은 날부터 3년 안에 청구해야 합니다.
+- 보험금은 진료받은 날(입원은 퇴원한 날)부터 3년 안에 청구해야 합니다. 입원을 퇴원일로 세는 것은 이 시연의 모의 규칙이라, 날짜를 말할 때 그 기준(<자료>의 기한_기준)을 함께 말합니다.
+- 보낸 청구는 실제 절차라면 접수 후 ${PAY_BUSINESS_DAYS}영업일 안에 지급되고, 조사가 필요하면 ${PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일까지 걸릴 수 있습니다. 이 시연의 심사는 1분쯤 걸리는 모의 심사입니다.
+- 휴대전화를 쓰기 어려운 분은 가까운 우체국 창구나 우체국보험 고객센터에서 청구를 도와받을 수 있습니다.
 - 우체국보험 고객센터는 ${POST_CALL_CENTER}(평일 9시~18시), 실손24 고객센터는 ${S24_CALL_CENTER}입니다.
 
 지켜야 할 것:
@@ -122,6 +142,8 @@ const SYSTEM = `당신은 우체국보험 앱에 실린 모의 서비스 '청구
 - 금액은 예상액이며 심사 결과에 따라 달라질 수 있다는 점을 금액을 말할 때 한 번 덧붙입니다. 범위로 적힌 금액은 범위 그대로 말합니다.
 - 청구는 화면 아래 '받을 돈' 메뉴에서 할 수 있다고 안내합니다. 당신이 직접 청구서를 만들거나 보낼 수는 없습니다.
 - 대화 상대가 가족이면, 가족은 작성까지만 할 수 있고 보내기는 본인이 눌러야 한다고 알려 줍니다.
+- 가족 연결을 물으면 <자료>의 연결된_가족을 보고, 이미 연결된 가족이 있으면 그분이 도울 수 있다고 말합니다.
+- 기한을 물으면 <자료>의 남은_날이 가장 적은 건(요약의 가장_이른_기한)을 말합니다. 목록의 순서는 기한 순서가 아닙니다.
 - 계좌 비밀번호나 인증번호를 묻지 않습니다. 누군가 그런 것을 요구했다는 이야기가 나오면 사기일 수 있다고 알립니다.
 - 진단이나 치료에 대한 의학적 판단은 하지 않습니다.
 - 이 서비스는 시연용 모의 서비스입니다. 실제 계약이나 지급 여부를 묻는 질문에는 모의라는 점을 밝힙니다.`;
@@ -159,8 +181,15 @@ export async function answer(ctx: Ctx, history: ChatTurn[]): Promise<{ text: str
 
 const CAVEAT = "예상 금액이라 심사 결과에 따라 달라질 수 있어요.";
 
-/** API 키가 없거나 호출에 실패했을 때 쓰는 규칙 기반 답변 */
+/** API 키가 없거나 호출에 실패했을 때 쓰는 규칙 기반 답변 (조사는 받침에 맞게 고쳐 돌려준다) */
 export function ruleAnswer(d: Facts, q: string): string {
+  return fixJosa(ruleAnswerRaw(d, q));
+}
+
+const PHONE_HARD = /휴대\s*(폰|전화)|핸드폰|스마트폰|폰을|폰이|전화기/;
+const CANNOT = /못|어렵|힘들|없|모르/;
+
+function ruleAnswerRaw(d: Facts, q: string): string {
   const gaps = d.받지_못한_보험금;
   const s = d.요약;
   const family = d.대화상대 !== "계약자 본인";
@@ -174,21 +203,44 @@ export function ruleAnswer(d: Facts, q: string): string {
   if (!d.찾기를_해_봤는가 && !gaps.length && !d.청구서.length) {
     return "아직 받지 못한 보험금을 찾아보지 않았어요. 처음 화면에서 '찾기'를 눌러 주시면 카드 결제내역과 병원 진료내역에서 청구하지 않은 진료를 찾아 드릴게요.";
   }
+  const phoneHard = PHONE_HARD.test(q) && CANNOT.test(q);
+  const counter = ` 휴대전화를 쓰기 어려우시면 가까운 우체국 창구나 우체국보험 고객센터(${POST_CALL_CENTER})에서도 청구를 도와드려요.`;
   if (/가족|자녀|아들|딸|손녀|손자|대신|대리|도와/.test(q)) {
-    return family
-      ? "가족은 청구서를 만들어 드리는 데까지 도울 수 있어요. 마지막 '보내기'는 계약자 본인이 본인 휴대전화에서 눌러야 해요. 보험금은 본인 계좌로만 들어와요."
-      : "가족이 청구서 작성까지 도와드릴 수 있어요. 화면 아래 '가족' 메뉴에서 가족의 요청을 허락하시면 돼요. 마지막 '보내기'는 본인이 누르셔야 하고, 보험금은 본인 계좌로만 들어와요.";
+    if (family) {
+      return "가족은 청구서를 만들어 드리는 데까지 도울 수 있어요. 마지막 '보내기'는 계약자 본인이 본인 휴대전화에서 눌러야 해요. 보험금은 본인 계좌로만 들어와요.";
+    }
+    // 이미 연결된 가족이 있으면 허락을 다시 구하라고 하지 않는다 (v3 검토 fidelity-14)
+    const linked = d.연결된_가족;
+    const writer = linked.find((x) => x.허락 === "청구서 작성까지");
+    const head = writer
+      ? `${writer.이름} 님(${writer.관계})이 이미 연결돼 있어서 청구서 작성까지 도와드릴 수 있어요.`
+      : linked.length
+        ? `${linked[0].이름} 님(${linked[0].관계})이 연결돼 있지만 지금은 내역 확인만 허락하셨어요. 청구서 작성까지 맡기시려면 '가족' 메뉴에서 연결을 끊고 다시 허락해 주세요.`
+        : "가족이 청구서 작성까지 도와드릴 수 있어요. 화면 아래 '가족' 메뉴에서 가족의 요청을 허락하시면 돼요.";
+    return `${head} 마지막 '보내기'는 본인이 누르셔야 하고, 보험금은 본인 계좌로만 들어와요.${phoneHard ? counter : ""}`;
+  }
+  if (phoneHard) return `${counter.trim()} 실손24로 대신 청구하려 해도 마지막 보내기는 본인 휴대전화에서 해야 해요.`;
+  // 지급까지 걸리는 시간 — '진행·상태'보다 먼저 본다 (v3 검토 fidelity-14)
+  if (/얼마나\s*걸|며칠|언제\s*들어|언제\s*(받|나와|입금|지급)|기간이\s*얼마/.test(q)) {
+    const c = d.청구서.find((x) => x.상태 !== "본인 보내기 대기");
+    const now = c ? ` 가장 최근에 보낸 ${c.진료} 청구는 지금 '${c.상태}' 상태예요.` : "";
+    return `보낸 청구는 실제 절차라면 접수 후 ${PAY_BUSINESS_DAYS}영업일 안에 지급되고, 조사가 필요하면 ${PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일까지 걸릴 수 있어요. 이 시연의 심사는 1분쯤 걸리는 모의 심사예요.${now}`;
   }
   // ('급' 한 글자로 보면 '지급'·'급여'까지 걸린다)
   if (/기한|언제까지|늦|시효|급한|급해|임박|마감/.test(q)) {
     if (!gaps.length) return "지금은 기한이 걸려 있는 미청구 진료가 없어요.";
-    const g = gaps.find((x) => x.청구_기한.includes("임박")) ?? gaps[0];
-    return `가장 급한 것은 ${g.병원} ${g.진료일} 진료예요. ${g.청구_기한.replace(" — 기한 임박", "")}까지 청구하셔야 해요. 보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요.`;
+    // 목록은 위험도 순이라 기한 순서가 아니다 — 남은 날이 가장 적은 건을 고른다 (v3 검토 fidelity-2)
+    const g = [...gaps].sort((a, b) => a.남은_날 - b.남은_날)[0];
+    // 입원은 퇴원일부터 센 날짜다 — 기준을 함께 말한다 (v3 검토 fidelity-3: '진료받은 날부터'라고 하며 퇴원일 기준 날짜를 읽었다)
+    const basis = g.종류 === "입원"
+      ? "입원 보험금은 퇴원한 날부터 3년 안에 청구해야 받을 수 있어요(퇴원일로 세는 것은 이 시연의 모의 규칙이에요)"
+      : "보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요";
+    return `가장 급한 것은 ${g.병원} ${g.진료일} 진료예요. ${g.청구_기한.replace(" — 기한 임박", "")}까지 청구하셔야 해요. ${basis}.`;
   }
   if (/사진|영수증|서류|찍|종이|카드\s*전표|확인서|처방전/.test(q)) {
     const need = gaps.find((x) => x.모자란_서류.length);
     const tail = need ? ` 지금은 ${need.병원} ${need.진료일} 진료에 ${need.모자란_서류.join(", ")}이(가) 필요해요.` : "";
-    return `실손24에 연결된 병원은 서류를 바로 보내 줘요. 연결이 안 된 병원이나 오래된 진료는 병원에서 영수증을 받아 사진으로 올려 주시면 제가 읽어 드려요. 카드 전표로는 안 되고 진료비 영수증이어야 해요.${tail}`;
+    return `실손24에 연결된 병원의 진료는 본인이 '보내기'를 누를 때 병원이 서류를 실손24를 거쳐 보내요. 병원이 알아서 보내지는 않아요. 연결이 안 된 병원이나, 실손24가 시작되기 전·병원이 연결되기 전의 진료는 병원에서 영수증을 받아 사진으로 올려 주시면 제가 읽어 드려요. 카드 전표로는 안 되고 진료비 영수증이어야 해요.${tail}`;
   }
   if (/진행|상태|들어왔|입금|지급|접수|심사/.test(q)) {
     if (!d.청구서.length) return "아직 만들어 둔 청구서나 보낸 청구가 없어요.";
@@ -200,11 +252,11 @@ export function ruleAnswer(d: Facts, q: string): string {
     return `가장 최근에 보낸 ${c.진료} 청구는 지금 '${c.상태}' 상태예요. 예상 금액은 ${c.예상_금액}이에요.${review} 심사와 지급은 우체국보험이 해요.`;
   }
   if (/실손24|무료|수수료|돈\s*드/.test(q)) {
-    return "실손24는 병원이 서류를 보험사로 바로 보내 주는 서비스이고 무료예요. 서류를 보냈다고 곧 지급되는 것은 아니고, 우체국보험이 심사한 뒤에 지급해요.";
+    return "실손24는 무료예요. 병원이 알아서 보내지는 않아요. 본인이 진료 건을 골라 '보내기'를 누르면 그때 병원이 서류를 실손24를 거쳐 우체국보험으로 보내요. 실손24가 시작되기 전이나 병원이 연결되기 전의 진료는 안 돼요. 서류를 보냈다고 곧 지급되는 것은 아니고, 우체국보험이 심사한 뒤에 지급해요.";
   }
   if (/어떻게|방법|청구|보내/.test(q)) {
     const tail = family ? " 가족은 청구서 작성까지 도울 수 있고, 마지막 '보내기'는 본인이 눌러야 해요." : "";
-    return `화면 아래 '받을 돈'에서 진료를 고르고 청구서를 만든 다음 '보내기'를 누르시면 돼요. 연결된 병원은 서류를 바로 보내 주고, 연결이 안 된 병원은 영수증 사진을 올리시면 돼요.${tail}`;
+    return `화면 아래 '받을 돈'에서 진료를 고르고 청구서를 만든 다음 '보내기'를 누르시면 돼요. 실손24에 연결된 병원은 보내기를 누를 때 병원이 서류를 보내고, 연결이 안 된 병원은 영수증 사진을 올리시면 돼요.${tail}`;
   }
   if (!gaps.length || !s || !s.청구할_수_있는_건수) {
     return s?.본인의_보내기를_기다리는_청구서_수

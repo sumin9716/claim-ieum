@@ -67,8 +67,9 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
   }
 
   const ready = open.filter((c) => c.selectable).map((c) => c.id);
-  // 주소에 건이 적혀 있으면 그 건만, 없으면 바로 보낼 수 있는 건을 모두 미리 골라 둔다 (빼는 것이 고르는 것보다 쉽다)
-  const preselected = want.length ? want : ready;
+  // 주소에 건이 적혀 있으면 그 건만, 없으면 바로 보낼 수 있는 건을 모두 미리 골라 둔다 (빼는 것이 고르는 것보다 쉽다).
+  // 화면이 고른 것을 주소에 적어 두므로(?cases=), 다 빼서 비어 있는 것도 그대로 따른다 — '뒤로' 와서 다 골라져 있지 않게
+  const preselected = raw !== undefined ? want : ready;
 
   return (
     <>

@@ -73,7 +73,8 @@ export function confusable(ocr: string, want: string): boolean {
   return false;
 }
 
-const won = (n: number) => `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}원`;
+/** 금액 글: 30200 → "30,200원" (검산 사유에 쓴다) */
+export const won = (n: number) => `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}원`;
 
 type Vals = Record<MoneyKey, number | null>;
 
@@ -132,6 +133,9 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
   }
 
   // ── 2) 읽지 못한 항목이 하나뿐이면 식으로 채운다 ──
+  // 본인부담금·전액본인부담·비급여 가운데 하나를 채우면 두 식이 그 값으로 '맞게' 되므로, 나머지 두 금액이 틀려도 식은 잡지 못한다.
+  // 그 둘을 다른 근거(항목 행의 열 합, 같은 값이 찍힌 다른 칸)로 확인하지 못했으면 채운 값과 그 둘을 모두 60 미만으로 둔다.
+  let unconfirmed: MoneyKey[] = [];
   const missing = nulls();
   if (missing.length === 1) {
     const k = missing[0];
@@ -150,7 +154,10 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
       // 본인부담금·전액본인부담·비급여: 두 식이 같은 값을 가리켜야 한다
       const fromP = (v.patientTotal as number) - sum3;
       const fromT = (v.totalAmount as number) - (v.coveredInsurer as number) - sum3;
-      if (fromP === fromT) { value = fromP; conf = 75; }
+      // fromP === fromT 는 '환자부담 총액 = 진료비 총액 − 공단부담금' 만 확인한다. 남은 두 금액은 따로 확인돼야 75 를 준다
+      const others = (["coveredSelf", "fullSelf", "noncovered"] as const).filter((x) => x !== k);
+      const sure = others.every((x) => o.anchored?.[x]);
+      if (fromP === fromT) { value = fromP; conf = sure ? 75 : 55; if (!sure) unconfirmed = [...others]; }
     } else if (v.totalAmount !== null && v.coveredInsurer !== null) {
       value = v.totalAmount - v.coveredInsurer - sum3;
     }
@@ -158,7 +165,7 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
       out[k] = { value, confidence: conf, origin: "derived", raw: input[k].raw };
       notes.push(`${MONEY_LABEL[k]}은(는) 읽지 못해 다른 금액에서 계산했어요 (${won(value)})`);
       eq = equations(vals(), o.hasPatientTotal);
-    }
+    } else unconfirmed = [];
   }
 
   // ── 3) 한 항목의 글자 혼동으로 설명되면 바로잡는다 ──
@@ -225,6 +232,7 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
     const inE1 = e1Keys.includes(k), inE2 = o.hasPatientTotal && e2Keys.includes(k);
     const failed = (inE1 && eq.e1 !== true) || (inE2 && eq.e2 !== true);
     if (failed) f.confidence = Math.min(f.confidence, 55);
+    else if (unconfirmed.includes(k)) f.confidence = Math.min(f.confidence, 55);
     else if (allOk && f.origin === "ocr") {
       // 두 식에 모두 걸리는 금액은 서로 다른 두 합계가 확인해 준 값이다
       f.confidence = Math.max(f.confidence, o.hasPatientTotal && inE1 && inE2 ? 92 : 88);

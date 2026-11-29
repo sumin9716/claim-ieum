@@ -44,8 +44,11 @@ export function Reading({ label }: { label: string }) {
     return () => clearInterval(t);
   }, []);
   const step = Math.min(READ_STEPS.length - 1, Math.floor(sec / 1.5));
+  // 시연 도우미처럼 아래쪽 단추를 눌렀으면 이 표시는 화면 위로 벗어나 있다 — 보이는 곳으로 데려온다 (v3 검토 ux-2)
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ block: "nearest" }); }, []);
   return (
-    <div className="reading" role="status" aria-live="polite">
+    <div className="reading" role="status" aria-live="polite" ref={ref}>
       <p><strong>{label}</strong></p>
       <div className="bar" aria-hidden><i /></div>
       <p>{READ_STEPS[step]}… <span className="muted">({sec}초째 · 보통 2~4초 걸려요)</span></p>

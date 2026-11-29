@@ -3,9 +3,7 @@ import sharp, { type Metadata } from "sharp";
 import { align, gradeDoc, GRADE_LABEL, norm, type DocGrade, type GradeKey } from "@/app/lab/_lib/grade";
 import type { LabDrug, LabField, LabReadResult, LabRow } from "@/app/lab/_lib/read-types";
 import { shoot } from "@/app/lab/_lib/samples";
-import { assessDoc, readDocument } from "@/lib/ocr";
-// 전처리 뒤 그림은 ocr/index.ts 가 내보내지 않아 모듈 안의 공개 함수를 직접 쓴다 (읽기 전용 — 판독 결과에는 영향이 없다)
-import { preprocess, toPng } from "@/lib/ocr/preprocess";
+import { assessDoc, preprocessForView, readDocument } from "@/lib/ocr";
 import { DOC_LABEL, type DocTruth, type FieldKey, type ParsedDoc } from "@/lib/types";
 import { Busy, fail, guarded, withGate } from "../_lib/http";
 import { pickSource } from "../_lib/source";
@@ -150,8 +148,8 @@ export const POST = guarded(async (req: Request) => {
       // 읽은 자리를 그릴 바탕: 전처리 뒤 그림(기울기 보정·종이 자르기·배율 조정). bbox 는 이 그림의 좌표다
       let prep: LabReadResult["prep"] = null;
       try {
-        const p = await preprocess(input.image);
-        const jpeg = await sharp(await toPng(p.flat)).jpeg({ quality: 72 }).toBuffer();
+        const p = await preprocessForView(input.image);
+        const jpeg = await sharp(p.flat.data, { raw: { width: p.flat.width, height: p.flat.height, channels: 1 } }).jpeg({ quality: 72 }).toBuffer();
         // 같은 그림을 두 번 전처리하므로 크기가 같아야 한다. 다르면 좌표가 맞지 않으니 그림을 싣지 않는다
         if (p.width === parsed.width && p.height === parsed.height) {
           prep = { image: `data:image/jpeg;base64,${jpeg.toString("base64")}`, textHeight: p.textHeight, scale: p.scale, paperWidth: p.paperWidth };

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { FindResult } from "@/lib/claims";
 import { api } from "@/components/client";
-import { rangeWon } from "./text";
+import { ESTIMATE_CAVEAT, rangeWon } from "./text";
 
 /** 처음 찾기 전에 받는 동의 세 가지 — 무엇을, 왜 보는지 (모두 가상 설정) */
 const CONSENTS = [
@@ -109,19 +109,23 @@ export function Finder({ mode, name, third, blocked }: {
     </ol>
   );
 
+  // 기한 임박 건수에는 보내기를 기다리는 청구서의 건도 들어 있다 — 여기서는 새로 청구할 건만 센다
+  const urgentOpen = result ? result.summary.urgent - (result.summary.urgentDrafted ?? 0) : 0;
   const summary = result && (
     <div className="card find-result" ref={resultRef} tabIndex={-1} role="status">
       {result.summary.open > 0 ? (
         <>
           <p className="big"><strong>{who} 받을 수 있는 진료 {result.summary.open}건</strong>을 찾았어요.</p>
           <p>모두 받으면 <strong className="money">{rangeWon(result.summary.low, result.summary.high)}</strong>이에요.</p>
+          {/* 찾은 직후의 금액은 낸 돈으로 어림한 것 — 한 값으로 보여도 확정이 아니다 (v3 검토 fidelity-5) */}
+          <p className="muted">{result.summary.exact ? "실제 보험금은 심사에 따라 달라질 수 있어요." : ESTIMATE_CAVEAT}</p>
           {mode === "again" && (
             <p className="muted">
               {result.found > 0 ? `이번에 새로 찾은 건은 ${result.found}건이에요.` : "지난번과 달라진 것은 없어요."}
               {result.upgraded > 0 && ` ${result.upgraded}건은 이제 병원이 서류를 바로 보내 줄 수 있어요.`}
             </p>
           )}
-          {result.summary.urgent > 0 && <p className="warn-line">⏰ {result.summary.urgent}건은 청구할 수 있는 기한이 석 달도 남지 않았어요.</p>}
+          {urgentOpen > 0 && <p className="warn-line">⏰ {urgentOpen}건은 청구할 수 있는 기한이 석 달도 남지 않았어요.</p>}
         </>
       ) : (
         <p className="big"><strong>✓ 놓친 보험금이 없어요.</strong></p>

@@ -11,7 +11,7 @@ import { won } from "@/lib/format";
 import {
   catalogFor, deptsOf, diagnosesFor, drugCatalog, drugsOf, getHospital, patientsAt, pharmacyPicksFor, visitsAt, visitsByRxNo, visitsOfPatient,
 } from "@/lib/hospital";
-import { blockReason, launchDateOf, listTransmissions } from "@/lib/silson24";
+import { blockReason, launchDateOf, sentVisitIds } from "@/lib/silson24";
 import { TRANSMITTABLE, patientTotal, type Hospital, type VisitKind } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -92,7 +92,7 @@ function Visits({ h, find, kind, shown }: { h: Hospital; find: string; kind: str
   const rows = all.filter((v) => (!find || v.patientName.includes(find)) && (!kinds.includes(kind as VisitKind) || v.kind === kind));
   const page = rows.slice(0, Math.max(PAGE, shown));
   // 실손24 전송 이력에서 이 병원 진료가 지나간 적이 있는지 본다 (이력에는 서류 내용이 없고 건·서류 종류만 있다)
-  const sent = new Set(listTransmissions(500).filter((t) => t.status === "sent").flatMap((t) => t.items.map((i) => i.visitId)));
+  const sent = sentVisitIds(all.map((v) => v.id));
   const base = `/hospital/${h.id}`;
   const href = (next: { q?: string; kind?: string; n?: number }) => {
     const p = new URLSearchParams();

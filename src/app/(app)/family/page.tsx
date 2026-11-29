@@ -3,9 +3,9 @@ import { ActionButton } from "@/components/Actions";
 import { FamilyRequest } from "@/components/FamilyRequest";
 import { DecideRequest } from "@/components/flow/DecideRequest";
 import { Box } from "@/components/flow/Parts";
-import { SCOPE_LABEL, koDateTime, rangeText, whereText } from "@/components/flow/text";
+import { SCOPE_LABEL, familyActs, koDateTime, rangeText, whereText } from "@/components/flow/text";
 import { claimsOf, summaryFor, type ClaimView } from "@/lib/claims";
-import { delegationsOf, getUser, type DelegationView } from "@/lib/core";
+import { auditOf, delegationsOf, getUser, type DelegationView } from "@/lib/core";
 import { koDate } from "@/lib/format";
 import { PERSONAS } from "@/lib/personas";
 import { requireCtx } from "@/lib/session";
@@ -52,6 +52,8 @@ function SeniorSide({ me, links }: { me: User; links: DelegationView[] }) {
   const active = links.filter((d) => d.status === "active");
   const proxy = getUser(me.designatedProxyId);
   const byFamily = claimsOf(me.id).filter((c) => c.draftedByOther).slice(0, 5);
+  // 가족이 내 화면에서 한 일 — 감사 기록에서 (들어와 보기 · 서류 올리기 · 청구서 준비 …)
+  const acts = familyActs(auditOf(me.id, 200), me.id).slice(0, 10);
   return (
     <>
       {pending.length > 0 && (
@@ -103,6 +105,16 @@ function SeniorSide({ me, links }: { me: User; links: DelegationView[] }) {
       )}
 
       <h2 className="f-h2">가족이 한 일</h2>
+      {acts.length === 0 ? (
+        <p className="f-sub">가족이 내 화면에서 한 일이 아직 없어요.</p>
+      ) : (
+        <ul className="f-log" aria-label="가족이 최근에 한 일">
+          {acts.map((a, i) => (
+            <li key={`${a.at}-${i}`}><strong>{a.who} 님</strong>이 {koDateTime(a.at)}에 {a.what}</li>
+          ))}
+        </ul>
+      )}
+      <h3 className="f-h2">가족이 준비한 청구서</h3>
       {byFamily.length === 0 ? (
         <p className="f-sub">가족이 준비한 청구서가 아직 없어요.</p>
       ) : (
@@ -116,7 +128,7 @@ function SeniorSide({ me, links }: { me: User; links: DelegationView[] }) {
           ))}
         </ul>
       )}
-      <p className="f-sub">가족이 내 화면을 볼 때마다 기록이 남아요. 지금 이 화면에는 가족이 준비한 청구서만 보여 드려요.</p>
+      <p className="f-sub">가족이 내 화면을 보거나 서류를 올리고 청구서를 준비할 때마다 기록이 남아요. 최근 10가지를 보여 드려요.</p>
 
       <h2 className="f-h2">지정대리청구인</h2>
       <section className="card">
@@ -155,13 +167,14 @@ function HelperSide({ me, links, viewingId }: { me: User; links: DelegationView[
       <ul className="list">
         {links.map((d) => {
           if (d.status === "pending") {
+            // 요청한 쪽에는 상대의 이름 대신 가린 번호만 보인다 — 번호만으로 가입 여부와 이름을 알아낼 수 없게 (v3 검토 access-4)
             return (
               <li key={d.id} className="card">
                 <div className="f-head">
-                  <span className="f-title">{d.seniorName} 님 <span className="f-sub">(나는 {d.relation})</span></span>
+                  <span className="f-title">{d.seniorId ? `${d.seniorName} 님` : `${d.seniorName} 번호`} <span className="f-sub">(나는 {d.relation})</span></span>
                   <span className="tag red">⏳ 허락을 기다리는 중</span>
                 </div>
-                <p>‘{SCOPE_LABEL[d.scope]}’ 요청을 보냈어요. {d.seniorName} 님이 본인 휴대전화의 ‘가족’ 화면에서 허락하셔야 연결돼요.</p>
+                <p>‘{SCOPE_LABEL[d.scope]}’ 요청을 보냈어요. 그분이 본인 휴대전화의 ‘가족’ 화면에서 허락하셔야 연결돼요.</p>
                 <p className="f-sub">전화로 “청구이음 맨 아래 ‘가족’을 누르고 ‘허락하기’를 눌러 주세요” 하고 알려 드리면 좋아요.</p>
                 <div className="f-actions">
                   <ActionButton path={`/api/delegations/${d.id}`} method="PATCH" data={{ action: "revoke" }} className="btn ghost" confirmText="보낸 요청을 취소할까요?">요청 취소</ActionButton>
@@ -231,8 +244,9 @@ function HelperSide({ me, links, viewingId }: { me: User; links: DelegationView[
   );
 }
 
-export default async function Family() {
+export default async function Family({ searchParams }: { searchParams: Promise<{ acting?: string | string[] }> }) {
   const ctx = await requireCtx();
+  const ended = (await searchParams).acting === "ended";
   // 가족 연결은 언제나 로그인한 본인(me) 자격으로 다룬다 — 어르신 화면에 들어가 있는 동안에도
   const me = ctx.me;
   const all = delegationsOf(me.id);
@@ -243,6 +257,12 @@ export default async function Family() {
   return (
     <>
       <h1>가족</h1>
+      {ended && (
+        <Box kind="warn" role="status" title="가족 연결이 끊어져서 그분 화면이 닫혔어요">
+          <p>연결이 끊기거나 허락 기간이 끝나면 그분의 받을 돈과 청구서를 더 볼 수 없어요. 연결이 끊긴 뒤 그 화면에서 누른 일은 처리되지 않았어요.</p>
+          <p className="f-sub">다시 도와드리려면 아래에서 요청을 다시 보내 주세요. 그분이 허락하시면 다시 연결돼요.</p>
+        </Box>
+      )}
       {ctx.delegation && (
         <Box kind="info" title={`지금은 ${ctx.subject.name} 님 화면을 보고 있어요`}>
           <p>아래는 {me.name} 님 본인의 가족 연결이에요. 맨 위 ‘내 화면으로’를 누르면 내 화면으로 돌아가요.</p>

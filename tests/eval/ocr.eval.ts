@@ -6,6 +6,7 @@
  *   EVAL_QUICK=1          빠른 실행 (2~3분)
  *   EVAL_HOSPITAL_DOCS=n  병원 이력에서 뽑을 장수
  *   EVAL_SEEDS=1|2        사진 한 조건에 쓸 시드 수
+ *   EVAL_PHOTO_SEEDS=a,b  사진 시드 두 개 (기본 101,202 — 다른 시드는 맞춘 표본과 재는 표본을 나눠 볼 때)
  *   EVAL_CONCURRENCY=n    나란히 읽을 장수 (기본 2 — 인식 워커 수와 같다)
  *   EVAL_OUT_DIR          json·md 를 쓸 폴더 (전체 실행의 기본은 docs/)
  *   EVAL_CASES_DIR        틀린 값이 통과한 사례를 남길 폴더

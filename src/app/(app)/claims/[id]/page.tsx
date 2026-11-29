@@ -69,6 +69,10 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
   const views = new Map(casesOf(subject.id).map((v) => [v.id, v]));
   const relation = helpersOf(subject.id).find((h) => h.delegateId === claim.draftedBy)?.relation ?? "가족";
   const settled = !reading(claim);
+  const unreadDocs = claim.cases.flatMap((c) => views.get(c.id)?.docs ?? []).filter((d) => d.readState === "failed").length;
+  const canRetry = claim.review.state === "failed" || unreadDocs > 0;
+  // 실손24 로 받은 서류는 다 읽어 검토 결과가 붙은 뒤에 지급된다 (가상 우체국보험 규칙)
+  const waitsForReview = claim.review.total > 0 && claim.review.state !== "done";
   const fixed = claim.estExact && settled;
   const review = claim.review.result;
   const docs = claim.cases.flatMap((c) => (views.get(c.id)?.docs ?? []).filter((d) => d.status !== "rejected").map((d) => ({ ...d, where: c.hospitalName })));
@@ -101,7 +105,9 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
         ) : (
           <p className="f-sub">
             {claim.payDue ? `실제라면 ${koDate(claim.payDue)}까지(접수 후 3영업일 안) 지급돼요. ` : ""}
-            이 모의 화면은 접수 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요.
+            이 모의 화면은 접수 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요
+            {claim.review.total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}.
+            {waitsForReview && settled ? " 지금은 서류를 다 읽지 못해서 ‘심사 중’에 머물러 있어요." : ""}
           </p>
         )}
       </section>
@@ -123,9 +129,12 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
             <>
               <p className="f-strong">⚠️ 서류를 다 읽지 못했어요 ({Math.min(claim.review.done, claim.review.total)}/{claim.review.total}장)</p>
               <p>접수는 그대로 돼 있어요. 금액을 다 정하지 못한 진료는 심사에서 사람이 확인해요.{claim.review.error ? ` (${claim.review.error})` : ""}</p>
-              {ctx.canDraft
-                ? <ActionButton path={`/api/claims/${claim.id}/review`} className="btn secondary" busyText="다시 읽고 있어요…">읽지 못한 서류 다시 읽기</ActionButton>
-                : <p className="f-sub">‘보기만’ 허락받은 상태라 다시 읽기를 누를 수 없어요.</p>}
+              {/* 다시 읽기는 읽지 못한 서류가 있을 때만 — 읽기는 끝났고 사람이 확인할 값만 남았으면 본체가 409 로 거절한다 */}
+              {!canRetry
+                ? <p className="f-sub">서류는 모두 읽었어요. 확인이 필요한 값은 아래 서류 목록에 표시돼 있어요.</p>
+                : ctx.canDraft
+                  ? <ActionButton path={`/api/claims/${claim.id}/review`} className="btn secondary" busyText="다시 읽고 있어요…">읽지 못한 서류 다시 읽기</ActionButton>
+                  : <p className="f-sub">‘보기만’ 허락받은 상태라 다시 읽기를 누를 수 없어요.</p>}
             </>
           )}
         </section>

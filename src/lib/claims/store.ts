@@ -24,6 +24,11 @@ export interface CaseRow extends GapCase {
   confirmed: boolean;
   excludedWhy: ExcludedWhy[];
   claimId: string | null;
+  /**
+   * 찾을 때 알았던 낸 돈 (카드 결제 금액 · 실손24 조회의 환자부담 총액). 올린 서류로 만든 건은 null.
+   * paid 는 영수증을 읽으면 덮어쓰므로, 영수증의 금액을 견줄 독립된 값으로 따로 둔다
+   */
+  foundPaid?: number | null;
 }
 
 interface RawCase extends Omit<CaseRow, "s24DocTypes" | "confirmed" | "excludedWhy"> {
@@ -56,15 +61,18 @@ function nextCaseId(): string {
 export type NewCase = Omit<CaseRow, "id" | "createdAt" | "groupKey" | "confirmed" | "excludedWhy" | "claimId"
   | "coveredSelf" | "fullSelf" | "noncovered" | "excluded" | "manual" | "injection" | "mri" | "kcd" | "rxNo" | "receiptNo">;
 
+/** 찾을 때의 낸 돈: 카드 결제·실손24 조회로 찾은 건은 그 금액, 올린 서류로 만든 건은 없다(서류 자신의 금액이라 견줄 것이 못 된다) */
+const foundPaidOf = (c: NewCase) => (c.foundPaid !== undefined ? c.foundPaid : c.foundBy === "upload" ? null : Math.round(c.paid));
+
 export function insertCase(c: NewCase): CaseRow {
   const id = nextCaseId();
   run(
     `INSERT INTO ci_cases (id,userId,visitId,hospitalId,hospitalName,hospitalType,date,endDate,kind,dept,foundBy,route,blocked,
-       stage,skipReason,paid,createdAt,cardPaymentId,s24DocTypes,note)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stage,skipReason,paid,createdAt,cardPaymentId,s24DocTypes,note,foundPaid)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, c.userId, c.visitId, c.hospitalId, c.hospitalName, c.hospitalType, c.date, c.endDate, c.kind, c.dept, c.foundBy, c.route, c.blocked,
     c.stage, c.skipReason, Math.round(c.paid), new Date().toISOString(), c.cardPaymentId,
-    c.s24DocTypes ? JSON.stringify(c.s24DocTypes) : null, c.note,
+    c.s24DocTypes ? JSON.stringify(c.s24DocTypes) : null, c.note, foundPaidOf(c),
   );
   return getCase(id, c.userId)!;
 }
@@ -72,7 +80,7 @@ export function insertCase(c: NewCase): CaseRow {
 const CASE_COLUMNS = new Set([
   "visitId", "hospitalId", "hospitalName", "hospitalType", "date", "endDate", "kind", "dept", "foundBy", "route", "blocked",
   "stage", "skipReason", "paid", "coveredSelf", "fullSelf", "noncovered", "excluded", "manual", "injection", "mri", "kcd",
-  "groupKey", "cardPaymentId", "s24DocTypes", "rxNo", "receiptNo", "note", "confirmed", "excludedWhy", "claimId",
+  "groupKey", "cardPaymentId", "s24DocTypes", "rxNo", "receiptNo", "note", "confirmed", "excludedWhy", "claimId", "foundPaid",
 ]);
 
 /** 건의 일부 열만 고친다 */
@@ -91,6 +99,15 @@ export function updateCase(id: string, patch: Partial<Omit<CaseRow, "id" | "user
 
 export const setStage = (id: string, stage: CaseStage, skipReason: SkipReason | null = null) =>
   updateCase(id, { stage, skipReason });
+
+/**
+ * 건을 지운다. 올린 서류로만 생긴 건에서 그 서류를 지웠을 때처럼, 근거가 하나도 남지 않은 건을 없앨 때만 쓴다.
+ * 그 건을 가리키던 서류(버려진 것)는 건 없이 남긴다
+ */
+export function deleteCase(id: string, userId: string): void {
+  run("UPDATE ci_docs SET caseId = NULL WHERE caseId = ? AND userId = ?", id, userId);
+  run("DELETE FROM ci_cases WHERE id = ? AND userId = ?", id, userId);
+}
 
 // ───────────────────────── 서류 ─────────────────────────
 
@@ -114,6 +131,8 @@ export interface DocRow extends CaseDoc {
   claimId: string | null;
   transferSha256: string | null;
   readState: "pending" | "done" | "failed";
+  /** 읽은 값을 사람이 마지막으로 확인·수정한 사용자 (본인 또는 가족). 확인한 적이 없으면 null */
+  confirmedBy?: string | null;
 }
 
 interface RawDoc extends Omit<DocRow, "issues" | "parsed" | "reviewFields"> {
@@ -124,7 +143,7 @@ interface RawDoc extends Omit<DocRow, "issues" | "parsed" | "reviewFields"> {
 
 // 이미지는 크므로 목록을 읽을 때는 싣지 않는다
 const DOC_COLS = "id,caseId,userId,uploadedBy,source,docType,status,issues,confidence,createdAt,mime,sha256,parsed,reviewFields,"
-  + "hospitalId,hospitalName,receiptNo,rxNo,chartNo,periodStart,periodEnd,claimId,transferSha256,readState";
+  + "hospitalId,hospitalName,receiptNo,rxNo,chartNo,periodStart,periodEnd,claimId,transferSha256,readState,confirmedBy";
 
 const toDoc = (r: RawDoc): DocRow => ({
   ...r,
@@ -169,7 +188,7 @@ export function insertDoc(d: NewDoc): DocRow {
 
 const DOC_COLUMNS = new Set([
   "caseId", "docType", "status", "issues", "confidence", "parsed", "reviewFields", "hospitalId", "hospitalName", "receiptNo", "rxNo",
-  "chartNo", "periodStart", "periodEnd", "readState",
+  "chartNo", "periodStart", "periodEnd", "readState", "confirmedBy",
 ]);
 
 export function updateDoc(id: string, patch: Partial<Omit<DocRow, "id" | "userId" | "createdAt">>): void {
@@ -183,6 +202,14 @@ export function updateDoc(id: string, patch: Partial<Omit<DocRow, "id" | "userId
     return (v ?? null) as string | number | null;
   });
   run(`UPDATE ci_docs SET ${keys.map((k) => `"${k}" = ?`).join(", ")} WHERE id = ?`, ...values, id);
+}
+
+/**
+ * 보관한 이미지와 판독 결과를 지운다 — 다른 분의 서류로 거부된 사진처럼, 가지고 있을 까닭이 없는 남의 개인정보를 남기지 않으려고.
+ * 지문(sha256)과 사유는 남겨 '무엇을 왜 버렸는지'는 보관함에 보인다
+ */
+export function dropDocImage(id: string, userId: string): void {
+  run("UPDATE ci_docs SET image = ?, parsed = NULL WHERE id = ? AND userId = ?", new Uint8Array(0), id, userId);
 }
 
 // ───────────────────────── 청구서 ─────────────────────────
@@ -262,6 +289,10 @@ export function updateClaim(id: string, patch: Partial<Omit<ClaimRow, "id" | "us
 }
 
 export const deleteClaim = (id: string) => run("DELETE FROM ci_claims WHERE id = ?", id);
+
+/** 작성 중인 청구서에 담긴 건을 바꾼다 (claims.removeFromDraft — 몇 건만 뺄 때). 보낸 청구서는 바꾸지 않는다 */
+export const setDraftCases = (id: string, caseIds: readonly string[]) =>
+  run("UPDATE ci_claims SET caseIds = ? WHERE id = ? AND state = 'draft'", JSON.stringify(caseIds), id);
 
 /** 읽은 장수를 하나 올린다 (화면이 진행 상황을 볼 수 있게 한 장 끝날 때마다) */
 export const bumpReviewDone = (id: string) => run("UPDATE ci_claims SET reviewDone = reviewDone + 1 WHERE id = ?", id);

@@ -3,7 +3,9 @@
  * 이미지 한 장 → 전처리 → 칸 나누기 → 칸마다 글자 인식 → 서류 분류 → 항목·표 추출 → 검산 → ParsedDoc
  *
  * 목표는 '많이 읽기'가 아니라 '틀린 값을 통과시키지 않기'다. 금액은 검산식을 통과한 것만 높은 확신도를 받고,
- * 번호·날짜·이름은 같은 칸을 두 번 읽어 같을 때만 믿는다. 읽지 못한 값은 null 로 드러낸다.
+ * 번호·날짜·이름은 같은 칸을 두 번 읽어 같을 때만 문턱(60) 이상의 확신도를 준다(다르면 다수결로 값만 고르고 사람이 확인한다).
+ * 환자 성명·기관 이름·질병분류기호는 같은 오독이 두 번 되풀이되는 일이 있어 다른 언어 모델로 한 번 더 읽고, 다른 값이 나오면 사람이 본다.
+ * 그래도 틀린 값이 통과한 사례가 평가에 남아 있다(docs/ocr-eval.md). 읽지 못한 값은 null 로 드러낸다.
  */
 import type { DocType, FieldKey, OcrCheck, ParsedDoc } from "../types";
 import { DOC_LABEL } from "../types";
@@ -18,6 +20,31 @@ import { blobsOf, preprocess } from "./preprocess";
 import { readRegions } from "./read";
 
 export { terminateOcr } from "./engine";
+
+/** 판독 좌표계의 그림 (회색조). 읽은 칸의 위치(bbox)는 이 그림 기준이다 */
+export interface ViewImage {
+  width: number;
+  height: number;
+  /** 바로잡은 기울기(도) */
+  angle: number;
+  /** 회색조 화소(한 칸 1바이트, width × height) */
+  flat: { data: Uint8Array; width: number; height: number };
+  /** 전처리가 잰 본문 글자 높이(px, 확대 전). 재지 못했으면 0 */
+  textHeight: number;
+  /** 글자 크기에 맞춰 키운 배율 */
+  scale: number;
+  /** 잘라 낸 종이의 너비(배율 적용 전) */
+  paperWidth: number;
+}
+
+/**
+ * 판독할 때와 같은 전처리(방향·기울기 보정, 종이만 잘라 내기, 배율, 조명 평탄화)를 거친 그림 — readDocument 의 bbox 를 그 위에 그릴 수 있다.
+ * 화면(실험실·서류 보기)이 전처리 모듈의 내부 함수를 직접 부르지 않게 하는 공개 창구다. 읽을 수 없는 파일이면 오류를 던진다.
+ */
+export async function preprocessForView(image: Buffer): Promise<ViewImage> {
+  const p = await preprocess(image);
+  return { width: p.width, height: p.height, angle: p.angle, flat: p.flat, textHeight: p.textHeight, scale: p.scale, paperWidth: p.paperWidth };
+}
 
 /**
  * 장 전체 확신도가 이보다 낮으면 자동으로 확정하지 않는다.
@@ -108,8 +135,11 @@ const REQUIRED: Record<DocType, FieldKey[]> = {
   card_slip: [],
 };
 
-/** 필수는 아니어도 틀리면 안 되는 번호 (서류끼리 짝을 맞추고 중복을 가리는 데 쓰인다) */
-const CRITICAL: FieldKey[] = ["receiptNo", "rxNo", "hospitalCode", "kcd", "bizNo"];
+/**
+ * 필수는 아니어도 틀리면 안 되는 값 (서류끼리 짝을 맞추고 중복을 가리는 데 쓰인다).
+ * 기관 이름도 넣는다 — 세부내역서에는 사업자등록번호가 없어 청구이음이 이 이름으로 병원을 찾는다.
+ */
+const CRITICAL: FieldKey[] = ["receiptNo", "rxNo", "hospitalCode", "kcd", "bizNo", "hospitalName"];
 
 const FIELD_LABEL: Record<FieldKey, string> = {
   hospitalName: "병원(약국) 이름", hospitalCode: "요양기관기호", bizNo: "사업자등록번호", receiptNo: "영수증번호",
@@ -126,10 +156,13 @@ const BLOCKING: Record<string, string> = {
   rows_sum: "세부내역 줄의 합이 합계와 달라요",
   row_split: "세부내역에 금액이 맞지 않는 줄이 있어요",
   period_order: "진료 날짜의 앞뒤가 맞지 않아요",
+  period_rows: "진료기간이 세부내역 줄의 날짜와 맞지 않아요",
   totals_row: "금액 표의 합계 줄을 찾지 못했어요",
   columns: "금액이 어느 칸(급여·비급여)인지 확실하지 않아요",
   table: "세부내역 표를 찾지 못했어요",
   kind: "외래인지 입원인지 확실하지 않아요",
+  // 처방전에 의약품 줄이 하나도 없으면 일부만 찍힌 사진일 수 있다(위쪽만 찍혀 의약품 표가 없는 사진이 통과한 일이 있었다)
+  drugs: "처방 의약품을 읽지 못했어요. 처방전 전체가 나오게 찍혔는지 확인해 주세요",
 };
 
 export interface Assessment {
@@ -187,7 +220,7 @@ export function assessDoc(parsed: ParsedDoc): Assessment {
     if (c.id === "sum_total" || c.id === "sum_patient" || c.id === "columns" || c.id === "totals_row") {
       for (const k of MONEY) if (required.includes(k)) review.add(k);
     }
-    if (c.id === "period_order") { review.add("periodStart"); review.add("periodEnd"); }
+    if (c.id === "period_order" || c.id === "period_rows") { review.add("periodStart"); review.add("periodEnd"); }
   }
 
   // 확신도가 낮은 항목: 필수 항목과 서류를 가리는 번호만 사람 확인으로 돌린다.

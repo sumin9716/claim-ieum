@@ -104,6 +104,8 @@ export interface RiderRule {
   pct: number;
   /** 연간 보상 한도(원)와 횟수. 횟수 제한이 없으면 count 는 null */
   limits: Record<RiderKey, { amount: number; count: number | null }>;
+  /** 이 특약 산식이 조사로 확인되지 않았을 때, 특약 항목을 계산한 예상 보험금에 함께 보여 줄 주의 문구 */
+  caveat?: string;
 }
 
 export interface PlanSpec {
@@ -206,6 +208,8 @@ function gen23(o: {
 
 export const NOTE_LIMIT_COMBO = "통원 한도는 흔한 조합(외래 1회 25만원 · 처방 1건 5만원)으로 계산했어요. 가입한 상품에 따라 다를 수 있어요.";
 const NOTE_RIDER = "도수치료·비급여 주사·MRI는 특약에 가입했을 때만, 항목마다 따로 자기부담을 빼고 연간 한도 안에서 보상해요.";
+/** 4세대 3대 비급여 1회 자기부담은 조사 파일에 없다 (research_coverage.md 에는 한도만) — v3 검토 money-13 */
+const NOTE_GEN4_RIDER = "약관 확인 필요: 4세대 도수치료·비급여 주사·MRI의 1회 자기부담은 비급여 통원 공제식(3만원과 30% 가운데 큰 금액)으로 계산했어요.";
 const NOTE_SENIOR_ORDER = "약관 확인 필요: 먼저 빼는 금액(통원 3만원 · 입원 30만원)을 급여에서 먼저 뺀다고 보고 계산했어요.";
 const NOTE_SENIOR_RIDER = "도수치료·비급여 주사·MRI도 다른 비급여와 똑같이 계산했어요. 가입한 상품에 따라 따로 한도가 있을 수 있어요.";
 const NOTE_VARIANT_UNKNOWN = "표준형인지 선택형인지 몰라 자기부담이 큰 표준형(20%)으로 계산했어요. 보험증권에서 확인해 주세요.";
@@ -258,9 +262,10 @@ function build(plan: PlanKey, variant: Variant | null): PlanSpec {
         },
         // 4세대 3대 비급여의 1회 자기부담은 조사 파일에 따로 적혀 있지 않아 비급여 통원 공제식 max(3만원, 30%)을
         // 항목군마다 적용하고, 회당 20만원 한도 대신 연간 한도만 건다 (모의 규칙 — 약관 확인 필요)
-        rider: { mode: "rider", flat: 30_000, pct: 30, limits: RIDER_LIMITS },
+        rider: { mode: "rider", flat: 30_000, pct: 30, limits: RIDER_LIMITS, caveat: NOTE_GEN4_RIDER },
+        // 급여·비급여 공제와 한도는 금융위 보도자료로 확인했다. 3대 비급여 1회 자기부담만 확인하지 못해 그 항목에만 문구를 붙인다
         confidence: "high",
-        notes: [NOTE_RIDER],
+        notes: [NOTE_RIDER, NOTE_GEN4_RIDER],
         caveats: [],
       };
     case "senior":

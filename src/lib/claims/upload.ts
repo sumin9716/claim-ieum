@@ -8,10 +8,11 @@
  * 틀린 값이 조용히 통과하지 않게, 확신이 없는 항목은 '확인 필요'로 두고 사람이 confirmDoc 으로 확인·수정한다.
  */
 import { createHash } from "node:crypto";
-import sharp from "sharp";
-import { AppError, audit, type Ctx } from "../core";
+import sharp, { type Metadata } from "sharp";
+import { AppError, audit, getUser, notify, type Ctx } from "../core";
 import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
+import { fixJosa, josa, won } from "../format";
 import { buildDoc, deptsOf, docTypesOf, findHospitalByName, getHospital, listHospitals, visitsOfPatient } from "../hospital";
 import { assessDoc, readDocument } from "../ocr";
 import { hashSeed } from "../prng";
@@ -22,10 +23,10 @@ import {
   type Visit, type VisitKind,
 } from "../types";
 import {
-  adoptOrphans, applyDocs, isDead, isReceiptType, matchCase, normName, numField, refreshStages, strField, type DocKey,
+  adoptOrphans, applyDocs, isDead, isOpen, isReceiptType, matchCase, normName, numField, refreshStages, strField, type DocKey,
 } from "./board";
 import {
-  casesOfUser, docsOfUser, getCase, getDoc, getDocImage, insertCase, insertDoc, updateDoc,
+  casesOfUser, deleteCase, docsOfUser, dropDocImage, getCase, getDoc, getDocImage, insertCase, insertDoc, updateDoc,
   type CaseRow, type DocRow, type StoredParsed,
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
@@ -41,6 +42,11 @@ export interface UploadOptions {
 export interface DocDetail extends CaseDocView {
   mime: string;
   sha256: string;
+  /** 올린 사람의 이름 (본인 또는 가족) */
+  uploadedByName: string | null;
+  /** 읽은 값을 사람이 마지막으로 확인·수정한 사용자와 이름. 확인한 적이 없으면 null */
+  confirmedBy: string | null;
+  confirmedByName: string | null;
   receiptNo: string | null;
   rxNo: string | null;
   /** 판독 결과. 줄 글자(lines)는 보관하지 않는다. fields[키].bbox 는 width×height 기준 좌표 */
@@ -59,7 +65,15 @@ export interface UploadResult {
 
 /** 한 장의 크기 한도 — 휴대전화 사진은 보통 2~8MB 다 (잘못된 파일을 막는 모의 한도) */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
+/**
+ * 그림 크기 한도 (모의 한도). 짧은 변이 300px 보다 작으면 서류 글자를 읽을 수 없고, 1억 화소를 넘으면 휴대전화 사진이 아니다
+ * (실험실 화면의 한도와 같다). 판독 단계에서 엉뚱한 오류로 끝나 '잠시 뒤 다시'라고 잘못 안내하지 않게 먼저 거른다
+ */
+export const MIN_IMAGE_SIDE = 300;
+export const MAX_IMAGE_PIXELS = 100_000_000;
+/** 이 확신도 아래로 읽은 값은 사람이 봐야 한다 (계약: OcrField.confidence 60 미만) */
+const SURE = 60;
+const OTHER_PERSON = "다른 분의 서류예요";
 const sha256Hex = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const MONEY: readonly FieldKey[] = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered", "totalAmount", "patientTotal"];
 /** 실제로 있는 날짜인가 (2024-13-40 처럼 모양만 날짜인 글자는 아니다) */
@@ -67,8 +81,11 @@ const isDate = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"))
   && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
 
+const nameOf = (id: string | null | undefined) => (id ? getUser(id)?.name ?? null : null);
 const toDetail = (d: DocRow): DocDetail => ({
-  ...caseDocView(d), mime: d.mime, sha256: d.sha256, receiptNo: d.receiptNo, rxNo: d.rxNo, parsed: d.parsed,
+  ...caseDocView(d), mime: d.mime, sha256: d.sha256,
+  uploadedByName: nameOf(d.uploadedBy), confirmedBy: d.confirmedBy ?? null, confirmedByName: nameOf(d.confirmedBy),
+  receiptNo: d.receiptNo, rxNo: d.rxNo, parsed: d.parsed,
 });
 
 function needDraft(ctx: Ctx) {
@@ -85,29 +102,62 @@ function oneCharOff(a: string, b: string): boolean {
   return diff === 1;
 }
 
-/** 서류의 요양기관을 찾는다: 사업자등록번호 → 요양기관기호(처방전) → 상호(공백 무시) → 한 글자 다른 상호(하나뿐일 때만) */
-function findHospital(p: StoredParsed): { hospital: Hospital | null; how: string | null } {
+/** 두 번호의 숫자가 몇 자리 다른가 (자릿수가 다르면 아주 다른 번호로 본다) */
+function digitsOff(a: string, b: string): number {
+  const x = a.replace(/\D/g, ""), y = b.replace(/\D/g, "");
+  if (x.length !== y.length) return Math.max(x.length, y.length);
+  let n = 0;
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) n++;
+  return n;
+}
+
+interface FoundHospital {
+  hospital: Hospital | null;
+  /** 무엇으로 찾았나 (사업자등록번호 · 요양기관기호 · 상호 · 한 글자 다르게 읽힌 상호) */
+  how: string | null;
+  /** 서류에서 또렷하게 읽은 사업자등록번호가 찾은 기관의 번호와 아주 다르다 — 같은 이름의 다른 기관일 수 있다 */
+  conflict: string | null;
+}
+
+/**
+ * 서류의 요양기관을 찾는다: 사업자등록번호 → 요양기관기호(처방전) → 상호(공백 무시) → 한 글자 다른 상호(하나뿐일 때만).
+ * 사업자등록번호를 또렷하게 읽었는데 등록된 기관에 없으면, 그 번호는 '등록되지 않은 기관'이라는 반대 증거다.
+ *   - 한 글자 다른 상호로는 붙이지 않는다 (내당외과의원 ≠ 내당내과의원)
+ *   - 상호가 그대로 같아도 번호가 여러 자리 다르면 '확인 필요'로 묻는다 (사람이 확인한 뒤에는 그 상호의 기관으로 본다)
+ * 번호를 한두 자리 잘못 읽은 것이면 상호로 찾는다 (OCR 오독을 견디려고 둔 길).
+ */
+function findHospital(p: StoredParsed): FoundHospital {
   const bizNo = strField(p, "bizNo");
+  const bizField = p.fields.bizNo;
   if (bizNo) {
     const h = listHospitals().find((x) => x.bizNo === bizNo);
-    if (h) return { hospital: h, how: "사업자등록번호" };
+    if (h) return { hospital: h, how: "사업자등록번호", conflict: null };
   }
   const code = strField(p, "hospitalCode");
   if (code) {
     const h = getHospital(code);
-    if (h) return { hospital: h, how: "요양기관기호" };
+    if (h) return { hospital: h, how: "요양기관기호", conflict: null };
   }
+  // 등록된 기관에 없는 사업자등록번호를 또렷하게 읽었다
+  const bizUnlisted = !!bizNo && !!bizField && (bizField.origin === "user" || bizField.confidence >= SURE);
   const name = normName(strField(p, "hospitalName"));
   if (name) {
     const h = findHospitalByName(name);
-    if (h) return { hospital: h, how: "상호" };
-    // 비슷한 상호는 보수적으로: 다섯 글자 이상이고 한 글자만 다르며 그런 기관이 하나뿐일 때만
-    if (name.length >= 5) {
+    if (h) {
+      // 사람이 서류를 보고 확인한 뒤(origin user)에는 다시 묻지 않는다 — 확인한 상호의 기관으로 본다
+      const confirmed = bizField?.origin === "user" || p.fields.hospitalName?.origin === "user";
+      if (bizUnlisted && !confirmed && digitsOff(h.bizNo, bizNo!) > 2) {
+        return { hospital: h, how: "상호", conflict: `서류의 사업자등록번호(${bizNo})가 등록된 ${h.name}의 번호(${h.bizNo})와 달라요. 같은 병원의 서류인지 확인해 주세요` };
+      }
+      return { hospital: h, how: "상호", conflict: null };
+    }
+    // 비슷한 상호는 보수적으로: 다섯 글자 이상이고 한 글자만 다르며 그런 기관이 하나뿐이고, 등록되지 않은 번호가 읽히지 않았을 때만
+    if (name.length >= 5 && !bizUnlisted) {
       const near = listHospitals().filter((x) => oneCharOff(normName(x.name), name));
-      if (near.length === 1) return { hospital: near[0], how: `상호(한 글자 다르게 읽힘: ${name})` };
+      if (near.length === 1) return { hospital: near[0], how: "한 글자 다르게 읽힌 상호", conflict: null };
     }
   }
-  return { hospital: null, how: null };
+  return { hospital: null, how: null, conflict: null };
 }
 
 export interface Judged {
@@ -174,7 +224,11 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
     const sameHospital = (d: DocRow) => !!hid && d.hospitalId === hid;
     const exactName = (d: DocRow) => normName(strField(d.parsed, "patientName")) === expect;
     let evidence: string | null = null;
-    if (out.chartNo && liveOk.some((d) => sameHospital(d) && d.chartNo === out.chartNo && exactName(d))) {
+    // 반대 증거: 같은 병원의 본인 서류와 환자등록번호가 다르면 다른 사람(이름이 한 글자 다른 형제·자매 등)의 서류일 수 있다
+    const chartClash = !!out.chartNo && liveOk.some((d) => sameHospital(d) && exactName(d) && !!d.chartNo && d.chartNo !== out.chartNo);
+    if (chartClash) {
+      evidence = null;
+    } else if (out.chartNo && liveOk.some((d) => sameHospital(d) && d.chartNo === out.chartNo && exactName(d))) {
       evidence = "같은 병원의 다른 서류와 환자등록번호가 같아요";
     } else if (out.receiptNo && liveOk.some((d) => sameHospital(d) && d.receiptNo === out.receiptNo && d.docType !== docType && exactName(d))) {
       evidence = "같은 영수증번호의 다른 서류가 본인 것으로 확인돼 있어요";
@@ -182,19 +236,28 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
       && liveOk.some((d) => sameHospital(d) && isReceiptType(d.docType) && d.periodStart === out.periodStart && exactName(d))) {
       evidence = "같은 병원 같은 날의 영수증이 본인 것으로 확인돼 있어요";
     }
+    const readAs = josa(`'${rawName}'`, "으로/로");
     if (evidence) {
-      out.checks.push({ id: "identity", label: "본인 대조", ok: true, detail: `이름이 '${rawName}'(으)로 읽혔지만 ${evidence}` });
+      out.checks.push({ id: "identity", label: "본인 대조", ok: true, detail: `이름이 ${readAs} 읽혔지만 ${evidence}` });
+    } else if (chartClash) {
+      review(`환자 이름이 ${readAs} 읽혔고 환자등록번호도 ${subject.name} 님의 다른 서류와 달라요. 가족의 서류가 아닌지 확인해 주세요`, "patientName", "chartNo");
+      out.checks.push({ id: "identity", label: "본인 대조", ok: false, detail: `이름이 한 글자 다르고 환자등록번호(${out.chartNo})가 본인 서류와 달라요` });
     } else {
-      review(`환자 이름이 '${rawName}'(으)로 읽혔어요. ${subject.name} 님의 서류가 맞는지 확인해 주세요`, "patientName");
+      review(`환자 이름이 ${readAs} 읽혔어요. ${subject.name} 님의 서류가 맞는지 확인해 주세요`, "patientName");
       out.checks.push({ id: "identity", label: "본인 대조", ok: false, detail: `이름이 한 글자 달라요 ('${rawName}')` });
     }
   } else {
-    return reject(`다른 분의 서류예요 (서류의 환자 이름: ${rawName}). ${subject.name} 님의 서류만 올릴 수 있어요`);
+    return reject(`${OTHER_PERSON} (서류의 환자 이름: ${rawName}). ${subject.name} 님의 서류만 올릴 수 있어요`);
   }
 
   // ── 병원 ──
-  if (found.hospital) out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `${found.hospital.name} (${found.how}으로 찾음)` });
-  else if (out.hospitalName) out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `등록된 기관에서 찾지 못해 서류에 적힌 이름(${out.hospitalName})을 그대로 써요` });
+  if (found.hospital && found.conflict) {
+    review(found.conflict, "bizNo", "hospitalName");
+    out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: false, detail: found.conflict });
+  } else if (found.hospital) {
+    const fuzzy = found.how === "한 글자 다르게 읽힌 상호" ? `, 서류에는 '${strField(p, "hospitalName")}'` : "";
+    out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `${found.hospital.name} (${josa(found.how!, "으로/로")} 찾음${fuzzy})` });
+  } else if (out.hospitalName) out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `등록된 기관에서 찾지 못해 서류에 적힌 이름(${out.hospitalName})을 그대로 써요` });
   else review("병원(약국) 이름을 읽지 못했어요", "hospitalName");
 
   // ── 날짜 ──
@@ -259,6 +322,8 @@ interface Placement {
   /** 건에 붙일 수 없어 서류를 버리는 사유 */
   reject: string | null;
   notice: string | null;
+  /** 붙이기는 하되 사람이 확인해야 할 것 (예: 고른 진료와 날짜만 다름) */
+  review?: { issue: string; fields: FieldKey[] };
 }
 
 function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: Judged, wanted: CaseRow | null): Placement {
@@ -274,6 +339,26 @@ function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: 
   if (target) {
     const closed = closedReason(target);
     return closed ? { target: null, created: false, reject: closed, notice } : { target, created: false, reject: null, notice };
+  }
+
+  // 고른 진료와 병원·영수증(번호나 금액)이 같은데 날짜만 다르게 읽혔다 — 같은 진료의 날짜를 잘못 읽었을 가능성이 크다.
+  // 그대로 새 건을 만들면 같은 진료가 두 건이 되고, 맞게 다시 찍은 영수증은 중복으로 거절된다. 그래서 고른 건에 붙이고 날짜를 묻는다.
+  // 사람이 그 날짜가 맞다고 확인했으면(origin user) 서류에 적힌 대로 새 건을 만든다
+  const current = wanted ? cases.find((c) => c.id === wanted.id) : undefined;
+  if (current && (isReceiptType(docType) || docType === "detail") && k.periodStart && p.fields.periodStart?.origin !== "user") {
+    const sameHospital = (!!k.hospitalId && current.hospitalId === k.hospitalId) || (!!k.hospitalName && normName(current.hospitalName) === normName(k.hospitalName));
+    const sameBill = (!!k.receiptNo && current.receiptNo === k.receiptNo) || (k.paid !== null && k.paid === (current.foundPaid ?? current.paid));
+    if (sameHospital && sameBill) {
+      const closed = closedReason(current);
+      if (closed) return { target: null, created: false, reject: closed, notice: null };
+      return {
+        target: current, created: false, reject: null, notice: null,
+        review: {
+          issue: `고르신 진료(${current.hospitalName} ${current.date})와 병원·금액은 같은데, 서류에서 읽은 진료일은 다른 날(${k.periodStart})이에요. 진료일을 확인해 주세요`,
+          fields: ["periodStart", "periodEnd"],
+        },
+      };
+    }
   }
 
   // 맞는 건이 없다: 영수증·세부내역서면 새 건을 만든다 (카드·조회로 찾지 못한 진료가 이렇게 발견된다)
@@ -315,7 +400,14 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
     const placed = place(subject, docType, p, j, wanted);
     notice = placed.notice;
     if (placed.reject) { j.status = "rejected"; j.issues = [placed.reject]; j.reviewFields = []; }
-    else { caseId = placed.target?.id ?? null; created = placed.created; }
+    else {
+      caseId = placed.target?.id ?? null; created = placed.created;
+      if (placed.review) {
+        j.status = "review";
+        if (!j.issues.includes(placed.review.issue)) j.issues.unshift(placed.review.issue);
+        for (const f of placed.review.fields) if (p.fields[f] && !j.reviewFields.includes(f)) j.reviewFields.push(f);
+      }
+    }
   }
   if (j.status !== "rejected") {
     for (const old of j.supersedes) updateDoc(old.id, { status: "rejected", issues: ["새로 올린 서류로 바꿨어요"], reviewFields: [] });
@@ -329,16 +421,33 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
     hospitalId: j.hospital?.id ?? null, hospitalName: j.hospitalName, receiptNo: j.receiptNo, rxNo: j.rxNo, chartNo: j.chartNo,
     periodStart: j.periodStart, periodEnd: j.periodEnd,
   });
+  // 남의 서류로 거부한 사진과 판독 결과는 보관하지 않는다 (가질 까닭이 없는 남의 건강정보다). 사유와 지문만 남긴다
+  if (j.status === "rejected" && j.issues[0]?.startsWith(OTHER_PERSON)) dropDocImage(docId, subject.id);
 
   // 서류가 붙은 건(과 떼어 낸 건)의 금액을 다시 뽑고, 묶음·단계를 다시 정한다
-  const docs = docsOfUser(subject.id);
   const touched = new Set([caseId, prevCaseId, ...j.supersedes.map((d) => d.caseId)].filter((x): x is string => !!x));
+  dropEmptyUploadCases(subject, touched);
+  const docs = docsOfUser(subject.id);
   for (const c of casesOfUser(subject.id)) {
     if (touched.has(c.id) && c.stage !== "claimed" && c.stage !== "drafted") applyDocs(c, docs);
   }
   adoptOrphans(subject);
   refreshStages(subject);
   return { caseId: j.status === "rejected" ? null : caseId, created, notice };
+}
+
+/**
+ * 올린 서류로만 생긴 건(foundBy 'upload')에 쓸 수 있는 서류가 하나도 남지 않았으면 그 건을 없앤다 —
+ * 서류를 지우거나 다른 건으로 옮긴 뒤 근거 없는 '찾은 진료'가 목록에 남지 않게. 카드·조회로도 찾은 건은 그대로 둔다
+ */
+function dropEmptyUploadCases(subject: User, ids: ReadonlySet<string>): void {
+  if (!ids.size) return;
+  const docs = docsOfUser(subject.id);
+  for (const c of casesOfUser(subject.id)) {
+    if (!ids.has(c.id) || c.foundBy !== "upload" || !isOpen(c)) continue;
+    if (docs.some((d) => d.caseId === c.id && d.status !== "rejected")) continue;
+    deleteCase(c.id, subject.id);
+  }
 }
 
 function resultOf(ctx: Ctx, docId: string, placed: { caseId: string | null; created: boolean; notice: string | null }): UploadResult {
@@ -351,10 +460,69 @@ function resultOf(ctx: Ctx, docId: string, placed: { caseId: string | null; crea
   else if (placed.created) message = `${view.hospitalName} ${view.date} 진료를 새로 찾았어요. ${view.explain}`;
   else message = /^(서류|영수증)/.test(view.explain) ? view.explain : `서류를 읽었어요. ${view.explain}`;
   if (placed.notice) message = `${message} ${placed.notice}`;
-  return { doc: toDetail(doc), case: view, createdCase: placed.created, message: message.replace(/\.\.$/, ".") };
+  // 건 설명 등에서 온 '이(가)'·'은(는)'·'을(를)' 을 앞말의 받침에 맞게 고친다
+  return { doc: toDetail(doc), case: view, createdCase: placed.created, message: fixJosa(message.replace(/\.\.$/, ".")) };
 }
 
 // ───────────────────────── 올리기 ─────────────────────────
+
+/** JPEG 에서 지울 덧붙임 조각: APP1(EXIF·XMP — 위치·기기·시각), APP13(IPTC), COM(설명 글) */
+const JPEG_DROP = new Set([0xe1, 0xed, 0xfe]);
+/** PNG 에서 지울 덧붙임 조각: eXIf(EXIF), tEXt·zTXt·iTXt(글), tIME(시각) */
+const PNG_DROP = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+
+function stripJpeg(buf: Buffer): Buffer | null {
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  const parts: Buffer[] = [buf.subarray(0, 2)];
+  let i = 2;
+  while (i + 4 <= buf.length) {
+    if (buf[i] !== 0xff) return null;
+    const marker = buf[i + 1];
+    // 그림 자료(SOS)부터는 끝까지 그대로 둔다
+    if (marker === 0xda) { parts.push(buf.subarray(i)); return Buffer.concat(parts); }
+    const len = buf.readUInt16BE(i + 2);
+    if (len < 2 || i + 2 + len > buf.length) return null;
+    if (!JPEG_DROP.has(marker)) parts.push(buf.subarray(i, i + 2 + len));
+    i += 2 + len;
+  }
+  return null;
+}
+
+function stripPng(buf: Buffer): Buffer | null {
+  const SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buf.length < 8 || !buf.subarray(0, 8).equals(SIG)) return null;
+  const parts: Buffer[] = [SIG];
+  let i = 8;
+  while (i + 12 <= buf.length) {
+    const len = buf.readUInt32BE(i);
+    const type = buf.toString("latin1", i + 4, i + 8);
+    const end = i + 12 + len;
+    if (end > buf.length) return null;
+    if (!PNG_DROP.has(type)) parts.push(buf.subarray(i, end));
+    i = end;
+    if (type === "IEND") return Buffer.concat(parts);
+  }
+  return null;
+}
+
+/**
+ * 휴대전화 사진의 위치(GPS)·기기·시각 같은 덧붙임 정보를 지운 사본. 가족(보기만 허락받은 사람 포함)도 원본 이미지를 받으므로
+ * 서류에 필요 없는 정보는 처음부터 보관하지 않는다.
+ * 그림이 돌아가 있다는 표시(EXIF orientation)가 있으면 그림을 바로 세워 다시 만든다(그 표시도 EXIF 안에 있어 지우면 돌아간 채 보인다).
+ * 그 밖에는 JPEG·PNG 의 덧붙임 조각만 떼어 내어 그림 자료를 한 비트도 바꾸지 않는다 — 판독 결과가 원본과 같다.
+ */
+async function stripMetadata(image: Buffer, meta: Metadata): Promise<Buffer> {
+  const rotated = !!meta.orientation && meta.orientation !== 1;
+  if (!rotated && meta.format === "jpeg") { const out = stripJpeg(image); if (out) return out; }
+  if (!rotated && meta.format === "png") { const out = stripPng(image); if (out) return out; }
+  if (!rotated && !meta.exif && !meta.xmp && !meta.iptc && !meta.icc) return image;
+  // 다시 만든다: sharp 는 withMetadata 를 부르지 않으면 덧붙임 정보를 싣지 않는다
+  const s = sharp(image, { failOn: "none" }).rotate();
+  if (meta.format === "jpeg") return s.jpeg({ quality: 95 }).toBuffer();
+  if (meta.format === "png") return s.png().toBuffer();
+  if (meta.format === "webp") return s.webp({ quality: 95 }).toBuffer();
+  return s.toBuffer();
+}
 
 /**
  * 서류 이미지 한 장을 올린다. source: "photo" 종이를 찍은 사진 / "app" 병원 앱에서 받은 이미지.
@@ -371,17 +539,32 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
   if (opts.caseId && !wanted) throw new AppError("그 진료 건을 찾지 못했어요.", 404);
 
   let mime: string;
+  let meta: Metadata;
   try {
-    const meta = await sharp(image).metadata();
+    // 머리말만 읽는다 — 화소 수 한도는 아래에서 따로 묻는다 (sharp 의 기본 한도에 걸리면 '열 수 없어요'로 잘못 안내된다)
+    meta = await sharp(image, { limitInputPixels: false }).metadata();
     if (!meta.width || !meta.height || !meta.format) throw new Error("no image");
     mime = `image/${meta.format}`;
   } catch {
     throw new AppError("사진 파일을 열 수 없어요. 다시 찍어 올려 주세요.");
   }
+  if (Math.min(meta.width, meta.height) < MIN_IMAGE_SIDE) {
+    throw new AppError(`사진이 너무 작아요 (${meta.width}×${meta.height}). 서류 한 장이 화면에 꽉 차게, 글자가 또렷하게 다시 찍어 올려 주세요.`);
+  }
+  if (meta.width * meta.height > MAX_IMAGE_PIXELS) {
+    throw new AppError(`사진이 너무 커요 (${meta.width}×${meta.height}). 휴대전화로 찍은 보통 크기의 사진으로 올려 주세요.`);
+  }
 
+  // 같은 사진인지는 올린 그대로의 지문으로 가린다. 보관·판독은 위치(GPS)·기기 정보를 지운 사본으로 한다
   const sha = sha256Hex(image);
+  let kept: Buffer;
+  try {
+    kept = await stripMetadata(image, meta);
+  } catch {
+    throw new AppError("사진 파일을 열 수 없어요. 다시 찍어 올려 주세요.");
+  }
   const base = {
-    caseId: null, userId: subject.id, uploadedBy: ctx.me.id, source, image, mime, sha256: sha, confidence: 0,
+    caseId: null, userId: subject.id, uploadedBy: ctx.me.id, source, image: kept, mime, sha256: sha, confidence: 0,
     hospitalId: null, hospitalName: null, receiptNo: null, rxNo: null, chartNo: null, periodStart: null, periodEnd: null,
     claimId: null, transferSha256: null, readState: "done" as const, reviewFields: [] as FieldKey[],
   };
@@ -399,7 +582,7 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
 
   let parsed: ParsedDoc;
   try {
-    parsed = await readDocument(image);
+    parsed = await readDocument(kept);
   } catch (e) {
     // 읽다가 난 오류를 삼키지 않는다: 보관함에 실패로 남기고 사유를 돌려준다
     console.error("서류 판독 실패", e);
@@ -433,6 +616,14 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
 }
 
 // ───────────────────────── 사람이 고치기 ─────────────────────────
+
+const MONEY_LABEL: Record<string, string> = {
+  coveredSelf: "본인부담금", coveredInsurer: "공단부담금", fullSelf: "전액본인부담", noncovered: "비급여", totalAmount: "진료비 총액", patientTotal: "환자부담 총액",
+};
+const FIELD_LABEL: Partial<Record<FieldKey, string>> = {
+  ...MONEY_LABEL, hospitalName: "병원 이름", hospitalCode: "요양기관기호", bizNo: "사업자등록번호", receiptNo: "영수증 번호", patientName: "환자 이름",
+  chartNo: "환자등록번호", periodStart: "진료 시작일", periodEnd: "진료 종료일", dept: "진료과", kcd: "질병분류기호", diagnosis: "병명", rxNo: "처방전 교부번호",
+};
 
 /** 사람이 확인·수정한 값. 항목 키 → 새 값 (그대로 맞으면 넣지 않아도 된다). kind 는 외래·입원 구분이 불확실할 때 */
 export type Corrections = Partial<Record<FieldKey, string | number | null>> & { kind?: VisitKind };
@@ -545,12 +736,21 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     p.fields[key] = { ...f, confidence: 100, origin: "user" };
   }
   if (kind) changes.kind = [p.kind, kind];
+  // 확인하라고 묻지 않은(또렷하게 읽혀 검산까지 맞았던) 금액을 다르게 고쳤다 — 근거 없이 금액이 바뀌지 않게 한 번 더 묻는다
+  const asked = askedFields(doc);
+  const unasked = MONEY.filter((k) => k in changes && !asked.has(k));
   recheck(p, kind);
 
   const assessed = assessDoc({ ...p, lines: [] });
   const out = tx(() => {
     const others = docsOfUser(subject.id).filter((d) => d.id !== doc.id);
     const j = judge(subject, p.docType, p, assessed, others);
+    if (unasked.length && j.status !== "rejected") {
+      const what = unasked.map((k) => `${MONEY_LABEL[k]} ${won(Number(changes[k][0] ?? 0))} → ${won(Number(changes[k][1] ?? 0))}`).join(", ");
+      j.status = "review";
+      j.issues.unshift(`확인할 곳이 아니던 금액을 읽은 값과 다르게 고쳤어요 (${what}). 서류의 금액이 맞는지 한 번 더 확인해 주세요`);
+      for (const k of unasked) if (!j.reviewFields.includes(k)) j.reviewFields.push(k);
+    }
     // 사람이 고친 뒤에도 이름이 본인과 다르면 본인 서류가 아니다
     if (j.status !== "rejected" && normName(strField(p, "patientName")) && normName(strField(p, "patientName")) !== normName(subject.name)
       && "patientName" in fields) {
@@ -559,11 +759,40 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.reviewFields = [];
     }
     const placed = settle(subject, doc.id, p.docType, p, j, current, doc.caseId);
+    updateDoc(doc.id, { confirmedBy: ctx.me.id });
     audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}`);
+    // 가족이 고쳤으면 본인에게 알린다 (무엇을 바꿨는지와 함께)
+    if (ctx.me.id !== subject.id) {
+      const keys = Object.keys(changes).map((k) => (k === "kind" ? "진료 구분" : FIELD_LABEL[k as FieldKey] ?? k));
+      notify(
+        subject.id, "doc", `${ctx.me.name} 님이 서류의 읽은 값을 확인했어요`,
+        `${docName(doc)}${keys.length ? `에서 ${josa(keys.join(", "), "을/를")} 고쳤어요` : "에서 읽은 값이 맞다고 확인했어요"}. 서류 화면에서 볼 수 있어요.`,
+        placed.caseId ? `/gaps/${placed.caseId}` : "/gaps",
+      );
+    }
     return placed;
   });
   return resultOf(ctx, doc.id, out);
 }
+
+/** 확인 화면이 묻는 항목 — '확인 필요' 항목, 금액 검산이 틀렸으면 금액 전부, 읽지 못했거나 흐린 항목 (화면 DocCard 와 같은 규칙) */
+const MONEY_CHECK_IDS = ["sum_total", "sum_patient", "rows_sum", "row_split", "columns", "totals_row"];
+function askedFields(doc: DocRow): Set<FieldKey> {
+  const p = doc.parsed!;
+  const set = new Set<FieldKey>(doc.reviewFields);
+  if (p.checks.some((c) => !c.ok && MONEY_CHECK_IDS.includes(c.id))) for (const k of MONEY) if (p.fields[k]) set.add(k);
+  for (const [k, f] of Object.entries(p.fields) as [FieldKey, OcrField<string | number> | undefined][]) {
+    if (f && (f.value === null || f.confidence < SURE)) set.add(k);
+  }
+  return set;
+}
+
+/** 알림 등에 쓰는 서류 이름: '수성튼튼정형외과의원 2024-01-12 진료의 진료비 계산서·영수증' (조사는 josa 로 붙인다) */
+const docName = (d: DocRow) => {
+  const label = d.docType === "unknown" ? "알 수 없는 서류" : DOC_LABEL[d.docType];
+  const where = [d.hospitalName, d.periodStart].filter(Boolean).join(" ");
+  return where ? `${where} 진료의 ${label}` : label;
+};
 
 /** 올린 서류를 지운다(쓰지 않음으로 돌린다). 보낸 청구의 서류와 청구서에 담긴 진료의 서류는 지울 수 없다 */
 export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView | null } {
@@ -575,13 +804,27 @@ export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView |
   if (doc.claimId || doc.source === "s24" || (c && (c.stage === "drafted" || c.stage === "claimed"))) {
     throw new AppError("청구서에 담긴 진료의 서류는 지울 수 없어요.", 409);
   }
+  const helper = ctx.me.id !== subject.id;
+  let gone = false;
   tx(() => {
-    updateDoc(doc.id, { status: "rejected", issues: ["사용자가 지운 서류예요"], reviewFields: [] });
-    if (c) applyDocs(c, docsOfUser(subject.id));
+    // 누가 지웠는지 남긴다 — 가족이 지운 서류를 본인이 직접 지운 것처럼 보이지 않게
+    updateDoc(doc.id, { status: "rejected", issues: [helper ? `${ctx.me.name} 님이 지운 서류예요` : "본인이 지운 서류예요"], reviewFields: [] });
+    if (c) {
+      dropEmptyUploadCases(subject, new Set([c.id]));
+      gone = !getCase(c.id, subject.id);
+      if (!gone) applyDocs(c, docsOfUser(subject.id));
+    }
     refreshStages(subject);
-    audit(ctx.me.id, subject.id, "doc.remove", `${doc.id} ${doc.docType}`);
+    audit(ctx.me.id, subject.id, "doc.remove", `${doc.id} ${doc.docType}${gone ? ` case=${c!.id} removed` : ""}`);
+    if (helper) {
+      notify(
+        subject.id, "doc", `${ctx.me.name} 님이 서류를 지웠어요`,
+        `${josa(docName(doc), "을/를")} 지웠어요. 필요하면 다시 올릴 수 있어요.`,
+        c && !gone ? `/gaps/${c.id}` : "/gaps",
+      );
+    }
   });
-  return { ok: true, case: c ? caseView(ctx, c.id) : null };
+  return { ok: true, case: c && !gone ? caseView(ctx, c.id) : null };
 }
 
 /** 서류 한 장의 자세한 판독 결과 (확인 화면용). 지금 보고 있는 사람의 서류가 아니면 404 */
@@ -595,6 +838,8 @@ export function docDetail(ctx: Ctx, docId: string): DocDetail {
 export function docImage(ctx: Ctx, docId: string): { image: Buffer; mime: string } {
   const img = getDocImage(String(docId ?? ""), ctx.subject.id);
   if (!img) throw new AppError("그 서류를 찾지 못했어요.", 404);
+  // 다른 분의 서류로 거부한 사진은 보관하지 않는다 (settle 참고)
+  if (!img.image.length) throw new AppError("다른 분의 서류라 사진을 보관하지 않았어요.", 404);
   return img;
 }
 
@@ -617,7 +862,7 @@ function demoImage(subject: User, c: CaseRow, docType: DocType): { png: Buffer; 
   const visit = visitOfCase(subject, c);
   if (!visit) throw new AppError("병원 기록에서 이 진료를 찾지 못했어요.", 404);
   const model = buildDoc(visit.id, docType);
-  if (!model) throw new AppError(`이 진료에서는 ${DOC_LABEL[docType] ?? "그 서류"}를 뗄 수 없어요.`);
+  if (!model) throw new AppError(`이 진료에서는 ${josa(DOC_LABEL[docType] ?? "그 서류", "을/를")} 뗄 수 없어요.`);
   return { png: renderDoc(model), visit };
 }
 
@@ -625,6 +870,16 @@ function ownCase(ctx: Ctx, caseId: string): CaseRow {
   const c = getCase(String(caseId ?? ""), ctx.subject.id);
   if (!c) throw new AppError("그 진료 건을 찾지 못했어요.", 404);
   return c;
+}
+
+/**
+ * [시연 편의] 이 건의 병원 기록에서 뗄 수 있는 서류 종류 — 화면이 '병원 앱에서 받기'·'사진 찍기' 단추를 서류마다 보여 줄 때 쓴다.
+ * 병원 기록에서 진료를 찾지 못하면 빈 배열. 남의 건이면 404
+ */
+export function demoDocTypes(ctx: Ctx, caseId: string): DocType[] {
+  const c = ownCase(ctx, caseId);
+  const visit = visitOfCase(ctx.subject, c);
+  return visit ? docTypesOf(visit.id) : [];
 }
 
 const asLevel = (level: unknown): 0 | 1 | 2 | 3 => (level === 0 || level === 1 || level === 2 || level === 3 ? level : 1);
@@ -697,7 +952,7 @@ export async function demoPhotoOfVisit(ctx: Ctx, visitId: string, docType: DocTy
   const visit = visitsOfPatient(ctx.subject).find((v) => v.id === String(visitId ?? ""));
   if (!visit) throw new AppError("병원 기록에서 그 진료를 찾지 못했어요.", 404);
   const model = buildDoc(visit.id, docType);
-  if (!model) throw new AppError(`이 진료에서는 ${DOC_LABEL[docType] ?? "그 서류"}를 뗄 수 없어요.`);
+  if (!model) throw new AppError(`이 진료에서는 ${josa(DOC_LABEL[docType] ?? "그 서류", "을/를")} 뗄 수 없어요.`);
   const photo = await simulatePhoto(renderDoc(model), asLevel(level), hashSeed(`${visit.id}:${docType}`));
   return uploadDoc(ctx, photo, "photo");
 }

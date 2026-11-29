@@ -380,7 +380,9 @@ describe("matchCase — 서류에 맞는 건 찾기", () => {
 });
 
 describe("서류끼리 맞춰 보기", () => {
-  it("같은 진료의 서류인데 질병분류기호가 다르면 나중 서류를 확인 필요로 돌린다 (잘못 읽은 값이 조용히 쓰이지 않게)", () => {
+  // v3 검토 ocr-2: 예전 기대('먼저 온 서류의 값을 쓰고 나중 서류만 확인 필요')는 먼저 온 서류가 맞다고 가정했다.
+  // 먼저 올린 통원확인서가 틀리게 읽혔으면 맞는 처방전만 갇히고 틀린 값이 건에 남았다. 이제는 둘 다 확인 필요로 돌리고 건의 값을 비운다
+  it("같은 진료의 서류인데 질병분류기호가 다르면 두 서류를 모두 확인 필요로 돌린다 (잘못 읽은 값이 조용히 쓰이지 않게)", () => {
     findGaps(self("u_kim"));
     const k1 = casesOf("u_kim").find((c) => c.hospitalName === "수성튼튼정형외과의원" && c.date === "2024-01-12")!;
     const doc = (docType: "prescription" | "visit_cert", kcd: string, sha: string) => insertDoc({
@@ -402,17 +404,19 @@ describe("서류끼리 맞춰 보기", () => {
     refreshStages(kim());
 
     const v = caseView(self("u_kim"), k1.id);
-    // 먼저 온 서류의 값을 쓰고, 건은 사람이 확인할 때까지 '확인 필요'
-    expect(v).toMatchObject({ stage: "review", nextAction: "review", kcd: "M17.9" });
-    expect(docDetail(self("u_kim"), rx.id).status).toBe("ok");
-    const flagged = docDetail(self("u_kim"), cert.id);
-    expect(flagged).toMatchObject({ status: "review", reviewFields: ["kcd"] });
-    expect(flagged.issues[0]).toContain("M17.9 / I41.79");
+    // 어느 쪽이 맞는지 모르니 건의 값은 비우고, 건은 사람이 확인할 때까지 '확인 필요'
+    expect(v).toMatchObject({ stage: "review", nextAction: "review", kcd: null });
+    for (const d of [rx, cert]) {
+      const flagged = docDetail(self("u_kim"), d.id);
+      expect(flagged).toMatchObject({ status: "review", reviewFields: ["kcd"] });
+      expect(flagged.issues[0]).toContain("M17.9 / I41.79");
+    }
 
-    // 사람이 맞는 값으로 고치면 풀린다
+    // 사람이 한쪽을 맞는 값으로 고치면 그 값이 기준이 되고, 같은 값의 서류는 다시 통과로 돌아온다
     const fixed = confirmDoc(self("u_kim"), cert.id, { kcd: "M17.9" });
     expect(fixed.doc).toMatchObject({ status: "ok", issues: [] });
     expect(fixed.case).toMatchObject({ stage: "found", kcd: "M17.9" });
+    expect(docDetail(self("u_kim"), rx.id)).toMatchObject({ status: "ok", issues: [], reviewFields: [] });
   });
 });
 

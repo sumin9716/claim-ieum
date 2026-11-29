@@ -3,15 +3,17 @@
  * 여기서는 읽기만 한다. 실손24 조회처럼 이력이 남는 호출은 하지 않는다.
  */
 import { AppError, getUser, type Ctx } from "../core";
-import { won } from "../format";
+import { all, demoNow, run } from "../db";
+import { fixJosa, koDate, won } from "../format";
 import { getHospital } from "../hospital";
 import {
-  daysLeft as daysLeftOf, deadlineOf, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore,
+  daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore,
   type DocRequirement, type PremiumNotice, type Risk,
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
-import { docNeeds, isClaimable, isDead, isOpen, loadBoard, zeroText, type Board } from "./board";
+import { docNeeds, isClaimable, isDead, isOpen, loadBoard, zeroText, type Board, type DocNeeds } from "./board";
+import { UNREACHABLE_TABLE } from "./schema";
 import type { CaseRow, DocRow, ExcludedWhy } from "./store";
 
 /**
@@ -86,6 +88,40 @@ const BLOCK_TEXT: Record<S24Block, string> = {
 };
 export const blockText = (b: S24Block) => BLOCK_TEXT[b];
 
+/** 실손24 로 보낼 수 없는 지금의 사유를 '올린 사진으로 낸다'는 말과 함께 (s24 건을 사진으로 돌릴 때) */
+const VIA_PHOTO_TEXT: Record<S24Block, string> = {
+  NOT_LINKED: "병원이 실손24에 연결돼 있지 않아서",
+  LINK_IN_PROGRESS: "병원이 실손24 연결을 다시 준비하고 있어서",
+  BEFORE_LAUNCH: "실손24 전산 청구가 시작되기 전의 진료라서",
+  BEFORE_LINK: "병원이 실손24에 연결되기 전의 진료라서",
+  HOSPITAL_OFFLINE: "지금은 병원이 응답하지 않아서",
+};
+
+/**
+ * 실손24 경로 건을 지금 실손24 로 보낼 수 없을 때(병원 연계가 풀림·준비 중·응답 없음)의 판단.
+ * 찾을 때는 보낼 수 있었어도 그 뒤에 병원 사정이 바뀔 수 있다. 그때는 종이 경로와 같은 서류 요건(paperNeeds)을
+ * 올린 사진으로 채우면 사진으로 낸다 (v3 검토 flow-3·flow-4 — 전에는 경로가 s24 로 남아 영원히 보낼 수 없었다).
+ *   permanent: 병원이 다시 응답하기를 기다려도 풀리지 않는 사유 (응답 없음만 아니다)
+ *   paperReady: 올린 서류만으로 요건이 채워졌다 — 보낼 때 종이 경로로 바꿔 낸다
+ * 실손24 로 보낼 수 있으면(또는 종이 경로 건이면) null.
+ */
+export interface S24Fallback {
+  block: S24Block;
+  permanent: boolean;
+  paperNeeds: DocNeeds;
+  paperReady: boolean;
+}
+export function s24Fallback(
+  c: CaseRow, cases: readonly CaseRow[], docs: readonly DocRow[], together?: ReadonlySet<string>,
+): S24Fallback | null {
+  if (c.route !== "s24") return null;
+  const h = c.hospitalId ? getHospital(c.hospitalId) : undefined;
+  const block: S24Block | null = h ? blockReason(h, c.date) : "NOT_LINKED";
+  if (!block) return null;
+  const paperNeeds = docNeeds({ ...c, route: "paper" }, cases, docs, together);
+  return { block, permanent: block !== "HOSPITAL_OFFLINE", paperNeeds, paperReady: paperNeeds.missing.length === 0 };
+}
+
 const labels = (list: readonly DocRequirement[]) => [...new Set(list.map((r) => r.label))].join(", ");
 
 /** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "8,000원~12,000원" */
@@ -93,7 +129,23 @@ export function rangeText(low: number, high: number): string {
   return low === high ? `약 ${won(low)}` : `${won(low)}~${won(high)}`;
 }
 
-function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirement[], est: Estimate, s24Now: S24Block | null): string {
+interface ExplainExtra {
+  fb: S24Fallback | null;
+  deadline: string;
+  expired: boolean;
+  /** 서류로 확정해 보니 받을 보험금이 0 이다 (그 사유) */
+  nothing: SkipReason | null;
+}
+
+function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirement[], est: Estimate, s24Now: S24Block | null, x: ExplainExtra): string {
+  const { fb } = x;
+  if (x.nothing) {
+    // 단계는 '확인 필요'여도 이미 금액이 0 으로 확정됐다 — 서류를 더 달라고 하지 않는다 (v3 검토 ux-4)
+    const why = x.nothing === "excluded_item" && c.excludedWhy.length
+      ? `보상하지 않는 항목(${c.excludedWhy.map((e) => e.label).join(", ")})이라 받을 보험금이 없어요. 치료 목적이었다면 보험사에 확인해 보세요.`
+      : zeroText(x.nothing);
+    return c.stage === "review" ? `${why} 읽은 값이 틀렸다면 서류에서 고쳐 주세요.` : why;
+  }
   switch (c.stage) {
     case "skipped": {
       const why = c.skipReason ?? "below_deductible";
@@ -103,17 +155,29 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
       return zeroText(why);
     }
     case "claimed": return "청구를 보냈어요. 진행 상황은 '청구 내역'에서 볼 수 있어요.";
-    case "drafted": return "청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.";
+    case "drafted":
+      // 기한이 지나면 보내기가 막힌다 (v3 검토 flow-5·flow-6)
+      if (x.expired) return `청구 기한(${koDate(x.deadline)})이 지나 이 청구서는 보낼 수 없어요. 청구서를 지워 주세요. 사정이 있으면 우체국 창구에 물어보세요.`;
+      if (fb?.paperReady) return `청구서가 준비됐어요. ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 보내요. 본인이 '보내기'를 누르면 접수돼요.`;
+      if (fb?.permanent) return `${BLOCK_TEXT[fb.block]} 청구서를 지우고 이 진료에 ${labels(fb.paperNeeds.missing)} 사진을 올린 뒤 다시 만들어 주세요.`;
+      return "청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.";
     case "review": return "올린 서류에 확인할 곳이 있어요. 읽은 값이 맞는지 봐 주세요.";
     case "reading": return "서류를 읽고 있어요. 잠시만 기다려 주세요.";
     case "ready":
+      if (fb?.paperReady) {
+        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
+      }
+      if (fb && action === "need_docs") {
+        return `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
+      }
       return action === "need_docs"
         ? `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
         : `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. 청구서를 만들어 보내면 돼요.`;
     default:
       if (c.route === "s24") {
-        if (s24Now === "HOSPITAL_OFFLINE") return "지금은 병원이 응답하지 않아요. 병원 운영시간에 다시 보내 주세요.";
-        if (s24Now) return BLOCK_TEXT[s24Now];
+        if (s24Now && fb?.paperReady) return `${VIA_PHOTO_TEXT[s24Now]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
+        if (s24Now === "HOSPITAL_OFFLINE") return "지금은 병원이 응답하지 않아요. 병원 운영시간에 다시 보내 주세요. 급하면 병원에서 서류를 받아 사진으로 올려도 돼요.";
+        if (s24Now) return missing.length ? `${BLOCK_TEXT[s24Now]} 필요한 서류: ${labels(missing)}.` : BLOCK_TEXT[s24Now];
         return action === "need_docs"
           ? `영수증은 병원이 바로 보내 주지만, ${labels(missing)}은(는) 병원에서 받아 사진으로 올려야 해요.`
           : "병원이 서류를 바로 보내 줄 수 있어요. 청구서를 만들어 보내기만 하면 돼요.";
@@ -136,7 +200,8 @@ export const caseDocView = docView;
 
 /** 최근 1년 동안 청구이음으로 보낸 청구의 비급여 보험금 누계 (4세대 차등제 안내용) */
 function noncoveredReceived(b: Board): number {
-  const since = new Date(Date.now() - 365 * 86400000).toISOString();
+  // 보낸 때(sentAt)가 시연 시계로 적히므로 같은 시계로 1년을 센다
+  const since = new Date(demoNow().getTime() - 365 * 86400000).toISOString();
   const recent = new Set(b.claims.filter((cl) => cl.state === "sent" && (cl.sentAt ?? "") >= since).flatMap((cl) => cl.caseIds));
   let sum = 0;
   for (const c of b.cases) if (recent.has(c.id)) sum += b.est.get(c.id)?.noncoveredPay ?? 0;
@@ -154,18 +219,28 @@ export function premiumNotice(b: Board, caseIds: readonly string[]): PremiumNoti
 
 export function buildCaseView(b: Board, c: CaseRow): CaseView {
   const e = b.est.get(c.id)!;
-  const needs = docNeeds(c, b.cases, b.docs);
   const deadline = deadlineOf(c);
   const left = daysLeftOf(deadline, b.today);
+  const expired = isExpired(deadline, b.today);
   const hospital = c.hospitalId ? getHospital(c.hospitalId) : undefined;
   const s24Now = c.route === "s24" && hospital ? blockReason(hospital, c.date) : c.route === "s24" ? "NOT_LINKED" : null;
-  const open = isClaimable(c);
+  // 서류로 확정한 금액이 0 인데 다른 서류가 '확인 필요'라 단계가 남은 건: 청구 대상으로 세지 않고, 서류를 더 달라고 하지 않는다 (v3 검토 ux-4)
+  const nothing: SkipReason | null = isClaimable(c) && c.confirmed && e.estimate.exact && e.estimate.amount <= 0
+    ? e.zeroReason ?? "below_deductible" : null;
+  const open = isClaimable(c) && !nothing;
+  const live = open || c.stage === "drafted";
+  // 실손24 로 지금 보낼 수 없는 s24 건은 종이 경로의 서류 요건을 본다 (응답 없음은 잠깐일 수 있어, 사진이 다 있을 때만)
+  const fb = live ? s24Fallback(c, b.cases, b.docs) : null;
+  const needs = fb && (fb.permanent || fb.paperReady) ? fb.paperNeeds : docNeeds(c, b.cases, b.docs);
 
   let nextAction: NextAction = "none";
-  if (c.stage === "drafted") nextAction = "send";
+  if (nothing) nextAction = "none";
+  else if (c.stage === "drafted") nextAction = expired ? "none" : fb?.permanent && !fb.paperReady ? "need_docs" : "send";
   else if (c.stage === "review") nextAction = "review";
   else if (c.stage === "ready") nextAction = needs.missing.length ? "need_docs" : "send";
-  else if (c.stage === "found") nextAction = c.route === "s24" && !needs.missing.length ? "send" : "need_docs";
+  else if (c.stage === "found") {
+    nextAction = c.route === "s24" && !needs.missing.length && !(fb?.permanent) ? "send" : fb?.paperReady ? "send" : "need_docs";
+  }
 
   const policy = b.policies.find((p) => p.id === e.policyId);
   const risk = riskScore({
@@ -176,15 +251,19 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
   const { cardPaymentId: _card, s24DocTypes, rxNo: _rx, receiptNo: _receipt, ...rest } = c;
   return {
     ...rest,
+    // 금액이 0 으로 확정된 건은 화면에서 '청구 대상이 아닌 진료'로 보인다 (저장된 단계는 확인할 서류가 남아 'review' 일 수 있다)
+    ...(nothing ? { stage: "skipped" as const, skipReason: nothing } : {}),
     estimate: e.estimate,
-    zeroReason: e.zeroReason,
-    deadline, daysLeft: left, urgent: open && isUrgent(deadline, b.today),
+    zeroReason: nothing ?? e.zeroReason,
+    // 청구서에 담겼어도 본인이 보내기 전까지는 기한이 흐른다 — 가족이 준비해 두고 보내지 않은 청구서도 임박을 알린다 (v3 검토 flow-5)
+    deadline, daysLeft: left, urgent: live && isUrgent(deadline, b.today),
     risk,
-    required: needs.required, missing: open || c.stage === "drafted" ? needs.missing : [], docNotes: needs.notes,
+    required: needs.required, missing: live ? needs.missing : [], docNotes: needs.notes,
     s24DocTypes: c.route === "s24" ? s24DocTypes ?? [] : [],
     docs: b.docs.filter((d) => d.caseId === c.id).map(docView),
     nextAction,
-    explain: explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null),
+    // 조사는 받침에 맞게 서버에서 끝낸다 — 알림·도우미가 이 문장을 그대로 옮긴다
+    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, deadline, expired, nothing })),
     groupMates: c.groupKey ? b.cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m)).map((m) => m.id) : [],
     open,
     hospital: hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null,
@@ -234,9 +313,14 @@ export interface Summary {
   high: number;
   /** 모든 건의 금액이 서류로 확정됐는가 */
   exact: boolean;
-  /** 기한이 90일 이하로 남은 건 수와 가장 가까운 기한 */
+  /**
+   * 기한이 90일 이하로 남은 건 수와 가장 가까운 기한 — 청구 대상 건과, 청구서에 담겨 본인의 보내기를 기다리는 건을 함께 센다
+   * (가족이 준비해 두고 아직 보내지 않은 청구서의 기한도 흐르기 때문 — v3 검토 flow-5)
+   */
   urgent: number;
   nearestDeadline: string | null;
+  /** urgent 가운데 청구서에 담겨 보내기를 기다리는 건 수 */
+  urgentDrafted: number;
   /** 바로 청구서를 만들 수 있는 건 / 서류가 더 필요한 건 / 읽은 값을 확인해야 하는 건 */
   sendable: number;
   needDocs: number;
@@ -249,11 +333,23 @@ export interface Summary {
   /** 보낸 건 수와 청구 대상이 아닌 건 수 */
   claimed: number;
   skipped: number;
+  /** 지난번 찾기에서 진료내역을 조회하지 못한 병원 (운영시간 외·점검 중). 그 병원의 진료는 빠졌을 수 있다 */
+  unreachable: Unreachable[];
+}
+
+export interface Unreachable {
+  hospitalId: string;
+  hospitalName: string;
+  reason: S24Block;
+  message: string;
+  /** 조회하지 못한 때 (찾기를 누른 때) */
+  at: string;
 }
 
 export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)): Summary {
   const open = views.filter((v) => v.open);
-  const urgent = open.filter((v) => v.urgent);
+  const waiting = views.filter((v) => v.stage === "drafted");
+  const urgent = [...open, ...waiting].filter((v) => v.urgent);
   return {
     userId: b.user.id,
     linked: b.user.linked === 1,
@@ -263,7 +359,8 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     high: open.reduce((s, v) => s + v.estimate.high, 0),
     exact: open.every((v) => v.estimate.exact),
     urgent: urgent.length,
-    nearestDeadline: open.length ? open.map((v) => v.deadline).sort()[0] : null,
+    nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0).map((v) => v.deadline).sort()[0] ?? null,
+    urgentDrafted: urgent.filter((v) => v.stage === "drafted").length,
     sendable: open.filter((v) => v.nextAction === "send").length,
     needDocs: open.filter((v) => v.nextAction === "need_docs").length,
     review: open.filter((v) => v.nextAction === "review").length,
@@ -272,7 +369,33 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     drafts: b.claims.filter((c) => c.state === "draft").length,
     claimed: views.filter((v) => v.stage === "claimed").length,
     skipped: views.filter((v) => v.stage === "skipped").length,
+    unreachable: unreachableOf(b.user.id),
   };
+}
+
+// ───────────────────────── 조회하지 못한 병원 (찾기 결과) ─────────────────────────
+
+/**
+ * 찾기에서 진료내역을 조회하지 못한 병원을 사람마다 남겨 둔다 — 찾기를 마친 뒤에도 첫 화면이
+ * '이 병원의 진료는 빠졌을 수 있어요'를 알릴 수 있게. 새로 찾을 때마다 갈아 끼운다.
+ * 테이블은 쓰기 전에 만든다(이미 만들어진 시연 DB 에도 붙도록). 시연 초기화 때는 schema.ts 의 seed 가 비운다.
+ */
+const ensureUnreachable = () => run(UNREACHABLE_TABLE);
+
+export function saveUnreachable(userId: string, list: readonly Omit<Unreachable, "at">[], at: string): void {
+  ensureUnreachable();
+  run("DELETE FROM ci_unreachable WHERE userId = ?", userId);
+  for (const u of list) {
+    run(
+      "INSERT OR REPLACE INTO ci_unreachable (userId,hospitalId,hospitalName,reason,message,at) VALUES (?,?,?,?,?,?)",
+      userId, u.hospitalId, u.hospitalName, u.reason, u.message, at,
+    );
+  }
+}
+
+export function unreachableOf(userId: string): Unreachable[] {
+  ensureUnreachable();
+  return all<Unreachable>("SELECT hospitalId, hospitalName, reason, message, at FROM ci_unreachable WHERE userId = ? ORDER BY hospitalName, hospitalId", userId);
 }
 
 /** 가족 화면·첫 화면용 요약: 건수 · 금액 범위 · 임박 건수 · 보내기를 기다리는 청구서 수 */
@@ -281,10 +404,17 @@ export function summaryFor(userId: string): Summary | null {
   return user ? summaryOfBoard(loadBoard(user)) : null;
 }
 
+/** 기한 임박 덧말: 청구 대상 가운데 몇 건, 보내기를 기다리는 청구서에 몇 건 */
+export function urgentText(s: Pick<Summary, "urgent"> & Partial<Pick<Summary, "urgentDrafted">>): string {
+  const drafted = s.urgentDrafted ?? 0;
+  const open = s.urgent - drafted;
+  return (open > 0 ? ` 그중 ${open}건은 청구 기한이 석 달도 남지 않았어요.` : "")
+    + (drafted > 0 ? ` 보내기를 기다리는 청구서에도 기한이 석 달도 남지 않은 진료가 ${drafted}건 있어요.` : "");
+}
+
 /** 요약을 한 문장으로 (알림·도우미가 쓴다) */
-export function summaryText(s: Pick<Summary, "open" | "low" | "high" | "urgent">, who?: User): string {
-  if (!s.open) return "지금은 받지 못한 보험금이 없어요.";
+export function summaryText(s: Pick<Summary, "open" | "low" | "high" | "urgent"> & Partial<Pick<Summary, "urgentDrafted">>, who?: User): string {
+  if (!s.open) return (s.urgentDrafted ?? 0) > 0 ? `새로 청구할 진료는 없어요.${urgentText(s)}` : "지금은 받지 못한 보험금이 없어요.";
   const head = who ? `${who.name} 님이 ` : "";
-  const urgent = s.urgent ? ` 그중 ${s.urgent}건은 청구 기한이 석 달도 남지 않았어요.` : "";
-  return `${head}청구할 수 있는 진료가 ${s.open}건, 모두 받으면 ${rangeText(s.low, s.high)}이에요.${urgent}`;
+  return `${head}청구할 수 있는 진료가 ${s.open}건, 모두 받으면 ${rangeText(s.low, s.high)}이에요.${urgentText(s)}`;
 }

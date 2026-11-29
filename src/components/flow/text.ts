@@ -64,3 +64,46 @@ export function easyLine(label: string): string {
     .replace(/ ?(공제|자기부담)(?= \()/, " — 내가 내는 몫")
     .replace("보상 제외로 본 항목", "보험금이 나오지 않는 항목");
 }
+
+/** 그 사람의 자료를 보여 주는 화면 — 가족이 어르신 화면에 들어가 있으면 '그분의' 자료로 열린다 */
+const SUBJECT_PATHS = ["/home", "/gaps", "/claims", "/claim", "/upload"];
+export const isSubjectPath = (href: string) =>
+  SUBJECT_PATHS.some((p) => href === p || href.startsWith(`${p}/`) || href.startsWith(`${p}?`) || href.startsWith(`${p}#`));
+
+/** 감사 기록(core.auditOf)의 일을 어르신이 읽을 말로. 여기 없는 일(시스템 작업 등)은 '가족이 한 일'에 보이지 않는다 */
+const AUDIT_TEXT: Record<string, string> = {
+  "acting.start": "내 화면에 들어와 봤어요",
+  "gaps.find": "놓친 보험금 찾기를 눌렀어요",
+  "doc.upload": "서류 사진을 올렸어요",
+  "doc.confirm": "서류에서 읽은 값을 확인했어요",
+  "doc.remove": "올린 서류를 지웠어요",
+  "claim.draft": "청구서를 준비했어요",
+  "claim.discard": "준비한 청구서를 지웠어요",
+  "claim.remove": "청구서에서 진료를 뺐어요",
+  "delegation.request": "가족 연결을 요청했어요",
+  "delegation.revoke": "가족 연결을 끊었어요",
+};
+
+export interface FamilyAct { at: string; who: string; what: string }
+
+/**
+ * 가족 화면의 '가족이 한 일': 그 사람(어르신)의 감사 기록에서 본인이 아닌 사람이 한 일만 골라 쉬운 말로 바꾼다.
+ * 서류는 기록에 적힌 종류(두 번째 낱말)로 '영수증 사진을 올렸어요'처럼 말한다. 내부 번호는 보여 주지 않는다.
+ */
+export function familyActs(entries: readonly { at: string; actorId: string; actorName: string; action: string; detail: string }[], ownerId: string): FamilyAct[] {
+  return entries
+    .filter((e) => e.actorId !== ownerId && e.actorId !== "system" && AUDIT_TEXT[e.action])
+    .map((e) => {
+      let what = AUDIT_TEXT[e.action];
+      if (e.action.startsWith("doc.")) {
+        const type = e.detail.split(" ")[1] as DocType | "unknown" | undefined;
+        const name = type && type in EASY_DOC ? EASY_DOC[type] : null;
+        if (name && name !== EASY_DOC.unknown) {
+          what = e.action === "doc.upload" ? `${name} 사진을 올렸어요`
+            : e.action === "doc.confirm" ? `${name}에서 읽은 값을 확인했어요` : `올린 ${name}${josa(name, "을", "를")} 지웠어요`;
+        }
+        if (e.action === "doc.upload" && / rejected/.test(e.detail)) what += " (쓸 수 없는 서류였어요)";
+      }
+      return { at: e.at, who: e.actorName, what };
+    });
+}

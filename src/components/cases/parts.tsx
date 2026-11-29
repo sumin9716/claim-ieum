@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { won } from "@/lib/format";
 import type { Estimate } from "@/lib/types";
+import { easyLine } from "../flow/text";
 import { ddayLabel, ddayWords, estimateText, selfShareText, type RouteInfo } from "./text";
 
 /** 기한 표시. 임박은 색과 함께 시계 그림·글자로도 알린다 */
@@ -61,7 +62,8 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
           <tbody>
             {estimate.lines.map((l, i) => (
               <tr key={`${l.label}-${i}`} className={i === last ? "total" : undefined}>
-                <th scope="row">{l.label}</th>
+                {/* 청구 진행 화면(CalcLines)과 같은 쉬운 말로 — '공제'·'급여' 같은 약관 말 대신 */}
+                <th scope="row">{easyLine(l.label)}</th>
                 {/* 마지막 줄(예상 보험금)은 범위일 수 있다 */}
                 <td>{i === last && !estimate.exact ? estimateText(estimate) : l.amount < 0 ? `−${won(-l.amount)}` : won(l.amount)}</td>
               </tr>

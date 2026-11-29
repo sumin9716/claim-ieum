@@ -9,8 +9,8 @@
  */
 import type { DocType, FieldKey, OcrCheck, OcrField, ParsedRow, VisitKind } from "../types";
 import {
-  confirm, emptyField, findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, pick, pickByReread, pickMoney, toField,
-  type Ctx, type Found, type MoneyRead, type Where,
+  confirm, crossCheck, emptyField, variantCheck, findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, pick, pickByReread, pickMoney, toField,
+  type ConfirmOpts, type Ctx, type Found, type MoneyRead, type Where,
 } from "./fields";
 import { cxOf, cyOf, wordsOf, type Cell } from "./layout";
 import { DEPTS, hangul, snap, type LabelKey } from "./lexicon";
@@ -18,7 +18,7 @@ import { parseBizNo, parseDigits, parseName, parsePeriod, parseReceiptNo } from 
 import type { WordEx } from "./engine";
 import type { Gray } from "./preprocess";
 import { areaOf, bandOf, findColumns, inferColumns } from "./table";
-import { MONEY_KEYS, verifyMoney, type MoneyIn, type MoneyKey } from "./verify";
+import { MONEY_KEYS, MONEY_LABEL, verifyMoney, won, type MoneyIn, type MoneyKey } from "./verify";
 
 export interface Draft {
   kind: VisitKind | null;
@@ -30,9 +30,13 @@ export interface Draft {
 
 export const newDraft = (): Draft => ({ kind: null, fields: {}, rows: [], drugs: [], checks: [] });
 
-/** 기관 이름: 한글·영문·숫자로 된 한 줄. 띄어쓰기는 OCR 이 멋대로 넣으므로 없앤다 */
+/**
+ * 기관 이름: 한글·영문·숫자로 된 한 줄. 띄어쓰기는 OCR 이 멋대로 넣으므로 없앤다.
+ * 앞에 붙어 온 라벨 조각과 쌍점은 뗀다 — "요양기관 명칭: ○○의원" 의 라벨 일부가 값에 남아 "정:평리비뇨의학과의원",
+ * "명칭:수성튼튼정형외과의원" 처럼 읽힌 일이 있었다. 기관 이름 안에 쌍점은 없으므로, 앞쪽 여섯 글자 안의 쌍점까지를 라벨로 본다.
+ */
 export function parseOrgName(text: string): string | null {
-  const t = text.replace(/\s+/g, "").replace(/^[:：\-.,]+/, "").replace(/(대표자|전화번호|사업자).*$/, "");
+  const t = text.replace(/\s+/g, "").replace(/^[^:：]{0,6}[:：]/, "").replace(/^[:：;\-.,·]+/, "").replace(/(대표자|전화번호|사업자).*$/, "");
   return hangul(t).length >= 2 && t.length <= 30 ? t : null;
 }
 
@@ -45,13 +49,31 @@ export function parseDept(text: string): string | null {
 
 /** 번호·이름·날짜처럼 검산식이 없는 값: 라벨로 찾고, 같은 칸을 한 번 더 읽어 확인한다 */
 export async function idField<T extends string | number>(
-  ctx: Ctx, keys: readonly LabelKey[], parse: (t: string) => T | null, order: readonly Where[],
+  ctx: Ctx, keys: readonly LabelKey[], parse: (t: string) => T | null, order: readonly Where[], opts: ConfirmOpts = {},
 ): Promise<OcrField<T>> {
   const f = pick(ctx, keys, parse, order);
-  if (!f) return toField(await pickByReread(ctx, keys, parse, order));
-  const c = await confirm(ctx, f, parse);
+  if (!f) {
+    const again = await pickByReread(ctx, keys, parse, order);
+    // 처음 읽기가 틀렸던 칸이다. 다른 전처리·다른 모델로도 읽어 다른 값이 나오면 믿지 않는다
+    if (again && opts.variants && again.confidence >= 60) {
+      const v = await variantCheck(ctx, again.cell.ink, again.value, parse);
+      if (v.result === "other") again.confidence = Math.min(again.confidence, 55);
+    }
+    if (again && opts.cross && again.confidence >= 60) {
+      const x = await crossCheck(ctx, again.cell, again.value, parse, (a, b) => a === b, opts.cross);
+      if (x.result === "other" || (x.result === "none" && opts.needCross)) again.confidence = Math.min(again.confidence, 55);
+    }
+    return toField(again);
+  }
+  const c = await confirm(ctx, f, parse, undefined, opts);
   return { ...toField(f), value: c.value, confidence: c.confidence };
 }
+
+/**
+ * 이름 칸(환자 성명·기관 이름)의 확인: 값 자리를 다른 전처리로 더 읽어 견준다.
+ * (kor 단독 모델로 다시 읽는 것도 해 봤지만, 한글만 있는 줄에서는 kor+eng 와 결과가 한 글자도 다르지 않아 확인이 되지 않았다)
+ */
+export const NAME_CHECK: ConfirmOpts = { variants: true };
 
 /** 기간(시작·종료)을 두 항목으로 */
 export async function periodFields(
@@ -200,6 +222,7 @@ export async function readTotalsRow(ctx: Ctx): Promise<TotalsRead> {
 
   // 항목 행의 열 합 — 합계 행의 값을 한 번 더 확인하는 근거로만 쓴다 (다시 읽기는 하지 않는다)
   const columnSums: Partial<Record<MoneyKey, number | null>> = {};
+  let itemCells = 0;
   const sumOf = async (c: typeof self): Promise<number | null> => {
     if (!c) return null;
     let sum = 0;
@@ -209,6 +232,7 @@ export async function readTotalsRow(ctx: Ctx): Promise<TotalsRead> {
       const m = await moneyOfCell(ctx, cell, false);
       if (m.value === null) return null;
       sum += m.value;
+      itemCells++;
     }
     return sum;
   };
@@ -217,6 +241,8 @@ export async function readTotalsRow(ctx: Ctx): Promise<TotalsRead> {
   columnSums.fullSelf = await sumOf(full);
   const nonSum = await sumOf(nonSel ?? non), selSum = nonSel && sel ? await sumOf(sel) : 0;
   columnSums.noncovered = nonSum === null || selSum === null ? null : nonSum + selSum;
+  // 항목 행이 없는 서식(합계만 찍힌 간이 영수증)은 열 합이 모두 0 이 된다 — 그것은 확인 근거가 아니다
+  if (!itemCells) for (const k of Object.keys(columnSums) as MoneyKey[]) columnSums[k] = null;
   return { money, found: true, gridded: first.every((c) => c.gridded) && row.gridded, columnSums, span };
 }
 
@@ -231,7 +257,7 @@ export async function extractReceiptIds(
   const order: Where[] = ["next", "right", "inline", "under"];
   const [chartNo, patientName, period, dept, receiptNo, bizNo] = await Promise.all([
     o.chartNo ? idField(ctx, ["chartNo"], (t) => parseDigits(t, 5, 10), order) : Promise.resolve(null),
-    idField(ctx, ["patientName"], parseName, order),
+    idField(ctx, ["patientName"], parseName, order, NAME_CHECK),
     periodFields(ctx, ["period", "visitDate"], order),
     o.dept ? idField(ctx, ["dept"], parseDept, order) : Promise.resolve(null),
     idField(ctx, ["receiptNo"], parseReceiptNo, ["next", "inline", "right", "under"]),
@@ -254,7 +280,7 @@ export async function extractReceipt(ctx: Ctx, docType: DocType, allowRepair: bo
 
   const [, hospitalName, totals, totalAmount, patientTotal, insurerTotal, due] = await Promise.all([
     extractReceiptIds(ctx, d, { chartNo: !pharmacy, dept: docType === "receipt", bizNo: true }),
-    idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next", "under"]),
+    idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next", "under"], NAME_CHECK),
     readTotalsRow(ctx),
     pickMoney(ctx, ["totalAmount"]),
     pickMoney(ctx, ["patientTotal"]),
@@ -282,12 +308,26 @@ export async function extractReceipt(ctx: Ctx, docType: DocType, allowRepair: bo
     d.fields[k] = { ...moneyField(money[k]), value: v.fields[k].value, confidence: v.fields[k].confidence, origin: v.fields[k].origin };
   }
   d.checks.push(...v.checks);
+  const FOUR = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered"] as const;
+  const sums = totals.columnSums;
+  // 항목 행의 열 합이 모두 읽혔는데 합계 행과 다른 열이 있다. 검산식(E1·E2)은 본인부담금·전액본인부담·비급여가 서로 바뀌거나
+  // +d/−d 로 상쇄되게 틀려도 통과하므로, 열 합이 다르면 괘선이 있어도 금액이 어느 열인지 믿을 수 없다 (세부내역서의 rows_sum 과 같은 원칙)
+  const sumsRead = FOUR.every((k) => sums[k] !== null && sums[k] !== undefined);
+  const sumsDiffer = sumsRead ? FOUR.filter((k) => sums[k] !== v.fields[k].value) : [];
   if (!totals.found) {
     d.checks.push({ id: "totals_row", label: "합계 행 찾기", ok: false, detail: "금액 표의 합계 행을 찾지 못했어요" });
+  } else if (totals.gridded && sumsDiffer.length) {
+    d.checks.push({
+      id: "columns", label: "항목 행의 열 합 = 합계 행", ok: false,
+      detail: sumsDiffer.map((k) => `${MONEY_LABEL[k]}: 항목 행의 합 ${won(sums[k] as number)} ≠ 합계 ${v.fields[k].value === null ? "?" : won(v.fields[k].value as number)}`).join(" / "),
+    });
+    for (const k of sumsDiffer) {
+      const f = d.fields[k];
+      if (f) f.confidence = Math.min(f.confidence, 55);
+    }
   } else if (!totals.gridded) {
     // 괘선을 찾지 못해 글자 위치로 열을 어림했다 — 전액본인부담과 비급여처럼 합이 같은 열끼리 바뀌어도 검산은 통과하므로 사람이 봐야 한다
-    const sums = totals.columnSums;
-    const confirmed = (["coveredSelf", "coveredInsurer", "fullSelf", "noncovered"] as const).every((k) => sums[k] !== null && sums[k] === v.fields[k].value);
+    const confirmed = FOUR.every((k) => sums[k] !== null && sums[k] === v.fields[k].value);
     if (!confirmed) {
       d.checks.push({ id: "columns", label: "금액 열 구분", ok: false, detail: "표의 선이 잘 보이지 않아 금액이 어느 열인지 확실하지 않아요" });
       for (const k of ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered"] as const) {

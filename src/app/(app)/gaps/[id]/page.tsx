@@ -1,19 +1,18 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { AutoRefresh } from "@/components/Actions";
+import { AutoRefresh, DropQuery } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { CaseDocs } from "@/components/cases/CaseDocs";
 import type { DemoType } from "@/components/cases/DemoBox";
 import { Calc, Dday, RouteLine } from "@/components/cases/parts";
 import {
-  DOC_WHERE, KIND_ICON, KIND_LABEL, SKIP_TITLE, ddayWords, estimateText, fixJosa, periodText, routeInfo,
+  DOC_WHERE, KIND_ICON, KIND_LABEL, SKIP_TITLE, ddayWords, deadlineBasis, estimateText, fixJosa, periodText, routeInfo,
 } from "@/components/cases/text";
-import { caseView, casesOf, docDetail, type CaseView, type DocDetail } from "@/lib/claims";
+import { caseView, casesOf, demoDocTypes, docDetail, type CaseView, type DocDetail } from "@/lib/claims";
 import { AppError, type Ctx } from "@/lib/core";
 import { koDate, won } from "@/lib/format";
-import { docTypesOf, visitsOfPatient } from "@/lib/hospital";
 import { requireCtx } from "@/lib/session";
-import { DOC_LABEL, TRANSMITTABLE, patientTotal, type DocType } from "@/lib/types";
+import { DOC_LABEL, TRANSMITTABLE, type DocType } from "@/lib/types";
 import type { DocRequirement } from "@/lib/rules";
 
 const FOUND_BY: Record<string, string> = { card: "카드 결제내역", s24: "실손24 진료내역", upload: "올린 서류" };
@@ -23,18 +22,12 @@ const DEMO_ORDER: readonly DocType[] = ["receipt", "simple_receipt", "pharmacy_r
 
 /**
  * [시연 도우미용] 이 건의 가상 병원 기록에서 뗄 수 있는 서류 종류.
- * 본체의 시연 함수(demoPhoto·fetchFromHospitalApp)가 건을 병원 기록에 잇는 것과 같은 기준(병원 + 날짜, 금액이 맞는 것 먼저)으로 찾는다.
- * 단추를 보여 줄지 정하는 표시용이고, 실제로 서류를 만들고 올리는 일은 본체가 다시 확인한다.
+ * 본체의 demoDocTypes 가 시연 함수(demoPhoto·fetchFromHospitalApp)와 같은 기준으로 건을 병원 기록에 잇는다 —
+ * 화면이 같은 기준을 따로 적어 두면 둘이 어긋날 수 있다. 단추를 보여 줄지 정하는 표시용이다.
  */
 function demoTypesOf(ctx: Ctx, c: CaseView, have: ReadonlySet<DocType>): DemoType[] | null {
-  if (!c.hospitalId) return null;
-  let visitId = c.visitId;
-  if (!visitId) {
-    const same = visitsOfPatient(ctx.subject).filter((v) => v.hospitalId === c.hospitalId && (v.date === c.date || v.endDate === c.endDate));
-    visitId = (same.find((v) => patientTotal(v) === c.paid && v.kind === c.kind) ?? same.find((v) => patientTotal(v) === c.paid) ?? same[0])?.id ?? null;
-  }
-  if (!visitId) return null;
-  const can = new Set(docTypesOf(visitId));
+  const can = new Set(demoDocTypes(ctx, c.id));
+  if (!can.size) return null;
   // 실손24 로 바로 보낼 수 있는 건은 병원이 보내지 않는 추가 서류(확인서)만 올리면 된다
   const onlyExtra = c.route === "s24" && !c.s24Now;
   const types = DEMO_ORDER.filter((t) => can.has(t) && !(onlyExtra && TRANSMITTABLE.includes(t)));
@@ -78,7 +71,7 @@ function Checklist({ c, have }: { c: CaseView; have: ReadonlySet<DocType> }) {
               </span>
               <br /><span className="muted">{r.why}</span>
               {st === "need" && <><br /><span><strong>어디서 받나요?</strong> {DOC_WHERE[r.anyOf[0]]}</span></>}
-              {st === "soft" && <><br /><span className="muted">청구는 할 수 있어요. 보험사가 나중에 더 달라고 하면 알려 드릴게요.</span></>}
+              {st === "soft" && <><br /><span className="muted">청구는 할 수 있어요. 다만 보험사가 병명을 확인할 서류(통원확인서 등)를 따로 요청할 수 있어요 (이 시연에는 그 요청 단계가 없어요).</span></>}
             </div>
           </li>
         );
@@ -151,6 +144,8 @@ export default async function CaseDetail({ params, searchParams }: {
   const offline = c.s24Now === "HOSPITAL_OFFLINE";
   const prepare = offline ? "청구서 미리 준비하기" : "청구서 준비하기";
   const reading = docs.filter((d) => d.readState === "pending").length;
+  // '읽은 값 확인하러 가기'는 필요한 서류 목록이 아니라 확인할 서류로 바로 간다 (v3 검토 ux-3)
+  const toReview = docs.some((d) => d.status === "review" && d.readState === "done") ? "#review" : "#docs";
 
   return (
     <>
@@ -169,6 +164,8 @@ export default async function CaseDetail({ params, searchParams }: {
 
       {(up === "new" || up === "added") && (
         <p className="result ok" role="status">
+          {/* 한 번 알린 뒤에는 주소에서 지운다 — 남겨 두면 다시 열 때마다 '방금 올렸어요'가 보였다 */}
+          <DropQuery name="up" />
           <strong>✓ {up === "new" ? "올린 서류로 이 진료를 새로 찾았어요." : "올린 서류를 이 진료에 붙였어요."}</strong>{" "}
           {up === "new" && "받을 돈 목록에도 넣어 두었어요. "}아래에서 읽은 값과 더 필요한 서류를 확인해 주세요.
         </p>
@@ -204,7 +201,7 @@ export default async function CaseDetail({ params, searchParams }: {
             )
           ) : (
             <>
-              <a className="btn primary" href="#docs">
+              <a className="btn primary" href={c.nextAction === "review" ? toReview : "#docs"}>
                 {c.nextAction === "review" ? "읽은 값 확인하러 가기" : ctx.canDraft ? "서류 올리러 가기" : "필요한 서류 보기"}
               </a>
               {!ctx.canDraft && <p className="notice" role="note">{lockedWhy}</p>}
@@ -324,9 +321,7 @@ export default async function CaseDetail({ params, searchParams }: {
             </div>
             <Dday daysLeft={c.daysLeft} urgent={c.urgent} />
           </div>
-          <p className="muted">
-            보험금은 {c.kind === "inpatient" ? "퇴원한 날" : "진료받은 날"}부터 3년 안에 청구해야 받을 수 있어요(청구할 수 있는 기한 — 법률 용어로 소멸시효). 하루라도 지나면 받지 못해요.
-          </p>
+          <p className="muted">{deadlineBasis(c.kind)}</p>
         </section>
       )}
 

@@ -9,7 +9,7 @@
  * 워커 풀이 일을 나눠 받으므로 모든 줄을 한꺼번에 던진다.
  */
 import type { BBox, OcrLine } from "../types";
-import { recognize, type Psm, type WordEx } from "./engine";
+import { recognize, type Lang, type Psm, type WordEx } from "./engine";
 import { clusterRows, isJunk, toLine, type Cell, type Region } from "./layout";
 import { cropPng, type Gray } from "./preprocess";
 
@@ -39,10 +39,10 @@ function lineBox(r: Region, band: BBox, width: number, height: number): BBox {
 }
 
 /** 그림의 한 영역을 읽는다. 좌표는 원래 그림 기준으로 되돌려 준다 */
-export async function readBox(gray: Gray, box: BBox, psm: Psm, charH: number, scale = 1): Promise<Reading> {
+export async function readBox(gray: Gray, box: BBox, psm: Psm, charH: number, scale = 1, lang?: Lang): Promise<Reading> {
   const crop = await cropPng(gray, box, { scale });
   if (!crop) return EMPTY;
-  const r = await recognize(crop.png, { psm });
+  const r = await recognize(crop.png, { psm, lang });
   const back = (b: BBox): BBox => ({
     x0: crop.left + b.x0 / crop.k, y0: crop.top + b.y0 / crop.k, x1: crop.left + b.x1 / crop.k, y1: crop.top + b.y1 / crop.k,
   });
@@ -66,13 +66,13 @@ export async function readBox(gray: Gray, box: BBox, psm: Psm, charH: number, sc
 const plausible = (r: Reading) => /[가-힣0-9]/.test(r.text);
 
 /** 글줄 하나를 읽는다. 아무것도 안 나오거나 라틴 문자뿐이면 다른 배율로 다시 읽는다 */
-async function readLine(gray: Gray, r: Region, band: BBox, charH: number, scales: number[]): Promise<Reading> {
+async function readLine(gray: Gray, r: Region, band: BBox, charH: number, scales: number[], lang?: Lang): Promise<Reading> {
   const box = lineBox(r, band, gray.width, gray.height);
   // 기울기가 남아 두 줄이 한 띠로 붙었으면(띠가 글자 높이의 두 배를 넘으면) 한 덩어리로 읽힌다
   const psm: Psm = band.y1 - band.y0 > charH * 2.4 && band.x1 - band.x0 > charH * 3 ? "6" : "7";
   let best = EMPTY;
   for (const scale of scales) {
-    const got = await readBox(gray, box, psm, charH, scale);
+    const got = await readBox(gray, box, psm, charH, scale, lang);
     if (plausible(got)) return got;
     if (got.lines.length && got.confidence > best.confidence) best = got;
     else if (!best.lines.length) best = got;
@@ -80,8 +80,8 @@ async function readLine(gray: Gray, r: Region, band: BBox, charH: number, scales
   return best;
 }
 
-async function readAll(gray: Gray, r: Region, charH: number, scales: number[]): Promise<Reading> {
-  const parts = await Promise.all(r.bands.map((b) => readLine(gray, r, b, charH, scales)));
+async function readAll(gray: Gray, r: Region, charH: number, scales: number[], lang?: Lang): Promise<Reading> {
+  const parts = await Promise.all(r.bands.map((b) => readLine(gray, r, b, charH, scales, lang)));
   const lines = parts.flatMap((p) => p.lines);
   const words = lines.flatMap((l) => l.words);
   return {
@@ -112,6 +112,6 @@ export async function readRegions(gray: Gray, regions: Region[], charH: number):
  * 같은 칸을 다른 크기로 한 번 더 읽는다 (금액·번호처럼 한 글자만 틀려도 안 되는 값의 확인용).
  * 두 번 읽은 결과가 같으면 믿을 만하고, 다르면 세 번째로 읽어 다수결을 보거나 검산이 가려낸다.
  */
-export async function rereadCell(gray: Gray, cell: Cell, charH: number, scale = SCALE_AGAIN): Promise<Reading> {
-  return readAll(gray, cell, charH, [scale]);
+export async function rereadCell(gray: Gray, cell: Cell, charH: number, scale = SCALE_AGAIN, lang?: Lang): Promise<Reading> {
+  return readAll(gray, cell, charH, [scale], lang);
 }

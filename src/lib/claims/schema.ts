@@ -7,7 +7,7 @@
  *
  * 다른 시스템(병원·실손24·마이데이터·우체국보험)의 테이블은 읽지 않는다. 필요한 것은 그 모듈의 함수로 받는다.
  */
-import type { DbModule } from "../db";
+import { run, type DbModule } from "../db";
 
 const SCHEMA = `
 CREATE TABLE ci_cases (
@@ -36,7 +36,10 @@ CREATE TABLE ci_cases (
   -- 보상 제외로 본 항목의 내역 (JSON: [{tag,label,amount}])
   excludedWhy TEXT NOT NULL DEFAULT '[]',
   -- 이 건이 담긴 청구서 (작성 중이거나 보낸 것)
-  claimId TEXT
+  claimId TEXT,
+  -- 찾을 때 알았던 낸 돈 (카드 결제 금액 · 실손24 조회의 환자부담 총액). 올린 서류로 만든 건은 NULL.
+  -- paid 는 영수증을 읽으면 덮어쓰므로, 영수증 금액을 이 독립된 값과 견주려고 따로 둔다
+  foundPaid INTEGER
 );
 CREATE INDEX ci_cases_by_user ON ci_cases (userId, date);
 CREATE INDEX ci_cases_by_visit ON ci_cases (visitId);
@@ -56,7 +59,9 @@ CREATE TABLE ci_docs (
   -- 실손24 로 받은 서류: 어느 청구서의 것인지와 전송 봉투의 지문(실손24 전송 이력과 맞춰 볼 수 있다)
   claimId TEXT, transferSha256 TEXT,
   -- pending: 받았지만 아직 읽지 않음 / done: 읽음 / failed: 읽다가 실패
-  readState TEXT NOT NULL DEFAULT 'done'
+  readState TEXT NOT NULL DEFAULT 'done',
+  -- 읽은 값을 사람이 마지막으로 확인·수정한 사용자 (본인 또는 가족). 확인한 적이 없으면 NULL
+  confirmedBy TEXT
 );
 CREATE INDEX ci_docs_by_user ON ci_docs (userId, createdAt);
 CREATE INDEX ci_docs_by_case ON ci_docs (caseId);
@@ -82,8 +87,22 @@ CREATE TABLE ci_claims (
 CREATE INDEX ci_claims_by_user ON ci_claims (userId, createdAt);
 `;
 
+/**
+ * 찾기에서 진료내역을 조회하지 못한 병원 (사람마다, 새로 찾을 때마다 갈아 끼움 — view.ts saveUnreachable/unreachableOf).
+ * 이미 만들어진 시연 DB 에도 붙도록 IF NOT EXISTS 로 두고 쓰기 전에 만든다. 그래서 tables(초기화 때 DELETE)에 넣지 않고 seed 에서 비운다.
+ */
+export const UNREACHABLE_TABLE = `CREATE TABLE IF NOT EXISTS ci_unreachable (
+  userId TEXT NOT NULL, hospitalId TEXT NOT NULL, hospitalName TEXT NOT NULL, reason TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (userId, hospitalId)
+)`;
+
 export const CLAIMS_MODULE: DbModule = {
   name: "claims",
   tables: ["ci_cases", "ci_docs", "ci_claims"],
   schema: SCHEMA,
+  // 시드는 없다. 처음 만들 때와 시연 초기화 때 조회하지 못한 병원 기록만 비운다
+  seed: () => {
+    run(UNREACHABLE_TABLE);
+    run("DELETE FROM ci_unreachable");
+  },
 };

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/components/client";
 import { Speak } from "@/components/Speak";
@@ -72,14 +72,27 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
   const ready = useMemo(() => cases.filter((c) => c.selectable), [cases]);
   const notYet = useMemo(() => cases.filter((c) => !c.selectable), [cases]);
   const [picked, setPicked] = useState<Set<string>>(() => new Set(preselected.filter((id) => ready.some((c) => c.id === id))));
-  const [step, setStep] = useState<1 | 2>(1);
+  // 단계는 주소(?step=2)에 둔다. 두 단계가 화면 안의 상태로만 갈리면, 휴대전화의 '뒤로'가 1단계가 아니라
+  // 청구서 준비 자체를 떠나 고른 것과 동의가 사라졌다 (v3 검토 ux-7)
+  const params = useSearchParams();
+  const wantStep2 = params.get("step") === "2";
+  // 고른 진료는 주소(?cases=)에도 적어 둔다 — 다른 화면에 갔다가 '뒤로' 와서 화면을 새로 그려도 고른 것이 그대로다
+  const pushed = useRef(false);
+  const touched = useRef(false);
+  // 하이드레이션이 끝나면 목록을 새로 그린다: 브라우저가 '뒤로' 때 되살린 체크 표시(자리 순서대로)를 React 가 그대로 두어,
+  // 보이는 표시와 실제로 고른 진료가 어긋났다 (v3 검토 ux-1). 새로 그린 칸은 picked 를 따른다
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const [agreeSend, setAgreeSend] = useState(false);
   const [agreeInfo, setAgreeInfo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [missing, setMissing] = useState<DraftAnswer["missing"]>([]);
   const top = useRef<HTMLHeadingElement>(null);
-  const shown = useRef<1 | 2>(1);
+  const shown = useRef<1 | 2>(wantStep2 ? 2 : 1);
+
+  const chosen = ready.filter((c) => picked.has(c.id));
+  const step: 1 | 2 = wantStep2 && chosen.length > 0 ? 2 : 1;
 
   // 단계가 바뀌면 맨 위 제목으로 옮겨 준다 (화면 낭독기와 키보드 사용자가 길을 잃지 않게)
   useEffect(() => {
@@ -89,7 +102,32 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     top.current?.focus({ preventScroll: true });
   }, [step]);
 
-  const chosen = ready.filter((c) => picked.has(c.id));
+  useEffect(() => {
+    if (!touched.current || step !== 1) return;
+    const u = new URL(window.location.href);
+    u.searchParams.set("cases", [...picked].join(","));
+    u.searchParams.delete("step");
+    window.history.replaceState(null, "", `${u.pathname}${u.search}`);
+  }, [picked, step]);
+
+  const toStep2 = () => {
+    const u = new URL(window.location.href);
+    u.searchParams.set("cases", chosen.map((c) => c.id).join(","));
+    u.searchParams.set("step", "2");
+    pushed.current = true;
+    window.history.pushState(null, "", `${u.pathname}${u.search}`);
+  };
+  const toStep1 = () => {
+    // 이 화면에서 2단계로 넘어왔으면 브라우저의 '뒤로'와 같게 한 칸 돌아간다 (기록이 쌓이지 않게)
+    if (pushed.current) {
+      pushed.current = false;
+      window.history.back();
+      return;
+    }
+    const u = new URL(window.location.href);
+    u.searchParams.delete("step");
+    window.history.replaceState(null, "", `${u.pathname}${u.search}`);
+  };
   const low = chosen.reduce((s, c) => s + c.low, 0);
   const high = chosen.reduce((s, c) => s + c.high, 0);
   const exact = chosen.length > 0 && chosen.every((c) => c.exact);
@@ -100,7 +138,9 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     .flatMap((c) => c.mates.map((id) => ready.find((m) => m.id === id && !picked.has(id))))
     .find((m) => !!m);
 
+  const choose = (next: Set<string>) => { touched.current = true; setPicked(next); };
   const toggle = (id: string) => {
+    touched.current = true;
     setPicked((old) => {
       const next = new Set(old);
       if (next.has(id)) next.delete(id);
@@ -165,17 +205,17 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
 
         {viewer.canDraft && ready.length > 1 && (
           <div className="row" style={{ flexWrap: "wrap" }}>
-            <button type="button" className="btn ghost small" onClick={() => setPicked(new Set(ready.map((c) => c.id)))}>모두 고르기</button>
-            <button type="button" className="btn ghost small" onClick={() => setPicked(new Set())}>모두 빼기</button>
+            <button type="button" className="btn ghost small" onClick={() => choose(new Set(ready.map((c) => c.id)))}>모두 고르기</button>
+            <button type="button" className="btn ghost small" onClick={() => choose(new Set())}>모두 빼기</button>
           </div>
         )}
 
-        <ul className="list">
+        <ul className="list" key={hydrated ? "live" : "ssr"}>
           {ready.map((c) => (
             <li key={c.id}>
               <label className={`f-pick${viewer.canDraft ? "" : " readonly"}`}>
                 {viewer.canDraft
-                  ? <input type="checkbox" checked={picked.has(c.id)} onChange={() => toggle(c.id)} />
+                  ? <input type="checkbox" autoComplete="off" checked={picked.has(c.id)} onChange={() => toggle(c.id)} />
                   : <span className="f-mark" aria-hidden>·</span>}
                 <div>
                   <div className="f-head">
@@ -234,7 +274,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
               onClick={() => {
                 if (!chosen.length) { setErr("청구할 진료를 하나 이상 골라 주세요."); return; }
                 setErr("");
-                setStep(2);
+                toStep2();
               }}
             >
               다음: 내용 확인하기
@@ -354,7 +394,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         <button type="button" className="btn primary" disabled={busy} onClick={make}>
           {busy ? <><span className="f-spin" aria-hidden /> 청구서를 만들고 있어요…</> : viewer.isOwner ? "다음: 보내기 화면으로" : "청구서 준비 끝내기"}
         </button>
-        <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); setStep(1); }}>← 진료 다시 고르기</button>
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); toStep1(); }}>← 진료 다시 고르기</button>
       </div>
       <p className="f-sub">{viewer.isOwner ? "아직 보내지는 않아요. 다음 화면에서 ‘보내기’를 눌러야 접수돼요." : `아직 접수되지 않아요. ${owner.name} 님이 ‘보내기’를 눌러야 접수돼요.`}</p>
     </>

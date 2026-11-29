@@ -195,7 +195,7 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
 
         <Box kind="info" icon="📅" title={c.payDue ? `실제라면 ${koDate(c.payDue)}까지 지급돼요` : "접수 후 3영업일 안에 지급돼요"}>
           <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
-          <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요.</p>
+          <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요{total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}.</p>
         </Box>
         <div className="f-actions">
           <Link className="btn primary" href={`/claims/${claimId}`}>청구 내역에서 진행 보기</Link>

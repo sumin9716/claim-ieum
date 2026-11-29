@@ -150,6 +150,8 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
   onChanged: (r: UploadResult | null) => void;
 }) {
   const [view, setView] = useState(false);
+  // 다른 분의 서류로 거부된 사진은 보관하지 않는다(그림 주소가 404) — 깨진 그림 대신 까닭을 보여 준다
+  const [noImage, setNoImage] = useState(false);
   const [focus, setFocus] = useState<FieldKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -188,15 +190,22 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
   return (
     <article className={`card doc ${st.cls}`} aria-label={`${doc.label} — ${st.label}`}>
       <div className="doc-head">
-        <button type="button" className="doc-thumb" onClick={() => show(null)} aria-label={`${doc.label} 크게 보기`}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/api/docs/${doc.id}/image?w=240`} alt="" loading="lazy" />
-          <span className="doc-zoom" aria-hidden>🔍 크게</span>
-        </button>
+        {noImage ? (
+          <p className="doc-thumb doc-noimg">{rejected ? "다른 분의 서류이거나 쓸 수 없는 사진이라 보관하지 않았어요" : "사진을 불러오지 못했어요"}</p>
+        ) : (
+          <button type="button" className="doc-thumb" onClick={() => show(null)} aria-label={`${doc.label} 크게 보기`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/api/docs/${doc.id}/image?w=240`} alt="" loading="lazy" onError={() => setNoImage(true)} />
+            <span className="doc-zoom" aria-hidden>🔍 크게</span>
+          </button>
+        )}
         <div className="doc-meta">
           <strong>{doc.label}</strong>
           <span className={`verdict ${st.cls}`}><span aria-hidden>{st.icon}</span> {st.label}</span>
           <span className="muted">{SOURCE_LABEL[doc.source]}{p ? ` · 읽기 확신도 ${doc.confidence}/100` : ""}</span>
+          {/* 누가 올리고 누가 값을 확인했는지 — 가족이 대신 한 일도 서류마다 보이게 (v3 검토 access-3) */}
+          {doc.source !== "s24" && doc.uploadedByName && doc.uploadedByName !== subjectName && <span className="muted">{doc.uploadedByName} 님이 올림</span>}
+          {doc.confirmedByName && doc.confirmedByName !== subjectName && <span className="muted">{doc.confirmedByName} 님이 읽은 값을 확인함</span>}
         </div>
       </div>
 
@@ -262,7 +271,7 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
           : null
       )}
 
-      {view && <DocViewer doc={doc} focus={focus} onFocus={setFocus} onClose={() => setView(false)} />}
+      {view && !noImage && <DocViewer doc={doc} focus={focus} onFocus={setFocus} onClose={() => setView(false)} />}
     </article>
   );
 }

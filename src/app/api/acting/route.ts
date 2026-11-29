@@ -19,3 +19,14 @@ export async function POST(req: Request) {
   res.cookies.set(ACTING, seniorId, { httpOnly: true, sameSite: "lax", path: "/" });
   return res;
 }
+
+/**
+ * 가족 연결이 끊긴 뒤 남은 '어르신 화면' 쿠키를 지우고 가족 화면으로 보낸다 (session.requireCtx 가 여기로 보낸다).
+ * 화면 그리기 중에는 쿠키를 지울 수 없어서 이 주소를 거친다. 쿠키를 지우기만 하므로 누가 불러도 해가 없다.
+ */
+export async function GET(req: Request) {
+  const res = NextResponse.redirect(new URL("/family?acting=ended", req.url), 303);
+  res.cookies.delete(ACTING);
+  res.headers.set("Cache-Control", "no-store");
+  return res;
+}

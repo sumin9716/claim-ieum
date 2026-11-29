@@ -29,9 +29,9 @@ const at = (u: User, hospitalName: string) => {
   const h = findHospitalByName(hospitalName)!;
   return visitsOfPatient(u).filter((v) => v.hospitalId === h.id);
 };
-const catchApp = (fn: () => unknown): AppError => {
+const catchApp = async (fn: () => unknown): Promise<AppError> => {
   try {
-    fn();
+    await fn();
   } catch (e) {
     if (e instanceof AppError) return e;
     throw e;
@@ -257,38 +257,38 @@ describe("inquire — 진료내역 조회", () => {
 });
 
 describe("transmit — 서류 전송", () => {
-  it("본인이 아니면 전송할 수 없다 (403) — 허락받은 가족, 지정대리청구인도", () => {
+  it("본인이 아니면 전송할 수 없다 (403) — 허락받은 가족, 지정대리청구인도", async () => {
     const { pharmacy } = kimPair();
     const kim = user("u_kim");
     for (const other of [user("u_park"), user("u_choi"), user("u_lee")]) {
-      const e = catchApp(() => transmit(kim, other, [pharmacy.id]));
+      const e = await catchApp(() => transmit(kim, other, [pharmacy.id]));
       expect(e.status).toBe(403);
       expect(e.message).toBe("본인만 전송할 수 있어요");
     }
     // 작성까지 허락받은 딸(u_choi)도 이순돌의 것을 전송할 수 없다
     const lee = user("u_lee");
-    expect(catchApp(() => transmit(lee, user("u_choi"), [eligible(lee)[0].id])).status).toBe(403);
-    expect(catchApp(() => transmit(user("u_parkms"), user("u_yoon"), [eligible(user("u_parkms"))[0].id])).status).toBe(403);
+    expect((await catchApp(() => transmit(lee, user("u_choi"), [eligible(lee)[0].id]))).status).toBe(403);
+    expect((await catchApp(() => transmit(user("u_parkms"), user("u_yoon"), [eligible(user("u_parkms"))[0].id]))).status).toBe(403);
     // 아무 기록도 남지 않는다
     expect(listTransmissions()).toEqual([]);
     expect(count("s24_transmission_docs")).toBe(0);
   });
 
-  it("보낼 진료를 고르지 않았거나 너무 많으면 400", () => {
+  it("보낼 진료를 고르지 않았거나 너무 많으면 400", async () => {
     const kim = user("u_kim");
-    expect(catchApp(() => transmit(kim, kim, [])).status).toBe(400);
-    expect(catchApp(() => transmit(kim, kim, ["", "  "])).status).toBe(400);
-    expect(catchApp(() => transmit(kim, kim, undefined as unknown as string[])).status).toBe(400);
-    expect(catchApp(() => transmit(kim, kim, Array.from({ length: 41 }, (_, i) => `x${i}`))).status).toBe(400);
+    expect((await catchApp(() => transmit(kim, kim, []))).status).toBe(400);
+    expect((await catchApp(() => transmit(kim, kim, ["", "  "]))).status).toBe(400);
+    expect((await catchApp(() => transmit(kim, kim, undefined as unknown as string[]))).status).toBe(400);
+    expect((await catchApp(() => transmit(kim, kim, Array.from({ length: 41 }, (_, i) => `x${i}`)))).status).toBe(400);
     expect(listTransmissions()).toEqual([]);
   });
 
-  it("남의 진료·없는 진료 → failed (본인 기록이 아님), 아무것도 전송되지 않는다", () => {
+  it("남의 진료·없는 진료 → failed (본인 기록이 아님), 아무것도 전송되지 않는다", async () => {
     const kim = user("u_kim"), lee = user("u_lee");
     const { pharmacy } = kimPair();
     const others = eligible(lee)[0];
     for (const ids of [[others.id], ["v99999"], [pharmacy.id, others.id]]) {
-      const { transmission: t, docs } = transmit(kim, kim, ids);
+      const { transmission: t, docs } = await transmit(kim, kim, ids);
       expect(docs).toEqual([]);
       expect(t).toMatchObject({ status: "failed", failure: null, failureCode: "NOT_PATIENT_VISIT", items: [], requested: ids.length });
       expect(t.blocked).toEqual([{ visitId: ids.at(-1), reason: "NOT_PATIENT_VISIT" }]);
@@ -300,7 +300,7 @@ describe("transmit — 서류 전송", () => {
     expect(listTransmissions().every((t) => t.status === "failed")).toBe(true);
   });
 
-  it("미연계·연계 중·시행 전·연계일 전·응답 없음 → failed + 사유, 아무것도 전송되지 않는다", () => {
+  it("미연계·연계 중·시행 전·연계일 전·응답 없음 → failed + 사유, 아무것도 전송되지 않는다", async () => {
     const kim = user("u_kim");
     const { outpatient, pharmacy } = kimPair();
     const k5 = at(kim, "수성맑은빛안과의원")[0];
@@ -310,7 +310,7 @@ describe("transmit — 서류 전송", () => {
     const cases: [Visit, S24Block][] = [[k5, "NOT_LINKED"], [dental, "LINK_IN_PROGRESS"], [k1, "BEFORE_LAUNCH"], [beforeLink, "BEFORE_LINK"]];
     for (const [v, reason] of cases) {
       // 보낼 수 있는 건과 섞어 보내도 통째로 실패한다
-      const { transmission: t, docs } = transmit(kim, kim, [pharmacy.id, v.id]);
+      const { transmission: t, docs } = await transmit(kim, kim, [pharmacy.id, v.id]);
       expect(docs, reason).toEqual([]);
       expect(t).toMatchObject({ status: "failed", failure: reason, failureCode: reason, items: [], requested: 2 });
       expect(t.blocked).toEqual([{ visitId: v.id, reason }]);
@@ -318,11 +318,11 @@ describe("transmit — 서류 전송", () => {
     }
     // 병원 전산이 꺼져 있을 때
     setOnline(outpatient.hospitalId, false);
-    const off = transmit(kim, kim, [outpatient.id, pharmacy.id]);
+    const off = await transmit(kim, kim, [outpatient.id, pharmacy.id]);
     expect(off.docs).toEqual([]);
     expect(off.transmission).toMatchObject({ status: "failed", failure: "HOSPITAL_OFFLINE", blocked: [{ visitId: outpatient.id, reason: "HOSPITAL_OFFLINE" }] });
     // 여러 건이 막히면 처음 것이 대표 사유가 되고 전부 목록에 남는다
-    const many = transmit(kim, kim, [k1.id, k5.id, pharmacy.id]).transmission;
+    const many = (await transmit(kim, kim, [k1.id, k5.id, pharmacy.id])).transmission;
     expect(many).toMatchObject({ failure: "BEFORE_LAUNCH", requested: 3 });
     expect(many.blocked).toEqual([{ visitId: k1.id, reason: "BEFORE_LAUNCH" }, { visitId: k5.id, reason: "NOT_LINKED" }]);
     expect(many.failureDetail).toContain("보낼 수 없는 진료 2건");
@@ -333,7 +333,7 @@ describe("transmit — 서류 전송", () => {
     expect(all.every((t) => t.status === "failed" && t.items.length === 0)).toBe(true);
   });
 
-  it("성공: 전송 가능 서류만 병원에서 받아 넘긴다 — 복호화한 이미지는 PNG, 지문은 이력과 일치", () => {
+  it("성공: 전송 가능 서류만 병원에서 받아 넘긴다 — 복호화한 이미지는 PNG, 지문은 이력과 일치", async () => {
     const kim = user("u_kim");
     const { outpatient, pharmacy } = kimPair();
     expect(docTypesOf(outpatient.id)).toEqual(["receipt", "detail", "prescription", "visit_cert", "card_slip"]);
@@ -342,7 +342,7 @@ describe("transmit — 서류 전송", () => {
     expect(transmittableDocs("없는id")).toEqual([]);
 
     // 같은 건을 두 번 적어도 한 번만 보낸다
-    const { transmission: t, docs } = transmit(kim, kim, [outpatient.id, pharmacy.id, outpatient.id]);
+    const { transmission: t, docs } = await transmit(kim, kim, [outpatient.id, pharmacy.id, outpatient.id]);
     expect(t).toMatchObject({
       status: "sent", failure: null, failureCode: null, failureDetail: null, blocked: [], requested: 2,
       patientId: "u_kim", patientName: "김영자", requesterName: "김영자", draftedByName: null,
@@ -383,12 +383,12 @@ describe("transmit — 서류 전송", () => {
     expect(listTransmissions()).toEqual([t]);
   });
 
-  it("s24_ 테이블 어디에도 서류 내용이 저장되지 않는다 (BLOB 열이 없고 평문·이미지가 없다)", () => {
+  it("s24_ 테이블 어디에도 서류 내용이 저장되지 않는다 (BLOB 열이 없고 평문·이미지가 없다)", async () => {
     const kim = user("u_kim");
     const { outpatient, pharmacy } = kimPair();
     inquire(kim, kim);
-    const { docs } = transmit(kim, kim, [pharmacy.id]);
-    transmit(kim, kim, [at(kim, "수성맑은빛안과의원")[0].id]);
+    const { docs } = await transmit(kim, kim, [pharmacy.id]);
+    await transmit(kim, kim, [at(kim, "수성맑은빛안과의원")[0].id]);
     expect(docs).toHaveLength(1);
 
     const tables = s24Tables();
@@ -427,13 +427,13 @@ describe("transmit — 서류 전송", () => {
     expect(totalText).toBeLessThan(image.length / 4);
   });
 
-  it("전송번호는 S24-YYYYMMDD-00001 부터 하나씩 늘어난다 (실패한 시도도 번호를 받는다)", () => {
+  it("전송번호는 S24-YYYYMMDD-00001 부터 하나씩 늘어난다 (실패한 시도도 번호를 받는다)", async () => {
     const kim = user("u_kim");
     const { pharmacy } = kimPair();
     const k5 = at(kim, "수성맑은빛안과의원")[0];
-    const a = transmit(kim, kim, [pharmacy.id]).transmission;
-    const b = transmit(kim, kim, [k5.id]).transmission;
-    const c = transmit(kim, kim, [pharmacy.id]).transmission;
+    const a = (await transmit(kim, kim, [pharmacy.id])).transmission;
+    const b = (await transmit(kim, kim, [k5.id])).transmission;
+    const c = (await transmit(kim, kim, [pharmacy.id])).transmission;
     expect([a.id, b.id, c.id]).toEqual(["S24-20261127-00001", "S24-20261127-00002", "S24-20261127-00003"]);
     expect([a.status, b.status, c.status]).toEqual(["sent", "failed", "sent"]);
     // 최근 것부터, limit 과 가입자 필터
@@ -445,19 +445,19 @@ describe("transmit — 서류 전송", () => {
     // 처음으로 되돌리면 이력이 비고 번호도 다시 시작한다
     resetDemo();
     expect(listTransmissions()).toEqual([]);
-    expect(transmit(kim, kim, [pharmacy.id]).transmission.id).toBe("S24-20261127-00001");
+    expect((await transmit(kim, kim, [pharmacy.id])).transmission.id).toBe("S24-20261127-00001");
   });
 
-  it("가족이 작성해 둔 청구서를 본인이 전송하면 '대리 작성 후 본인 전송'으로 남는다", () => {
+  it("가족이 작성해 둔 청구서를 본인이 전송하면 '대리 작성 후 본인 전송'으로 남는다", async () => {
     const lee = user("u_lee"), choi = user("u_choi");
     const v = eligible(lee).find((x) => x.kind === "pharmacy")!;
-    const t = transmit(lee, lee, [v.id], { draftedBy: choi, channel: "우체국보험 앱", insurer: "우체국보험(모의)" }).transmission;
+    const t = (await transmit(lee, lee, [v.id], { draftedBy: choi, channel: "우체국보험 앱", insurer: "우체국보험(모의)" })).transmission;
     expect(t).toMatchObject({ status: "sent", requesterName: "이순돌", draftedByName: "최은서", channel: "우체국보험 앱" });
     // 본인이 직접 작성했으면 대리 작성 표시가 없다
-    expect(transmit(lee, lee, [v.id], { draftedBy: lee }).transmission.draftedByName).toBeNull();
+    expect((await transmit(lee, lee, [v.id], { draftedBy: lee })).transmission.draftedByName).toBeNull();
   });
 
-  it("3년이 지난 진료는 조회에 나오지 않고 전송도 되지 않는다", () => {
+  it("3년이 지난 진료는 조회에 나오지 않고 전송도 되지 않는다", async () => {
     const kim = user("u_kim");
     const k3 = at(kim, "달구벌대학교병원").find((v) => v.kind === "inpatient")!;
     expect(inquire(kim, kim).flatMap((g) => g.visits).some((r) => r.visitId === k3.id)).toBe(true);
@@ -470,7 +470,7 @@ describe("transmit — 서류 전송", () => {
       const refs = inquire(kim, kim).flatMap((g) => g.visits);
       expect(refs.some((r) => r.visitId === k3.id)).toBe(false);
       for (const r of refs) expect(r.endDate >= "2026-05-02").toBe(true);
-      const { transmission: t, docs } = transmit(kim, kim, [k3.id]);
+      const { transmission: t, docs } = await transmit(kim, kim, [k3.id]);
       expect(docs).toEqual([]);
       expect(t).toMatchObject({ id: "S24-20290502-00001", status: "failed", failure: null, failureCode: "OUT_OF_RANGE" });
       expect(t.failureDetail).toBe(`달구벌대학교병원 ${k3.date} 진료: ${FAILURE_LABELS.OUT_OF_RANGE}`);
@@ -480,13 +480,13 @@ describe("transmit — 서류 전송", () => {
     expect(today()).toBe("2026-11-27");
   });
 
-  it("전송 사이에 병원이 꺼지면 그때부터 실패한다 (조회 때 보였던 건이라도)", () => {
+  it("전송 사이에 병원이 꺼지면 그때부터 실패한다 (조회 때 보였던 건이라도)", async () => {
     const kim = user("u_kim");
     const ref = inquire(kim, kim).flatMap((g) => g.visits).find((r) => r.kind === "pharmacy")!;
     setOnline(ref.hospitalId, false);
-    expect(transmit(kim, kim, [ref.visitId]).transmission).toMatchObject({ status: "failed", failure: "HOSPITAL_OFFLINE" });
+    expect((await transmit(kim, kim, [ref.visitId])).transmission).toMatchObject({ status: "failed", failure: "HOSPITAL_OFFLINE" });
     setOnline(ref.hospitalId, true);
-    expect(transmit(kim, kim, [ref.visitId]).docs).toHaveLength(1);
+    expect((await transmit(kim, kim, [ref.visitId])).docs).toHaveLength(1);
   });
 });
 

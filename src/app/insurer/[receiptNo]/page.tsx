@@ -34,6 +34,9 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
         </div>
         <AutoRefresh seconds={5} />
       </div>
+      {c.waitingForReview && c.status !== "received" && (
+        <p className="notice info" role="status">받은 서류를 읽는 중이라 지급을 미뤄 두었습니다. 서류 검토 결과가 붙으면 그 금액으로 지급합니다.</p>
+      )}
 
       <ol className="c-progress" aria-label="처리 단계">
         {STAGES.map((s, i) => (
@@ -42,6 +45,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       </ol>
       <p className="muted">
         시연용 진행: 접수 {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’, {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어갑니다(시간 경과로 흉내).
+        실손24로 받은 서류가 있는 건은 서류를 다 읽은 검토 결과가 붙기 전에는 시간이 지나도 ‘심사 중’에 머뭅니다(어림 금액으로 지급하지 않음).
         실제라면 접수 후 {PAY_BUSINESS_DAYS}영업일인 <strong>{c.payDue ?? payDueDate(c.receivedAt)}</strong>까지, 조사가 필요하면 {PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일인{" "}
         {payDueDate(c.receivedAt, PAY_BUSINESS_DAYS_IF_INVESTIGATED)}까지 지급합니다(토·일만 쉬는 날로 친 모의 계산).
       </p>

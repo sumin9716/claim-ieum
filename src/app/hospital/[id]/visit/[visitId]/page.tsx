@@ -6,7 +6,7 @@ import { Crumbs } from "@/components/consoles/Shell";
 import { ageOn } from "@/lib/dates";
 import { won } from "@/lib/format";
 import { copayRuleOf, docTypesOf, drugsOf, getHospital, getVisit, itemsOf, visitsByRxNo } from "@/lib/hospital";
-import { FAILURE_LABELS, blockReason, listTransmissions } from "@/lib/silson24";
+import { FAILURE_LABELS, blockReason, transmissionsOfVisit } from "@/lib/silson24";
 import { DOC_LABEL, TRANSMITTABLE, patientTotal, type DocType } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -47,11 +47,7 @@ export default async function VisitDetail({ params, searchParams }: {
   const linked = v.rxNo ? visitsByRxNo(v.rxNo).filter((x) => x.id !== v.id) : [];
   const block = blockReason(h, v.date);
   // 전송 이력에서 이 건이 지나간 기록(성공)과 막힌 기록(실패)을 찾는다
-  const history = listTransmissions(500).flatMap((t) => {
-    const item = t.items.find((i) => i.visitId === v.id);
-    const blocked = t.blocked?.find((b) => b.visitId === v.id);
-    return item || blocked ? [{ t, item, blocked }] : [];
-  });
+  const history = transmissionsOfVisit(v.id).map((x) => ({ t: x.transmission, item: x.item, blocked: x.blocked }));
   const base = `/hospital/${h.id}`;
 
   return (
@@ -201,7 +197,7 @@ export default async function VisitDetail({ params, searchParams }: {
                     <td data-label="시각" className="nowrap">{kst(t.at)}</td>
                     <td data-label="결과">
                       {item ? <span className="tag ok">전송됨</span> : <span className="tag red">실패</span>}
-                      {blocked && <div className="muted">{FAILURE_LABELS[blocked.reason]}</div>}
+                      {blocked && <div className="muted">{FAILURE_LABELS[blocked]}</div>}
                     </td>
                     <td data-label="보낸 서류">{item ? item.docTypes.map((d) => DOC_LABEL[d]).join(", ") : "—"}</td>
                     <td data-label="받는 보험사">{t.insurer}</td>

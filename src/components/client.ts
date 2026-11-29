@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * 가족 연결이 끊겨 '어르신 화면'이 닫혔다는 응답(403 actingEnded)이면 가족 화면으로 옮긴다.
+ * 서버는 이미 그 쿠키를 지웠다 — 열어 둔 어르신 화면에서 계속 누르면 같은 오류만 되풀이되므로 화면을 바꾼다.
+ */
+function leaveIfActingEnded(res: Response, json: unknown) {
+  if (res.status === 403 && (json as { actingEnded?: boolean }).actingEnded) window.location.assign("/family?acting=ended");
+}
+
 export async function api<T = unknown>(path: string, method = "GET", data?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
@@ -7,7 +15,10 @@ export async function api<T = unknown>(path: string, method = "GET", data?: unkn
     body: data ? JSON.stringify(data) : undefined,
   });
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json as { error?: string }).error ?? "잠시 문제가 생겼어요.");
+  if (!res.ok) {
+    leaveIfActingEnded(res, json);
+    throw new Error((json as { error?: string }).error ?? "잠시 문제가 생겼어요.");
+  }
   return json as T;
 }
 
@@ -15,6 +26,7 @@ export async function api<T = unknown>(path: string, method = "GET", data?: unkn
 export async function apiForm<T = unknown>(path: string, form: FormData): Promise<T> {
   const res = await fetch(path, { method: "POST", body: form });
   const json = await res.json().catch(() => ({}));
+  if (!res.ok) leaveIfActingEnded(res, json);
   if (!res.ok) throw new Error((json as { error?: string }).error ?? "잠시 문제가 생겼어요.");
   return json as T;
 }
