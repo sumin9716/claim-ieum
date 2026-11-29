@@ -8,7 +8,7 @@ import { Calc, Dday, RouteLine } from "@/components/cases/parts";
 import {
   DOC_WHERE, KIND_ICON, KIND_LABEL, SKIP_TITLE, ddayWords, deadlineBasis, estimateText, fixJosa, periodText, routeInfo,
 } from "@/components/cases/text";
-import { caseView, casesOf, demoDocTypes, docDetail, type CaseView, type DocDetail } from "@/lib/claims";
+import { PAID_MISMATCH_REASONS, caseView, casesOf, demoDocTypes, docDetail, type CaseView, type DocDetail } from "@/lib/claims";
 import { AppError, type Ctx } from "@/lib/core";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -307,6 +307,8 @@ export default async function CaseDetail({ params, searchParams }: {
         {c.route === "s24" && !c.confirmed && c.open && (
           <p className="muted">병원이 보내는 서류는 마지막 &lsquo;보내기&rsquo;를 누를 때 전달돼요. 그래서 정확한 금액은 보낸 뒤 서류를 읽어 알려 드려요.</p>
         )}
+        {/* 서류를 읽어 보니 찾을 때의 어림보다 줄었으면 그 까닭(보상 제외 항목) — v3 2차 검토 R2-9 */}
+        {c.belowRough && <p className="notice" role="note">{c.belowRough.text}</p>}
         {c.premium?.message && <p className="notice" role="note">{c.premium.message}</p>}
       </section>
 
@@ -357,6 +359,7 @@ export default async function CaseDetail({ params, searchParams }: {
               <CaseDocs
                 caseId={c.id} subjectName={s.name} docs={docs} upload={c.open}
                 canDraft={canEdit} lockedWhy={lockedWhy} demo={demo ? { hasApp: !!c.hospital?.hasApp, types: demo } : null}
+                paidReasons={PAID_MISMATCH_REASONS}
               />
             </>
           )}

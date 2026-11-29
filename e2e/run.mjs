@@ -2,7 +2,7 @@
 /**
  * 청구이음 전 구간 시험 — 실제 화면을 브라우저로 눌러 본다.  실행: npm run e2e
  *
- * 스스로 서버를 띄우고(전용 DB·전용 산출물 폴더, 기준일 2026-11-27 고정) 시나리오 A~I 를 차례로 돌린 뒤 서버를 끈다.
+ * 스스로 서버를 띄우고(전용 DB·전용 산출물 폴더, 기준일 2026-11-27 고정) 시나리오 A~J 를 차례로 돌린 뒤 서버를 끈다.
  * 단계마다 기대값을 단언하고, 실패하면 어느 단계인지와 화면 갈무리(e2e/shots/FAIL-*.png, 접근성 트리 .txt)를 남기고
  * 종료 코드 1 로 끝난다.
  *
@@ -42,6 +42,8 @@ const MODE = env.E2E_SERVER === "start" ? "start" : "dev";
 const SERVER_LOG = path.join(SHOTS, "server.log");
 
 const log = (line) => console.log(line);
+// 시나리오가 시험용 DB 를 직접 열 때 쓴다 (J: 접수 시계를 앞당기기). 이미 떠 있는 서버(E2E_BASE_URL)면 E2E_DB_PATH 를 준 때만
+if (!EXTERNAL || env.E2E_DB_PATH) process.env.E2E_DB_FILE = DB_PATH;
 const rmDb = () => { for (const ext of ["", "-wal", "-shm", "-journal"]) fs.rmSync(DB_PATH + ext, { force: true }); };
 
 /** playwright 는 package.json 에 넣지 않았다(시험할 때만 쓴다). 프로젝트 → NODE_PATH → 전역 순으로 찾는다 */
@@ -109,7 +111,7 @@ async function warmUp() {
   const cookie = (login.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
   const paths = [
     "/home", "/gaps", "/gaps/gc_00000", "/upload", "/claim", "/claim/cl_none", "/claims", "/claims/cl_none", "/family", "/alerts",
-    "/hospital", "/hospital/37300015", "/silson24", "/insurer", "/insurer/EP-00000000-00000",
+    "/hospital", "/hospital/37300015", "/silson24", "/insurer", "/insurer/EP-00000000-00000", "/api/docs/progress?ticket=warmup-ticket",
     "/api/gaps", "/api/claims", "/api/cases/gc_00000", "/api/docs/d_none", "/api/docs/d_none/image", "/api/delegations", "/api/notifications",
   ];
   // 한꺼번에 열면 컴파일이 서로 밀려 오히려 느려져, 셋씩 나눠 연다

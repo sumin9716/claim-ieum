@@ -8,6 +8,9 @@
  * 시연에서는 이 과정을 시간 경과로 흉내 낸다(접수 → 20초 뒤 심사 중 → 60초 뒤 지급 완료).
  * 다만 실손24 로 받은 서류는 접수 뒤에 읽어야 금액이 정해지므로, 그 서류의 검토 결과가 붙기 전에는
  * 60초가 지나도 '심사 중'에 머문다(어림 금액으로 지급하지 않는다 — v3 검토 money-4·flow-2).
+ * 받은 서류를 끝내 읽지 못하면(검토 결과가 '읽지 못함'이거나 읽지 못한 서류가 있거나, 검토 결과가 오래 붙지 않으면)
+ * '담당자 확인 필요'(모의)가 되고, 접수 화면의 '담당자 확인 완료(모의)'를 누르면 보험사가 받은 원본 기록
+ * (실손24 전송 기록이 가리키는 병원 진료비 내역)으로 산정해 지급한다 (v3 2차 검토 R2-2 — 전에는 영원히 '심사 중'이었다).
  *
  * 시각: 접수번호의 날짜와 화면의 접수 시각·지급 기한은 시연 시계(db.demoNow — 날짜는 today())를 따르고,
  * 심사 단계를 정하는 경과 시간은 실제 시각으로 잰다.
@@ -17,6 +20,10 @@
 import { AppError, getUser, policiesOf } from "../core";
 import { addDays } from "../dates";
 import { all, demoNow, get, kstDate, run, tx } from "../db";
+import { won } from "../format";
+import { buildDoc } from "../hospital";
+import { assignGroupKeys, estimateCases, tagAmounts, type RuleCase } from "../rules";
+import { getTransmission } from "../silson24";
 import type { ClaimStatus, DocType } from "../types";
 
 export interface ClaimSubmission {
@@ -27,13 +34,25 @@ export interface ClaimSubmission {
   product: string;
   /** 지급 계좌 — 계약자 본인 명의만 받는다 */
   account: string;
-  estAmount: number;
+  /**
+   * 청구인이 계산한 예상 보험금. 서류를 읽기 전의 어림밖에 없으면 null 로 보낸다(또는 estRange 로 범위만) —
+   * 어림의 작은 쪽을 '청구 금액'처럼 보내면 0 근처 숫자가 청구액으로 보인다 (v3 2차 검토 R2-11).
+   * null 은 접수 뒤 서류를 읽어 금액을 정하는 청구(실손24 서류가 있는 청구)에서만 받는다.
+   */
+  estAmount: number | null;
   /** 실손24 전송번호. 사진 서류만 낸 청구면 null */
   transmissionNo: string | null;
-  cases: { hospitalName: string; date: string; kind: string; paid: number; estimate: number }[];
+  /** estimate: 그 건의 예상 보험금 (어림뿐이면 null). visitId: 실손24 로 보낸 진료면 병원의 진료 번호(선택) */
+  cases: {
+    hospitalName: string; date: string; kind: string; paid: number; estimate: number | null;
+    estimateRange?: { low: number; high: number } | null; visitId?: string | null;
+  }[];
   docs: { docType: DocType | "unknown"; source: string; sha256: string }[];
   /** 가족이 작성했으면 그 이름 */
   draftedByName: string | null;
+  // ── 아래는 계약에 덧붙인 선택 항목 ──
+  /** 청구인 어림의 범위 (서류를 읽기 전이라 금액을 모를 때). low ≤ high */
+  estRange?: { low: number; high: number } | null;
 }
 
 /**
@@ -58,16 +77,28 @@ export function receiveClaim(s: ClaimSubmission, now: Date = new Date()): { rece
   if (typeof s.account !== "string" || s.account !== user.account) throw bad("보험금은 계약자 본인 명의 계좌로만 받을 수 있어요.");
   if (s.insuredName !== user.name) throw bad("청구서의 피보험자 이름이 계약자와 달라요.");
   if (!policiesOf(user.id).some((p) => p.id === s.policyId)) throw bad("이 계약자의 보험 계약이 아니에요.");
-  if (!Number.isFinite(s.estAmount) || s.estAmount < 0) throw bad("청구 금액이 올바르지 않아요.");
-  if (s.estAmount > ONLINE_CLAIM_LIMIT) throw bad("1,000만원이 넘는 청구는 우체국 창구에서 접수해야 해요.");
   if (!Array.isArray(s.cases) || s.cases.length === 0) throw bad("청구할 진료가 없어요.");
   if (!Array.isArray(s.docs)) throw bad("제출 서류 목록이 올바르지 않아요.");
-
-  const cases = s.cases.map((c) => ({
-    hospitalName: String(c.hospitalName ?? ""), date: String(c.date ?? ""), kind: String(c.kind ?? ""),
-    paid: Number(c.paid) || 0, estimate: Number(c.estimate) || 0,
-  }));
   const docs = s.docs.map((d) => ({ docType: String(d.docType ?? "unknown"), source: String(d.source ?? ""), sha256: String(d.sha256 ?? "") }));
+  const range = cleanRange(s.estRange, "청구 금액의 범위가 올바르지 않아요.");
+  if (s.estAmount == null) {
+    // 금액 없이 받는 것은 접수 뒤 서류를 읽어 금액을 정하는 청구뿐이다. 사진 서류만 낸 청구는 보내기 전에 이미 읽었다
+    if (!needsReview({ transmissionNo: s.transmissionNo || null, docs: JSON.stringify(docs) })) throw bad("사진 서류만 낸 청구에는 청구 금액이 있어야 해요.");
+  } else {
+    if (!Number.isFinite(s.estAmount) || s.estAmount < 0) throw bad("청구 금액이 올바르지 않아요.");
+    if (s.estAmount > ONLINE_CLAIM_LIMIT) throw bad("1,000만원이 넘는 청구는 우체국 창구에서 접수해야 해요.");
+  }
+  if (range && range.high > ONLINE_CLAIM_LIMIT) throw bad("1,000만원이 넘을 수 있는 청구는 우체국 창구에서 접수해야 해요.");
+
+  const cases = s.cases.map((c) => {
+    const est = c.estimate == null ? null : Number(c.estimate);
+    const er = cleanRange(c.estimateRange, "진료 건의 금액 범위가 올바르지 않아요.");
+    return {
+      hospitalName: String(c.hospitalName ?? ""), date: String(c.date ?? ""), kind: String(c.kind ?? ""),
+      paid: Number(c.paid) || 0, estimate: est == null || !Number.isFinite(est) ? null : est,
+      ...(er ? { estimateRange: er } : {}), ...(c.visitId ? { visitId: String(c.visitId) } : {}),
+    };
+  });
 
   return tx(() => {
     const dup = get<{ receiptNo: string; userId: string }>("SELECT receiptNo, userId FROM ins_claims WHERE claimId = ?", s.claimId);
@@ -83,13 +114,24 @@ export function receiveClaim(s: ClaimSubmission, now: Date = new Date()): { rece
     )?.n ?? 0;
     const receiptNo = prefix + String(last + 1).padStart(5, "0");
     run(
-      "INSERT INTO ins_claims (receiptNo,receivedAt,clockAt,claimId,userId,insuredName,policyId,product,account,estAmount,transmissionNo,cases,docs,draftedByName)"
-      + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO ins_claims (receiptNo,receivedAt,clockAt,claimId,userId,insuredName,policyId,product,account,estAmount,estLow,estHigh,transmissionNo,cases,docs,draftedByName)"
+      + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       receiptNo, receivedAt.toISOString(), now.toISOString(), s.claimId, user.id, user.name, s.policyId, String(s.product ?? ""), user.account,
-      Math.round(s.estAmount), s.transmissionNo || null, JSON.stringify(cases), JSON.stringify(docs), s.draftedByName || null,
+      s.estAmount == null ? null : Math.round(s.estAmount), range?.low ?? null, range?.high ?? null,
+      s.transmissionNo || null, JSON.stringify(cases), JSON.stringify(docs), s.draftedByName || null,
     );
     return { receiptNo };
   });
+}
+
+/** 범위 값 { low, high } 를 확인한다 (없으면 null). 0 ≤ low ≤ high 이고 둘 다 수여야 한다 */
+function cleanRange(r: unknown, message: string): { low: number; high: number } | null {
+  if (r == null) return null;
+  const x = r as { low?: unknown; high?: unknown };
+  const low = Number(x.low);
+  const high = Number(x.high);
+  if (typeof r !== "object" || !Number.isFinite(low) || !Number.isFinite(high) || low < 0 || low > high) throw bad(message);
+  return { low: Math.round(low), high: Math.round(high) };
 }
 
 // ───────────────────────── 심사 진행 (시간 경과로 흉내) ─────────────────────────
@@ -166,13 +208,23 @@ export interface ClaimReview {
   docs: { docType: string; status: string; issues: string[] }[];
   /** 보상 제외 사유·확인 필요 같은 주의 문구 */
   flags: string[];
+  // ── 아래는 계약에 덧붙인 선택 항목 ──
+  /**
+   * 검토의 끝맺음. complete: 다 읽음 / partial: 아직 읽는 중이거나 다시 읽을 수 있음 /
+   * unreadable: 다시 읽기까지 다 써도 읽지 못한 서류가 있음 — 보험사 담당자가 원본을 확인해야 한다 (v3 2차 검토 R2-2).
+   * 없으면 docs 의 상태로만 판단한다 (읽지 못한 서류(failed)가 있으면 unreadable 과 같게 본다).
+   */
+  state?: "complete" | "partial" | "unreadable";
 }
+
+const REVIEW_STATES: readonly string[] = ["complete", "partial", "unreadable"];
 
 function cleanReview(r: ClaimReview): ClaimReview {
   const wrong = () => bad("서류 검토 결과의 모양이 올바르지 않아요.");
   if (!r || typeof r !== "object") throw wrong();
   if (!Number.isFinite(r.payable) || r.payable < 0) throw wrong();
   if (!Array.isArray(r.lines) || !Array.isArray(r.docs) || !Array.isArray(r.flags)) throw wrong();
+  if (r.state != null && !REVIEW_STATES.includes(r.state)) throw wrong();
   return {
     payable: Math.round(r.payable),
     lines: r.lines.map((l) => {
@@ -184,6 +236,7 @@ function cleanReview(r: ClaimReview): ClaimReview {
       return { docType: d.docType, status: d.status, issues: d.issues.map(String) };
     }),
     flags: r.flags.map(String),
+    ...(r.state != null ? { state: r.state } : {}),
   };
 }
 
@@ -192,7 +245,17 @@ function cleanReview(r: ClaimReview): ClaimReview {
  * 사람이 확인해야 하는 서류(review)는 읽기는 끝난 것으로 본다 — 확인은 심사의 몫이다(모의 규칙).
  */
 export const reviewComplete = (r: ClaimReview | null): boolean =>
-  !!r && !r.docs.some((d) => d.status === "failed" || d.status === "pending");
+  !!r && r.state !== "unreadable" && !r.docs.some((d) => d.status === "failed" || d.status === "pending");
+
+/** 읽지 못한 서류가 있다는 검토 결과인가: 청구이음이 '읽지 못함'으로 끝냈거나, 읽다 실패한 서류가 있다 */
+export const reviewUnreadable = (r: ClaimReview | null): boolean =>
+  !!r && (r.state === "unreadable" || r.docs.some((d) => d.status === "failed"));
+
+/**
+ * 검토 결과가 이만큼(실제 시각, 접수부터) 지나도 다 읽은 결과가 붙지 않으면 읽는 작업이 멈춘 것으로 보고 담당자 확인으로 넘긴다.
+ * 모의 규칙 — 실제 보험사의 처리 기한(3영업일)과는 다른, 시연이 멈추지 않게 하려는 값이다.
+ */
+export const STAFF_AFTER_SEC = 600;
 
 /**
  * 접수 건에 서류 검토 결과를 붙인다. 지급 전이면 다시 붙여 새 결과로 바꿀 수 있다.
@@ -232,12 +295,29 @@ export interface InboxRow extends ClaimSubmission {
   payDue?: string;
   /** 접수 뒤 읽어야 할 서류가 있어 검토 결과를 기다리는 중 (이때는 시간이 지나도 '심사 중'에 머문다) */
   waitingForReview?: boolean;
+  /**
+   * 담당자 확인(모의). needed: 받은 서류를 읽지 못해 담당자가 원본을 확인해야 한다 — 단계는 '심사 중' 그대로이고
+   * confirmByStaff 로만 지급된다. done: 담당자가 원본 기록으로 산정해 지급했다. 해당 없으면 null
+   */
+  staffCheck?: "needed" | "done" | null;
+  /** 담당자 확인으로 정한 지급액과 근거 (done 일 때) */
+  staff?: StaffCheck | null;
+}
+
+/** 담당자 확인(모의)의 결과: 보험사가 받은 원본 기록(병원 진료비 내역)으로 산정한 금액 */
+export interface StaffCheck {
+  /** 확인한 시각 (시연 시계) */
+  at: string;
+  payable: number;
+  lines: { label: string; amount: number }[];
+  flags: string[];
 }
 
 interface ClaimRow {
   receiptNo: string; receivedAt: string; clockAt: string; claimId: string; userId: string; insuredName: string; policyId: string; product: string;
-  account: string; estAmount: number; transmissionNo: string | null; cases: string; docs: string; draftedByName: string | null;
-  review: string | null; reviewedAt: string | null;
+  account: string; estAmount: number | null; estLow: number | null; estHigh: number | null;
+  transmissionNo: string | null; cases: string; docs: string; draftedByName: string | null;
+  review: string | null; reviewedAt: string | null; staff: string | null;
 }
 
 /** 접수 뒤 읽어야 금액이 정해지는 서류(실손24 로 받은 서류)가 있는 접수 건인가 */
@@ -248,25 +328,38 @@ const needsReview = (r: Pick<ClaimRow, "transmissionNo" | "docs">) =>
  * 접수 건의 단계. 경과 시간(claimStatus)을 따르되, 읽어야 할 서류가 있는 건은
  * 다 읽은 검토 결과(reviewComplete)가 붙기 전까지 '지급 완료'로 넘어가지 않는다.
  */
-function stageOf(r: ClaimRow, now: Date): { status: ClaimStatus; waiting: boolean; review: ClaimReview | null } {
+function stageOf(r: ClaimRow, now: Date): {
+  status: ClaimStatus; waiting: boolean; review: ClaimReview | null; staff: StaffCheck | null; staffCheck: InboxRow["staffCheck"];
+} {
   const review = r.review ? (JSON.parse(r.review) as ClaimReview) : null;
+  const staff = r.staff ? (JSON.parse(r.staff) as StaffCheck) : null;
+  // 담당자가 원본으로 확인해 지급했으면 그것으로 끝이다
+  if (staff) return { status: "paid", waiting: false, review, staff, staffCheck: "done" };
   const waiting = needsReview(r) && !reviewComplete(review);
   const byTime = claimStatus(r.clockAt, now);
-  return { status: byTime === "paid" && waiting ? "reviewing" : byTime, waiting, review };
+  const status: ClaimStatus = byTime === "paid" && waiting ? "reviewing" : byTime;
+  // 심사 단계에 와서도 읽지 못한 서류가 남았거나, 검토가 오래 끝나지 않으면 담당자 확인으로 넘긴다
+  const stale = (now.getTime() - Date.parse(r.clockAt)) / 1000 >= STAFF_AFTER_SEC;
+  const needed = waiting && status === "reviewing" && (reviewUnreadable(review) || stale);
+  return { status, waiting, review, staff, staffCheck: needed ? "needed" : null };
 }
 
 function toInboxRow(r: ClaimRow, now: Date): InboxRow {
-  const { status, waiting, review } = stageOf(r, now);
+  const { status, waiting, review, staff, staffCheck } = stageOf(r, now);
   return {
     receiptNo: r.receiptNo, receivedAt: r.receivedAt, status,
     claimId: r.claimId, userId: r.userId, insuredName: r.insuredName, policyId: r.policyId, product: r.product, account: r.account,
     estAmount: r.estAmount, transmissionNo: r.transmissionNo,
     cases: JSON.parse(r.cases) as ClaimSubmission["cases"], docs: JSON.parse(r.docs) as ClaimSubmission["docs"],
     draftedByName: r.draftedByName,
+    estRange: r.estLow != null && r.estHigh != null ? { low: r.estLow, high: r.estHigh } : null,
     review, reviewedAt: r.reviewedAt,
-    paidAmount: status === "paid" ? (review ? review.payable : r.estAmount) : null,
+    // 지급액: 담당자 확인 > 서류 검토 결과 > (사진 서류만 낸 건) 청구서의 금액. 어림 금액(null·범위)으로는 지급하지 않는다
+    paidAmount: status !== "paid" ? null : staff ? staff.payable : review ? review.payable : r.estAmount ?? 0,
     payDue: payDueDate(r.receivedAt),
     waitingForReview: waiting,
+    staffCheck,
+    staff,
   };
 }
 
@@ -286,4 +379,97 @@ export function getClaim(receiptNo: string, now: Date = new Date()): InboxRow | 
 /** 그 계약자의 접수 건, 최근 것부터 */
 export function claimsOf(userId: string, now: Date = new Date()): InboxRow[] {
   return all<ClaimRow>("SELECT * FROM ins_claims WHERE userId = ? ORDER BY rowid DESC", userId).map((r) => toInboxRow(r, now));
+}
+
+// ───────────────────────── 담당자 확인 (모의) ─────────────────────────
+
+const KIND_TEXT: Record<string, string> = { outpatient: "외래", inpatient: "입원", pharmacy: "약국" };
+
+/**
+ * 받은 서류를 읽지 못한 청구를 담당자가 원본으로 확인했다고 치고 지급한다 (우체국보험 화면의 '담당자 확인 완료(모의)').
+ *
+ * 산정: 실손24 전송 기록이 가리키는 진료마다 보험사가 받은 서류의 원본 기록(병원이 발급한 진료비 계산서·세부산정내역의
+ * 구조화 자료 — hospital.buildDoc)으로 rules 산식을 돌린다. 사진 서류로 낸 진료는 보내기 전에 이미 읽어 정한 청구서의 금액을 쓴다.
+ * 어림 금액(청구서의 null·범위)을 그대로 지급하지 않는다.
+ * 가상 설정: 실제 담당자의 서류 확인을 흉내 낸 것이다. 연간 한도 누계는 이 청구 안의 진료만 보고 센다(모의 규칙).
+ *
+ * 오류: 404 접수 건 없음 · 409 이미 지급 · 409 담당자 확인이 필요한 상태가 아님(서류를 읽는 중이거나 다 읽음) · 409 원본 기록을 찾지 못함
+ */
+export function confirmByStaff(receiptNo: string, now: Date = new Date()): InboxRow {
+  return tx(() => {
+    const row = receiptNo ? get<ClaimRow>("SELECT * FROM ins_claims WHERE receiptNo = ?", receiptNo) : undefined;
+    if (!row) throw new AppError("접수 건을 찾지 못했어요.", 404);
+    const stage = stageOf(row, now);
+    if (stage.status === "paid") throw new AppError("이미 지급을 마친 청구예요.", 409);
+    if (stage.staffCheck !== "needed") {
+      throw new AppError("담당자 확인이 필요한 청구가 아니에요. 서류를 읽는 중이거나 이미 다 읽었어요.", 409);
+    }
+    const result = staffAssess(row);
+    const staff: StaffCheck = { at: demoNow(now).toISOString(), ...result };
+    run("UPDATE ins_claims SET staff = ? WHERE receiptNo = ?", JSON.stringify(staff), row.receiptNo);
+    return toInboxRow({ ...row, staff: JSON.stringify(staff) }, now);
+  });
+}
+
+/** 원본 기록으로 산정 (confirmByStaff 의 계산 부분) */
+function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
+  const policy = policiesOf(row.userId).find((p) => p.id === row.policyId);
+  if (!policy) throw new AppError("이 청구의 보험 계약을 찾지 못했어요.", 409);
+  const cases = JSON.parse(row.cases) as ClaimSubmission["cases"];
+  const t = row.transmissionNo ? getTransmission(row.transmissionNo) : undefined;
+  if (row.transmissionNo && (!t || t.status !== "sent")) throw new AppError("실손24 전송 기록을 찾지 못해 원본을 확인할 수 없어요.", 409);
+
+  // 받은 서류의 원본 기록: 세부산정내역이 있으면 그것(세부 항목까지), 없으면 영수증
+  const models = (t?.items ?? []).map((it) => {
+    const pick = it.docTypes.includes("detail") ? "detail" : it.docTypes.find((d) => d === "receipt" || d === "pharmacy_receipt") ?? it.docTypes[0];
+    const m = pick ? buildDoc(it.visitId, pick) : null;
+    if (!m) throw new AppError("받은 서류의 원본 기록을 찾지 못했어요.", 409);
+    return m;
+  });
+  const keys = assignGroupKeys(models.map((m) => ({ id: m.visit.id, kind: m.visit.kind, date: m.visit.date, kcd: m.visit.kcd, rxNo: m.visit.rxNo })));
+  const tags = new Map(models.map((m) => [m.visit.id, tagAmounts(m.items.map((x) => ({
+    tag: x.tag, noncovered: x.noncovered, coveredSelf: x.coveredSelf, fullSelf: x.fullSelf, days: x.days,
+  })))]));
+  const ruleCases: RuleCase[] = models.map((m) => {
+    const v = m.visit;
+    const tg = tags.get(v.id)!;
+    return {
+      id: v.id, kind: v.kind, hospitalType: m.hospital.type, date: v.date, endDate: v.endDate, kcd: v.kcd, groupKey: keys.get(v.id) ?? "",
+      coveredSelf: v.coveredSelf, fullSelf: v.fullSelf, noncovered: v.noncovered,
+      excluded: tg.excluded, manual: tg.manual, injection: tg.injection, mri: tg.mri, rxNo: v.rxNo,
+    };
+  });
+  const results = new Map(estimateCases(ruleCases, [policy]).map((r) => [r.id, r]));
+
+  const lines: StaffCheck["lines"] = [];
+  const flags: string[] = ["담당자가 원본 서류로 확인(모의): 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정했어요."];
+  let payable = 0;
+  const used = new Set<number>();
+  for (const m of models) {
+    const v = m.visit;
+    const r = results.get(v.id)!;
+    const head = `${m.hospital.name} ${v.date} ${KIND_TEXT[v.kind] ?? v.kind}`;
+    for (const l of r.estimate.lines) lines.push({ label: `${head} · ${l.label}`, amount: l.amount });
+    payable += r.estimate.amount;
+    for (const x of tags.get(v.id)!.reasons) flags.push(`${head}: 보상 제외로 본 항목 — ${x.label} ${won(x.amount)}`);
+    // 청구서의 건 가운데 이 진료에 해당하는 것 (진료 번호가 있으면 그것으로, 없으면 병원 이름·진료일로)
+    const i = cases.findIndex((c, k) => !used.has(k) && (c.visitId ? c.visitId === v.id : c.hospitalName === m.hospital.name && c.date === v.date));
+    if (i >= 0) used.add(i);
+  }
+  // 사진 서류로 낸 진료: 보내기 전에 서류를 읽어 정한 청구서의 금액
+  cases.forEach((c, k) => {
+    if (used.has(k)) return;
+    const head = `${c.hospitalName} ${c.date} ${KIND_TEXT[c.kind] ?? c.kind}`;
+    if (c.estimate == null) {
+      lines.push({ label: `${head} — 금액을 정하지 못한 진료 (지급에서 뺌)`, amount: 0 });
+      flags.push(`${head}: 금액을 확인할 서류가 없어 이번 지급에서 뺐어요. 서류를 다시 받아야 해요(모의).`);
+      return;
+    }
+    lines.push({ label: `${head} — 사진 서류로 낸 진료 (보내기 전에 읽어 정한 금액)`, amount: c.estimate });
+    payable += c.estimate;
+  });
+  lines.push({ label: "지급액 합계", amount: payable });
+  flags.push("연간 한도 누계는 이 청구 안의 진료만 보고 셌어요(모의 규칙).");
+  flags.push("모의 산식으로 계산한 금액이에요. 실제 지급액은 약관과 심사 결과에 따라 달라질 수 있어요.");
+  return { payable, lines, flags };
 }

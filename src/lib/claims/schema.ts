@@ -96,6 +96,12 @@ export const UNREACHABLE_TABLE = `CREATE TABLE IF NOT EXISTS ci_unreachable (
   PRIMARY KEY (userId, hospitalId)
 )`;
 
+/**
+ * 청구서 덧정보 (claimId → JSON — store.ts ClaimMeta: 보내기 시작 표시, 보낼 때의 어림 범위, 읽지 못함·알림 표시).
+ * ci_unreachable 과 같은 까닭으로 IF NOT EXISTS 로 두고 쓰기 전에 만든다(이미 만들어진 시연 DB 에도 붙도록). seed 에서 비운다.
+ */
+export const CLAIM_META_TABLE = `CREATE TABLE IF NOT EXISTS ci_claim_meta (claimId TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}')`;
+
 export const CLAIMS_MODULE: DbModule = {
   name: "claims",
   tables: ["ci_cases", "ci_docs", "ci_claims"],
@@ -104,5 +110,7 @@ export const CLAIMS_MODULE: DbModule = {
   seed: () => {
     run(UNREACHABLE_TABLE);
     run("DELETE FROM ci_unreachable");
+    run(CLAIM_META_TABLE);
+    run("DELETE FROM ci_claim_meta");
   },
 };

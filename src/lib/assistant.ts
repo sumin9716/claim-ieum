@@ -38,7 +38,11 @@ function caseFact(c: CaseView) {
     진료일: koDate(c.date),
     종류: KIND[c.kind],
     낸_돈: won(c.paid),
-    예상_보험금: c.estimate.exact ? `약 ${won(c.estimate.amount)}` : `${rangeText(c.estimate.low, c.estimate.high)} (서류를 읽기 전의 범위)`,
+    예상_보험금: c.estimate.exact ? `약 ${won(c.estimate.amount)}`
+      // 어림인 이유를 구분한다 — 서류를 다 읽었는데 같은 날 짝 건 때문에 어림인 건을 '읽기 전'이라 하지 않는다 (v3 2차 검토 R2-13)
+      : c.estimate.roughReason === "group_partner" && c.estimate.waitingFor?.length
+        ? `${rangeText(c.estimate.low, c.estimate.high)} (서류는 읽었고, 같은 날 ${[...new Set(c.estimate.waitingFor.map((w) => w.hospitalName))].join("·")} 건의 서류를 읽으면 정해지는 범위)`
+        : `${rangeText(c.estimate.low, c.estimate.high)} (서류를 읽기 전의 범위)`,
     청구_기한: `${koDate(c.deadline)} (${daysLeftText(c.daysLeft)})${c.urgent ? " — 기한 임박" : ""}`,
     // 기한을 센 기준 — 입원은 퇴원일부터 센다(모의 규칙)
     기한_기준: c.kind === "inpatient" ? "퇴원한 날부터 3년 (입원을 퇴원일로 세는 것은 모의 규칙)" : "진료받은 날부터 3년",
@@ -97,6 +101,8 @@ export function facts(ctx: Ctx) {
       청구할_수_있는_건수: summary.open,
       예상_금액: summary.open ? rangeText(summary.low, summary.high) : "0원",
       금액이_확정됐는가: summary.exact,
+      서류를_읽기_전의_어림_건수: summary.beforeDocs,
+      같은_날_짝_건을_기다리는_어림_건수: summary.waitingPartner,
       기한_임박_건수: summary.urgent,
       가장_이른_기한: earliest ? { 병원: earliest.hospitalName, 진료일: koDate(earliest.date), 기한: koDate(earliest.deadline), 남은_날: earliest.daysLeft } : null,
       바로_보낼_수_있는_건수: summary.sendable,
@@ -264,6 +270,8 @@ function ruleAnswerRaw(d: Facts, q: string): string {
       : "지금은 받지 못한 보험금이 없어요. 병원에 다녀오신 뒤 '찾기'를 다시 눌러 주시면 제가 살펴볼게요.";
   }
   const urgent = s.기한_임박_건수 ? ` 그중 ${s.기한_임박_건수}건은 기한이 얼마 남지 않았어요.` : "";
-  const exact = s.금액이_확정됐는가 ? "" : " 서류를 읽기 전이라 어림한 범위예요.";
+  const exact = s.금액이_확정됐는가 ? ""
+    : s.서류를_읽기_전의_어림_건수 > 0 ? " 서류를 읽기 전이라 어림한 범위예요."
+      : " 같은 날 다른 건(약국 등)의 서류를 읽으면 금액이 정해져요.";
   return `청구할 수 있는 진료가 ${s.청구할_수_있는_건수}건 있고, 모두 받으시면 ${s.예상_금액}이에요.${urgent}${exact} ${CAVEAT}`;
 }

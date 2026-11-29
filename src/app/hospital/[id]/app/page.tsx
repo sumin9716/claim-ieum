@@ -32,6 +32,8 @@ export default async function PatientApp({ params, searchParams }: { params: Pro
   return (
     <>
       <Crumbs items={[["기관 목록", "/hospital"], [h.name, `/hospital/${h.id}`], ["환자용 자체 앱"]]} />
+      {/* 다른 가상 기관 화면과 같은 제목 구조: 화면 제목은 h1, 앱 안의 단계 제목은 h2 (v3 검토 ux-12 c) */}
+      <h1>{h.name} <span className="muted">환자용 자체 앱</span></h1>
       <p className="muted">
         병원이 환자에게 내주는 휴대전화 앱을 흉내 낸 화면입니다(휴대전화 폭). 창구 화면은 <Link href={`/hospital/${h.id}`}>원무 창구</Link>에 있습니다.
       </p>

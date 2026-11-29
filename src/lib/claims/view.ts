@@ -7,14 +7,14 @@ import { all, demoNow, run } from "../db";
 import { fixJosa, koDate, won } from "../format";
 import { getHospital } from "../hospital";
 import {
-  daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore,
+  daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore, roughEstimateGroup,
   type DocRequirement, type PremiumNotice, type Risk,
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
 import { docNeeds, isClaimable, isDead, isOpen, loadBoard, zeroText, type Board, type DocNeeds } from "./board";
 import { UNREACHABLE_TABLE } from "./schema";
-import type { CaseRow, DocRow, ExcludedWhy } from "./store";
+import { claimMeta, type CaseRow, type DocRow, type ExcludedWhy } from "./store";
 
 /**
  * 다음에 할 일.
@@ -75,8 +75,69 @@ export interface CaseView extends GapCase {
   s24Now: S24Block | null;
   /** 적용한 약관 판 이름 (계약이 없으면 null) */
   planLabel: string | null;
-  /** 4세대 비급여 보험료 차등제 안내 (해당 없으면 null) */
-  premium: PremiumNotice | null;
+  /** 4세대 비급여 보험료 차등제 안내 (해당 없으면 null). rough 면 어림(범위의 큰 쪽)으로 판단한 것이다 */
+  premium: PremiumView | null;
+  /** 서류를 읽어 확정한 금액이 찾을 때(실손24 건은 보낼 때)의 어림보다 적으면 그 설명. 아니면 null (v3 2차 검토 R2-9) */
+  belowRough: BelowRough | null;
+}
+
+/**
+ * 서류를 읽어 확정한 금액이 그 전에 보여 준 어림의 작은 쪽보다 적을 때의 설명 (v3 2차 검토 R2-9).
+ * 어림은 서류를 읽기 전이라 보상 제외 항목을 알 수 없다 — 줄었다면 무엇 때문인지(항목 이름·금액)를 말한다.
+ */
+export interface BelowRough {
+  /** 그 전에 보여 준 어림 범위와 확정한 금액 */
+  roughLow: number;
+  roughHigh: number;
+  amount: number;
+  /** 보상 제외로 본 항목. 비어 있으면 다른 까닭(가입하지 않은 특약 항목·연간 한도 등)이라 text 가 계산 근거를 보라고 한다 */
+  items: (ExcludedWhy & { hospitalName: string })[];
+  text: string;
+}
+
+export function belowRoughText(low: number, high: number, amount: number, items: readonly ExcludedWhy[]): string {
+  const range = rangeText(low, high);
+  if (items.length) {
+    return `서류를 읽어 보니 보상하지 않는 항목(${items.map((x) => `${x.label} ${won(x.amount)}`).join(", ")})이 있어, `
+      + `찾을 때 어림한 ${range}보다 적은 ${won(amount)}이에요. 치료 목적이었다면 보험사에 확인해 보세요.`;
+  }
+  return `서류를 읽어 보니 찾을 때 어림한 ${range}보다 적은 ${won(amount)}이에요. 줄어든 까닭은 계산 근거에서 볼 수 있어요.`;
+}
+
+/** 확정 금액(est)과 그 전의 어림(rough)으로 설명을 만든다. 어림이 없거나 확정이 아니거나 줄지 않았으면 null */
+export function belowRoughOf(
+  c: Pick<CaseRow, "hospitalName" | "excludedWhy">, est: { amount: number; exact: boolean },
+  rough: { low: number; high: number; exact?: boolean } | null | undefined,
+): BelowRough | null {
+  if (!rough || rough.exact || !est.exact || est.amount >= rough.low) return null;
+  const items = c.excludedWhy.map((x) => ({ ...x, hospitalName: c.hospitalName }));
+  return { roughLow: rough.low, roughHigh: rough.high, amount: est.amount, items, text: belowRoughText(rough.low, rough.high, est.amount, items) };
+}
+
+/**
+ * 찾을 때 보여 준 어림 — 찾을 때의 낸 돈(foundPaid)으로 같은 묶음과 함께 다시 계산한다 (board 의 어림과 같은 입력).
+ * 올린 서류로 만든 건(찾을 때의 낸 돈이 없음)은 어림을 보여 준 적이 없어 null
+ */
+function foundRough(b: Board, c: CaseRow): { low: number; high: number } | null {
+  if (c.foundPaid == null) return null;
+  const policy = b.policies.find((p) => p.id === b.est.get(c.id)?.policyId);
+  if (!policy) return null;
+  const members = c.groupKey ? b.cases.filter((m) => m.groupKey === c.groupKey && !isDead(m)) : [c];
+  const fromS24 = (m: CaseRow) => m.route === "s24" || m.foundBy.split(",").map((x) => x.trim()).includes("s24");
+  const r = roughEstimateGroup(members.map((m) => ({
+    id: m.id, paid: m.foundPaid ?? m.paid, kind: m.kind, hospitalType: m.hospitalType, source: fromS24(m) ? "s24" as const : "card" as const,
+  })), policy);
+  const x = r.cases.find((k) => k.id === c.id)?.estimate;
+  return x ? { low: x.low, high: x.high } : null;
+}
+
+/** 건의 '그 전의 어림': 청구서로 보낸 건은 보낼 때의 예상액(어림이었으면 범위), 아니면 찾을 때의 어림 */
+function earlierRough(b: Board, c: CaseRow): { low: number; high: number; exact?: boolean } | null {
+  if (c.claimId) {
+    const sent = claimMeta(c.claimId).sentEst?.[c.id];
+    if (sent) return sent;
+  }
+  return foundRough(b, c);
 }
 
 const BLOCK_TEXT: Record<S24Block, string> = {
@@ -137,6 +198,16 @@ interface ExplainExtra {
   nothing: SkipReason | null;
 }
 
+/**
+ * 서류는 다 확인했는데 같은 날 묶음의 다른 건 때문에 금액이 어림인 건의 덧말 (v3 2차 검토 R2-13).
+ * '서류를 읽기 전'이 아니라 무엇을 기다리는지 말한다. 그 밖의 건은 빈 문자열
+ */
+function partnerText(est: Estimate): string {
+  if (est.exact || est.roughReason !== "group_partner" || !est.waitingFor?.length) return "";
+  const names = [...new Set(est.waitingFor.map((w) => w.hospitalName))].join("·");
+  return ` 같은 날 ${names} 건과 공제를 함께 나눠요 — 그 건의 서류를 읽으면 금액이 정해져요. 함께 청구하면 좋아요.`;
+}
+
 function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirement[], est: Estimate, s24Now: S24Block | null, x: ExplainExtra): string {
   const { fb } = x;
   if (x.nothing) {
@@ -160,19 +231,21 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
       if (x.expired) return `청구 기한(${koDate(x.deadline)})이 지나 이 청구서는 보낼 수 없어요. 청구서를 지워 주세요. 사정이 있으면 우체국 창구에 물어보세요.`;
       if (fb?.paperReady) return `청구서가 준비됐어요. ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 보내요. 본인이 '보내기'를 누르면 접수돼요.`;
       if (fb?.permanent) return `${BLOCK_TEXT[fb.block]} 청구서를 지우고 이 진료에 ${labels(fb.paperNeeds.missing)} 사진을 올린 뒤 다시 만들어 주세요.`;
-      return "청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.";
+      return `청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.${partnerText(est)}`;
     case "review": return "올린 서류에 확인할 곳이 있어요. 읽은 값이 맞는지 봐 주세요.";
     case "reading": return "서류를 읽고 있어요. 잠시만 기다려 주세요.";
-    case "ready":
+    case "ready": {
+      const partner = partnerText(est);
       if (fb?.paperReady) {
-        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
+        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
       }
       if (fb && action === "need_docs") {
-        return `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
+        return `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
       }
       return action === "need_docs"
-        ? `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
-        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요. 청구서를 만들어 보내면 돼요.`;
+        ? `서류를 읽었어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
+        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeText(est.low, est.high)}이에요.${partner} 청구서를 만들어 보내면 돼요.`;
+    }
     default:
       if (c.route === "s24") {
         if (s24Now && fb?.paperReady) return `${VIA_PHOTO_TEXT[s24Now]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
@@ -208,13 +281,37 @@ function noncoveredReceived(b: Board): number {
   return sum;
 }
 
-/** 4세대 계약이면 이번에 더하는 비급여 보험금으로 할증 구간이 어떻게 되는지 알려 준다. 그 밖의 계약은 null */
-export function premiumNotice(b: Board, caseIds: readonly string[]): PremiumNotice | null {
+/** 4세대 차등제 안내 + 이번에 더한 금액이 어림인가 */
+export type PremiumView = PremiumNotice & {
+  /** 서류를 읽기 전의 건이 있어 비급여 보험금을 범위의 큰 쪽(noncoveredPayMax)으로 셌다 — 문구에 '어림'을 밝힌다 */
+  rough: boolean;
+};
+
+const ROUGH_PREMIUM_NOTE = "서류를 읽기 전이라 비급여 보험금을 받을 수 있는 큰 쪽으로 셌어요 — 어림이라 실제와 다를 수 있어요.";
+
+/**
+ * 4세대 계약이면 이번에 더하는 비급여 보험금으로 할증 구간이 어떻게 되는지 알려 준다. 그 밖의 계약은 null.
+ * 서류를 읽기 전의 건(낸 돈만 앎)은 급여·비급여 나눔을 몰라 비급여 보험금이 0 부터 범위의 큰 쪽까지다.
+ * '보험료가 오를 수 있어요'는 놓치면 안 되는 안내라 큰 쪽(noncoveredPayMax)으로 판단하고, 어림이라고 밝힌다 (v3 2차 검토 R2-10 —
+ * 전에는 확정된 비급여 보험금만 더해 실손24 로 보낼 건의 안내가 늘 비어 있었다).
+ */
+export function premiumNotice(b: Board, caseIds: readonly string[]): PremiumView | null {
   const policyIds = new Set(caseIds.map((id) => b.est.get(id)?.policyId).filter((x): x is string => !!x));
   const policy = b.policies.find((p) => policyIds.has(p.id));
   if (!policy || policy.plan !== "gen4") return null;
-  const adding = caseIds.reduce((s, id) => s + (b.est.get(id)?.noncoveredPay ?? 0), 0);
-  return premiumTier({ plan: policy.plan, received: noncoveredReceived(b), adding });
+  let adding = 0;
+  let rough = false;
+  for (const id of caseIds) {
+    const e = b.est.get(id);
+    if (!e) continue;
+    if (e.estimate.exact) adding += e.noncoveredPay;
+    else {
+      adding += e.noncoveredPayMax;
+      if (e.noncoveredPayMax > 0) rough = true;
+    }
+  }
+  const notice = premiumTier({ plan: policy.plan, received: noncoveredReceived(b), adding });
+  return { ...notice, rough, message: rough && notice.message ? `${notice.message} ${ROUGH_PREMIUM_NOTE}` : notice.message };
 }
 
 export function buildCaseView(b: Board, c: CaseRow): CaseView {
@@ -270,6 +367,7 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     s24Now: open ? s24Now : null,
     planLabel: policy ? planSpec(policy).label : null,
     premium: c.confirmed && isOpen(c) ? premiumNotice(b, [c.id]) : null,
+    belowRough: c.confirmed && e.estimate.exact ? belowRoughOf(c, e.estimate, earlierRough(b, c)) : null,
   };
 }
 
@@ -313,6 +411,13 @@ export interface Summary {
   high: number;
   /** 모든 건의 금액이 서류로 확정됐는가 */
   exact: boolean;
+  /**
+   * 금액이 어림인 청구 대상 건을 이유로 나눈 수 (v3 2차 검토 R2-13).
+   *   beforeDocs: 이 건의 서류를 아직 읽지(확인하지) 않아 어림 — '서류를 읽기 전의 어림'은 이것만 센다
+   *   waitingPartner: 서류는 다 확인했지만 공제를 함께 나누는 같은 날 다른 건(약국 등)의 서류가 아직이라 어림
+   */
+  beforeDocs: number;
+  waitingPartner: number;
   /**
    * 기한이 90일 이하로 남은 건 수와 가장 가까운 기한 — 청구 대상 건과, 청구서에 담겨 본인의 보내기를 기다리는 건을 함께 센다
    * (가족이 준비해 두고 아직 보내지 않은 청구서의 기한도 흐르기 때문 — v3 검토 flow-5)
@@ -358,6 +463,8 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     low: open.reduce((s, v) => s + v.estimate.low, 0),
     high: open.reduce((s, v) => s + v.estimate.high, 0),
     exact: open.every((v) => v.estimate.exact),
+    beforeDocs: open.filter((v) => !v.estimate.exact && v.estimate.roughReason !== "group_partner").length,
+    waitingPartner: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "group_partner").length,
     urgent: urgent.length,
     nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0).map((v) => v.deadline).sort()[0] ?? null,
     urgentDrafted: urgent.filter((v) => v.stage === "drafted").length,
@@ -410,6 +517,25 @@ export function urgentText(s: Pick<Summary, "urgent"> & Partial<Pick<Summary, "u
   const open = s.urgent - drafted;
   return (open > 0 ? ` 그중 ${open}건은 청구 기한이 석 달도 남지 않았어요.` : "")
     + (drafted > 0 ? ` 보내기를 기다리는 청구서에도 기한이 석 달도 남지 않은 진료가 ${drafted}건 있어요.` : "");
+}
+
+/**
+ * 받을 돈 합계의 덧말 — 확정한 건, 서류를 읽기 전의 어림, 같은 날 짝 건을 기다리는 어림을 나눠 말한다 (v3 2차 검토 R2-13 —
+ * 서류를 다 읽은 건까지 '서류를 읽기 전의 어림'으로 세었다). 모두 확정이면(또는 건이 없으면) null.
+ * 화면의 components/cases/text.ts estimateNote 를 대신할 수 있게 같은 첫 두 문장을 쓴다.
+ */
+export function estimateNoteText(s: Pick<Summary, "open" | "exact" | "beforeDocs" | "waitingPartner">): string | null {
+  const n = s.open;
+  if (n === 0 || s.exact) return null;
+  const rough = s.beforeDocs + s.waitingPartner;
+  const done = Math.max(0, n - rough);
+  if (done === 0 && s.waitingPartner === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
+  const parts = [
+    done > 0 ? `${done}건은 서류로 확인한 금액` : "",
+    s.beforeDocs > 0 ? `${s.beforeDocs}건은 서류를 읽기 전의 어림` : "",
+    s.waitingPartner > 0 ? `${s.waitingPartner}건은 서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림` : "",
+  ].filter(Boolean);
+  return `${n}건 가운데 ${parts.join(", ")}이에요.`;
 }
 
 /** 요약을 한 문장으로 (알림·도우미가 쓴다) */

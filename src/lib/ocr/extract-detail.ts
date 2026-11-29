@@ -5,7 +5,7 @@
  */
 import type { OcrCheck, ParsedRow } from "../types";
 import { findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, type Ctx, type MoneyRead } from "./fields";
-import { extractReceiptIds, idField, NAME_CHECK, type Draft, newDraft, parseOrgName, periodCheck, toMoneyIn } from "./extract-receipt";
+import { extractReceiptIds, idField, type Draft, newDraft, ORG_CHECK, parseOrgName, periodCheck, toMoneyIn } from "./extract-receipt";
 import { cxOf, cyOf, type Cell } from "./layout";
 import { hangul, matchLabel, snap, type LabelKey } from "./lexicon";
 import { parseDate, parseMoney } from "./normalize";
@@ -228,7 +228,7 @@ export async function extractDetail(ctx: Ctx, allowRepair: boolean): Promise<Dra
   d.fields.hospitalName = await idField(ctx, ["hospitalName"], (t) => {
     const v = parseOrgName(t);
     return v && hangul(v).length >= 3 ? v : null;
-  }, ["inline", "right", "next"], NAME_CHECK);
+  }, ["inline", "right", "next"], ORG_CHECK);
 
   const start = (d.fields.periodStart?.value as string | null) ?? null, end = (d.fields.periodEnd?.value as string | null) ?? null;
   const pc = periodCheck(start, end);

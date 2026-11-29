@@ -121,7 +121,9 @@ describe("judge — 본인 대조", () => {
     const j = judge(kim(), "receipt", receipt({ patientName: "김영지" }), OK, []);
     expect(j.status).toBe("review");
     expect(j.reviewFields).toContain("patientName");
-    expect(j.issues.join(" ")).toContain("김영자 님의 서류가 맞는지");
+    // 2차 검토 R2-5: 문구가 '서류의 환자 이름(○○)이 본인(○○)과 달라요 — 본인 서류가 맞는지 확인해 주세요'로 바뀌었다
+    expect(j.issues.join(" ")).toContain("서류의 환자 이름(김영지)이 본인(김영자)과 달라요");
+    expect(j.issues.join(" ")).toContain("본인 서류가 맞는지");
     expect(j.checks.find((c) => c.id === "identity")).toMatchObject({ ok: false });
     // 다른 병원의 서류나 환자등록번호가 다른 서류는 근거가 되지 못한다
     const elsewhere = other("detail", detail(K1_ROWS(), { hospitalName: "범어든든내과의원" }));
@@ -141,17 +143,20 @@ describe("judge — 본인 대조", () => {
     expect(judge(kim(), "receipt", receipt({ patientName: "김영지" }), OK, [alsoOff]).status).toBe("review");
   });
 
-  it("같은 영수증번호의 다른 서류, 같은 날의 영수증도 근거가 된다 (세부내역서 · 처방전 · 확인서)", () => {
+  it("같은 영수증번호의 다른 서류는 근거가 된다. 같은 날의 영수증은 이름이 한 글자 다른 처방전·확인서의 근거가 되지 못한다 (2차 검토 R2-5)", () => {
     const myReceipt = other("receipt", receipt());
     // 세부내역서: 환자등록번호를 못 읽었어도 영수증번호가 같다
     expect(judge(kim(), "detail", detail(K1_ROWS(), { patientName: "김영지", chartNo: null }), OK, [myReceipt]).status).toBe("ok");
-    // 처방전·확인서: 같은 병원 같은 날의 본인 영수증이 있다
+    // 처방전·확인서: 같은 병원 같은 날의 본인 영수증이 있어도, 이름이 한 글자 다르면 형제·자매(김영숙·김영지)의 서류일 수 있다 —
+    // 1차에서는 이 연결로 통과시켰지만(ok), 그래서 가족의 처방전이 본인 것으로 들어갔다. 이제는 사람이 확인한다
     const rx: StoredParsed = {
       ...receipt(), docType: "prescription", kind: null,
       fields: { hospitalCode: f("37300015"), hospitalName: f("수성튼튼정형외과의원"), patientName: f("김영지"), kcd: f("M17.9"), rxNo: f("20240112-제00009호"), periodStart: f("2024-01-12"), periodEnd: f("2024-01-12") },
       checks: [{ id: "quality", label: "", ok: true, detail: "" }],
     };
-    expect(judge(kim(), "prescription", rx, OK, [myReceipt]).status).toBe("ok");
+    expect(judge(kim(), "prescription", rx, OK, [myReceipt]).status).toBe("review");
+    // 이름을 바르게 읽은 처방전은 그대로 통과한다
+    expect(judge(kim(), "prescription", { ...rx, fields: { ...rx.fields, patientName: f("김영자") } }, OK, [myReceipt]).status).toBe("ok");
     expect(judge(kim(), "prescription", rx, OK, []).status).toBe("review");
     // 날짜가 다른 영수증은 근거가 아니다
     expect(judge(kim(), "prescription", rx, OK, [other("receipt", receipt({ periodStart: "2024-01-26", periodEnd: "2024-01-26", receiptNo: "202401-01999" }))]).status).toBe("review");

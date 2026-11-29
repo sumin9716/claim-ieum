@@ -16,8 +16,8 @@ import type { BBox, OcrLine, OcrWord } from "../types";
 
 export type Lang = "kor+eng" | "kor" | "eng";
 
-/** 페이지 분할 방식. 6: 한 덩어리의 글 / 7: 한 줄 / 11: 흩어진 글 */
-export type Psm = "4" | "6" | "7" | "11" | "12";
+/** 페이지 분할 방식. 6: 한 덩어리의 글 / 7: 한 줄 / 8: 낱말 하나 / 11: 흩어진 글 */
+export type Psm = "4" | "6" | "7" | "8" | "11" | "12";
 
 /** 단어와 그 안의 글자 하나하나의 위치 (계약의 OcrWord 에 글자 위치를 덧붙인 것 — 모듈 안에서만 쓴다) */
 export interface WordEx extends OcrWord {

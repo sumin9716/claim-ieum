@@ -144,7 +144,8 @@ describe("접수 뒤 서류 검토", () => {
     expect(sent.docsToRead).toBe(7);
     expect(sent.claim).toMatchObject({ state: "sent", status: "received", estExact: false });
     expect(sent.claim.review).toMatchObject({ state: "queued", total: 7, done: 0, result: null });
-    expect(insurerClaim(sent.receiptNo)).toMatchObject({ estAmount: draft.estAmount, review: null });
+    // 서류를 읽기 전의 어림이라 금액(어림의 작은 쪽) 대신 범위를 보낸다 (v3 2차 검토 R2-11 — 전에는 estAmount: draft.estAmount 를 기대했다)
+    expect(insurerClaim(sent.receiptNo)).toMatchObject({ estAmount: null, estRange: { low: draft.estLow, high: draft.estHigh }, review: null });
     // 받은 서류는 보관함에 들어 있고(아직 읽지 않음) 건에 붙어 보인다
     const pending = caseView(kim, cases[0].id).docs;
     expect(pending.map((d) => [d.source, d.readState, d.status])).toEqual([["s24", "pending", "review"], ["s24", "pending", "review"]]);

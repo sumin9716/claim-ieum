@@ -1,5 +1,5 @@
 /** 청구이음의 사람·계약·가족 연결·알림·감사 기록 테이블 */
-import { run, today } from "./db";
+import { demoNow, run, today } from "./db";
 import type { DbModule } from "./db";
 import { PERSONAS } from "./personas";
 import { addDays } from "./dates";
@@ -30,7 +30,8 @@ CREATE TABLE audit (
 `;
 
 function seed() {
-  const now = new Date().toISOString();
+  // 화면에 보이는 연결 시각은 시연 시계로 (알림·감사·위임 요청과 같은 시계 — v3 2차 검토 R2-12)
+  const now = demoNow().toISOString();
   for (const p of PERSONAS) {
     run(
       "INSERT INTO users (id,name,birth,sex,phone,role,account,designatedProxyId) VALUES (?,?,?,?,?,?,?,?)",

@@ -34,13 +34,13 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted }: {
       router.push(`/gaps/${r.case.id}?up=${r.createdCase ? "new" : "added"}#docs`);
     } else router.refresh();
   }, [router]);
-  const { busy, result, err, run, clear } = useDocJob(onDone);
+  const { busy, ticket, result, err, run, clear } = useDocJob(onDone);
   const off = !canDraft || !!busy || moving;
 
   return (
     <>
       <Uploader caseId={null} disabled={off} disabledWhy={canDraft ? null : lockedWhy} run={run} />
-      {busy && <Reading label={busy} />}
+      {busy && <Reading label={busy} ticket={ticket} />}
       {err && <p className="error" role="alert">{err}</p>}
       {moving && result?.case && (
         <div className="result ok" role="status">

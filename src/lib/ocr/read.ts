@@ -94,12 +94,26 @@ async function readAll(gray: Gray, r: Region, charH: number, scales: number[], l
 /** 세로로 한 글자씩 쌓은 좁은 칸(기본항목·선택항목)은 읽을 수 없고 쓸 데도 없다 */
 const isVertical = (r: Region, charH: number) => r.bounded && r.box.x1 - r.box.x0 < charH * 2.6 && r.bands.length >= 3;
 
+/**
+ * 아무것도 읽히지 않은 칸을 마지막으로 한 번 더: 글자가 있는 자리(ink)만 잘라 3배로 키워 '낱말 하나'(PSM 8)로 읽는다.
+ * 깨끗한 확인서의 '통원일' 라벨 칸이 줄 단위로는 세 배율 모두에서 빈 결과가 나와 진료 시작일을 찾지 못한 일이 있었다(알려진 문제 K3).
+ * 같은 칸이 이 방식으로는 확신도 93 으로 읽혔다. 라벨 칸은 대개 낱말 하나라 이 방식이 맞는다.
+ * 또렷하게(확신도 70 이상) 한글·숫자가 나올 때만 받는다 — 도장·괘선 조각에서 지어낸 글자가 라벨로 잡히지 않게.
+ */
+const RESCUE_SCALE = 3;
+const RESCUE_MIN_CONF = 70;
+async function rescue(gray: Gray, r: Region, charH: number): Promise<Reading> {
+  const got = await readBox(gray, r.ink, "8", charH, RESCUE_SCALE);
+  return plausible(got) && got.confidence >= RESCUE_MIN_CONF ? got : EMPTY;
+}
+
 /** 모든 칸을 읽는다 */
 export async function readRegions(gray: Gray, regions: Region[], charH: number): Promise<Cell[]> {
   const cells = await Promise.all(
     regions.map(async (r): Promise<Cell> => {
       const vertical = isVertical(r, charH);
-      const got = vertical ? EMPTY : await readAll(gray, r, charH, [SCALE_FIRST, SCALE_AGAIN, SCALE_THIRD]);
+      let got = vertical ? EMPTY : await readAll(gray, r, charH, [SCALE_FIRST, SCALE_AGAIN, SCALE_THIRD]);
+      if (!vertical && !got.lines.length && r.bands.length === 1) got = await rescue(gray, r, charH);
       return { ...r, id: 0, lines: got.lines, text: got.text, unread: !vertical && got.lines.length === 0 };
     }),
   );

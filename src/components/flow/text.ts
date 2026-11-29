@@ -107,3 +107,31 @@ export function familyActs(entries: readonly { at: string; actorId: string; acto
       return { at: e.at, who: e.actorName, what };
     });
 }
+
+// ───────────────────────── 보낸 뒤: 지급이 기다리는 것 · 서류 검토 결과 (v3 2차 검토 R2-2 · R2-6) ─────────────────────────
+
+/**
+ * 지급이 서류 검토를 기다릴 때(ClaimView.waitingForReview.what)의 제목. 본문은 본체가 준 text 를 그대로 쓴다.
+ * 담당자 확인은 이 시연의 가상 우체국보험 규칙이라 '모의'를 붙인다.
+ */
+export const WAIT_TITLE = {
+  reading: "서류를 읽는 중이라 지급을 기다려요",
+  unreadable: "서류를 읽지 못해 지급을 기다려요",
+  failed: "서류 검토를 마치지 못해 지급을 기다려요",
+  staff: "보험사 담당자가 원본 서류를 확인해요 (모의)",
+} as const;
+
+/** 검토 결과의 맨 끝 일반 안내 — 모든 검토에 붙으므로 '걸리는 것'으로 세지 않는다 */
+const GENERAL_FLAG = /^모의 산식/;
+
+/**
+ * 서류 검토 결과에서 어르신께 알릴 주의 표시와, '서류에서 따로 걸리는 것이 없었어요'라고 말해도 되는지.
+ * 일반 안내(모의 산식…)를 뺀 표시가 하나라도 있거나, 검토가 다 끝나지 않았으면(partial · unreadable) 깨끗하다고 하지 않는다 —
+ * 질병분류기호 서류가 없는 청구에 '걸리는 것이 없었어요'가 나갔다 (v3 2차 검토 R2-6).
+ */
+export function reviewVerdict(review: { flags: readonly string[]; state?: string | null } | null | undefined): { flags: string[]; clean: boolean } {
+  if (!review) return { flags: [], clean: false };
+  const flags = review.flags.filter((f) => !GENERAL_FLAG.test(f));
+  const done = review.state == null || review.state === "complete";
+  return { flags, clean: done && flags.length === 0 };
+}

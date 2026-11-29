@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { ActionButton } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { Box, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
+import { Refresher } from "@/components/flow/Refresher";
 import { SendPanel } from "@/components/flow/SendPanel";
+import { roughWhy } from "@/components/cases/text";
 import { KIND, docNames, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
 import { casesOf, claimView, type CaseView, type ClaimView } from "@/lib/claims";
 import { AppError, helpersOf, policiesOf } from "@/lib/core";
@@ -76,17 +78,23 @@ export default async function SendPage({ params, searchParams }: { params: Promi
     <>
       <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
       <ul className="list">
-        {claim.cases.map((c) => (
-          <li key={c.id} className="card">
-            <div className="f-head">
-              <span className="f-title">{c.hospitalName}</span>
-              <span className="tag f-grey">{KIND[c.kind]}</span>
-            </div>
-            <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
-            <p>예상 보험금 <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
-            <p className="f-sub"><span aria-hidden>{c.route === "s24" ? "🏥" : "📷"}</span> {howSent(views.get(c.id), c)}</p>
-          </li>
-        ))}
+        {claim.cases.map((c) => {
+          const v = views.get(c.id);
+          // 어림이면 범위의 근거 한 줄 (v3 2차 검토 R2-11)
+          const why = !c.estimate.exact && v ? roughWhy(v.estimate, { receiptRead: v.coveredSelf != null }) : null;
+          return (
+            <li key={c.id} className="card">
+              <div className="f-head">
+                <span className="f-title">{c.hospitalName}</span>
+                <span className="tag f-grey">{KIND[c.kind]}</span>
+              </div>
+              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}</p>
+              <p>예상 보험금 <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              {why && <p className="f-sub">{why.text}</p>}
+              <p className="f-sub"><span aria-hidden>{c.route === "s24" ? "🏥" : "📷"}</span> {howSent(v, c)}</p>
+            </li>
+          );
+        })}
       </ul>
       <section className="card" aria-label="예상 보험금과 받는 계좌">
         <p className="f-strong">{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
@@ -107,6 +115,27 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       {claim.premium?.message && <Box kind="warn" icon="📈" title="보험료 안내">{claim.premium.message}</Box>}
     </>
   );
+
+  // ───────────────────────── 보내는 중 ─────────────────────────
+  // 보내기를 누른 뒤 실손24 전송·접수가 끝나기 전이다. 이때 지우거나 고치면 본체가 409 로 막는다 —
+  // 단추를 보여 주지 않고 지금 하는 일을 알린 뒤, 끝나면 진행 화면으로 넘어가게 몇 초마다 새로 그린다 (v3 2차 검토 R2-1)
+  if (claim.sending) {
+    return (
+      <>
+        <FlowSteps now={3} />
+        <h1>{isOwner ? "보내고 있어요" : `${subject.name} 님의 청구서를 보내고 있어요`}</h1>
+        <Box kind="info" icon="📨" title="이 청구서를 보내고 있어요" role="status">
+          <p>병원 서류를 실손24로 보내고 우체국보험에 접수하는 중이에요. 보통 몇 초에서 1분쯤 걸려요.</p>
+          <p>보내는 동안에는 청구서를 지우거나 고칠 수 없어요. 끝나면 ‘청구 진행’ 화면으로 넘어가요.</p>
+        </Box>
+        <Refresher seconds={2} />
+        {summary}
+        <div className="f-actions">
+          <Link className="btn ghost" href="/claims">청구 내역 보기</Link>
+        </div>
+      </>
+    );
+  }
 
   // ───────────────────────── 가족이 열었을 때 ─────────────────────────
   if (!isOwner) {

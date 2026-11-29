@@ -4,7 +4,7 @@
 import { gradeDoc, norm, type DocGrade } from "@/app/lab/_lib/grade";
 import { judge } from "@/lib/claims/upload";
 import { assessDoc, readDocument } from "@/lib/ocr";
-import type { DocType, ParsedDoc, User } from "@/lib/types";
+import type { DocType, FieldKey, ParsedDoc, User } from "@/lib/types";
 import type { EvalCase } from "./cases";
 
 export interface CaseRecord {
@@ -20,6 +20,8 @@ export interface CaseRecord {
   /** assessDoc 의 판정. 파일을 읽지 못해 오류가 나면 rejected 로 친다 */
   status: "ok" | "review" | "rejected";
   issues: string[];
+  /** assessDoc 이 사람 확인으로 넘긴 항목 (오경보를 세는 데 쓴다 — 맞게 읽었는데 넘긴 것) */
+  reviewFields: FieldKey[];
   failedChecks: string[];
   confidence: number;
   angle: number;
@@ -52,7 +54,7 @@ export async function runCase(c: EvalCase): Promise<{ record: CaseRecord; image:
     return {
       image, ext, parsed: null,
       record: {
-        ...base, readType: "error", typeConfidence: 0, status: "rejected", issues: [error], failedChecks: [], confidence: 0, angle: 0, ms: 0,
+        ...base, readType: "error", typeConfidence: 0, status: "rejected", issues: [error], reviewFields: [], failedChecks: [], confidence: 0, angle: 0, ms: 0,
         grade: null, afterClaim: null, afterClaimIssues: [], afterClaimWrong: false, error,
       },
     };
@@ -76,7 +78,7 @@ export async function runCase(c: EvalCase): Promise<{ record: CaseRecord; image:
     image, ext, parsed,
     record: {
       ...base, note: c.note,
-      readType: parsed.docType, typeConfidence: parsed.typeConfidence, status: a.status, issues: a.issues,
+      readType: parsed.docType, typeConfidence: parsed.typeConfidence, status: a.status, issues: a.issues, reviewFields: a.reviewFields,
       failedChecks: parsed.checks.filter((k) => !k.ok).map((k) => k.id),
       confidence: parsed.confidence, angle: parsed.angle, ms: parsed.ms, grade, afterClaim, afterClaimIssues, afterClaimWrong, error: null,
     },

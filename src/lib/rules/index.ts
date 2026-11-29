@@ -4,8 +4,9 @@
  * ※ 모의 규칙이다. 수치의 근거와 확신도는 plans.ts 에, 실제 지급액은 약관과 심사에 따른다.
  *
  * 쓰는 순서 (청구이음 쪽):
- *   1) 찾은 직후(낸 돈만 앎)      roughEstimate({ paid, kind, hospitalType }, policy) → 범위(low~high), exact=false
+ *   1) 찾은 직후(낸 돈만 앎)      roughEstimate({ paid, kind, hospitalType, source?, split? }, policy) → 범위(low~high), exact=false
  *                               같은 날 외래+약국 묶음은 roughEstimateGroup 으로 보면 4세대 합산 공제가 반영된다
+ *                               결과의 basis 는 범위의 근거(card: 카드 결제만 / s24: 실손24 조회 / split: 급여·비급여 나눔까지 앎)
  *   2) 묶음 번호                 withGroupKeys(cases) — 같은 날·같은 질병(또는 같은 처방전)의 외래·약국을 한 묶음으로
  *   3) 서류 확인 뒤              tagAmounts(세부 항목) 로 excluded·manual·injection·mri 를 채우고
  *                               estimateCases(ruleCases, policies) → 건별 Estimate 와 SkipReason

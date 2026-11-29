@@ -11,12 +11,15 @@ CREATE TABLE ins_claims (
   receiptNo TEXT PRIMARY KEY, receivedAt TEXT NOT NULL, clockAt TEXT NOT NULL,
   claimId TEXT NOT NULL UNIQUE, userId TEXT NOT NULL, insuredName TEXT NOT NULL,
   policyId TEXT NOT NULL, product TEXT NOT NULL, account TEXT NOT NULL,
-  estAmount INTEGER NOT NULL, transmissionNo TEXT,
+  -- 청구인의 예상 보험금. 서류를 읽기 전의 어림뿐이면 NULL 이고 범위(estLow~estHigh)만 있을 수 있다
+  estAmount INTEGER, estLow INTEGER, estHigh INTEGER, transmissionNo TEXT,
   -- 청구한 진료 목록과 낸 서류 목록 (JSON)
   cases TEXT NOT NULL, docs TEXT NOT NULL,
   draftedByName TEXT,
   -- 접수 뒤 서류를 읽어 붙인 검토 결과 (JSON, 없으면 NULL)
-  review TEXT, reviewedAt TEXT
+  review TEXT, reviewedAt TEXT,
+  -- 담당자 확인(모의)으로 원본 기록에서 산정한 결과 (JSON, 없으면 NULL). 있으면 그 금액으로 지급 완료
+  staff TEXT
 );
 CREATE INDEX ins_claims_by_user ON ins_claims (userId, receivedAt);
 `;

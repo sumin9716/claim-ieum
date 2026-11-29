@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
-import { ESTIMATE_CAVEAT, KIND_LABEL, SKIP_TITLE, estimateNote, fixJosa, rangeWon, toCard } from "@/components/cases/text";
+import { KIND_LABEL, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, rangeWon, toCard } from "@/components/cases/text";
 import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -57,7 +57,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       // 기한 임박 건수에는 보내기를 기다리는 청구서의 건도 들어 있어 따로 말한다 (v3 검토 flow-5)
       + urgentText(sum)
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${sum.needDocs + sum.review}건이에요.`
-      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${ESTIMATE_CAVEAT}`)
+      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
     : `지금은 청구할 진료가 없어요.${urgentText(sum)}`;
   const note = estimateNote(open);
   const lockedWhy = ctx.canDraft ? null

@@ -476,6 +476,15 @@ export interface Estimate {
   lines: EstimateLine[];
   /** "약관 확인 필요" 같은 주의 문구 */
   notes: string[];
+  /**
+   * (선택, v3 2차 검토 R2-13) 어림(exact=false)인 이유 — 청구이음의 건 계산(claims/board)이 채운다.
+   *  - "own_docs": 이 건의 서류를 아직 읽지 않았다(또는 다 확인하지 않았다)
+   *  - "group_partner": 이 건의 서류는 다 확인했지만, 공제를 함께 나누는 같은 날 묶음의 다른 건(waitingFor)이 아직 어림이다
+   * 확정이면 없다.
+   */
+  roughReason?: "own_docs" | "group_partner";
+  /** (선택) roughReason 이 group_partner 일 때, 서류를 읽으면 이 건의 금액이 정해지는 묶음 상대 건 */
+  waitingFor?: { caseId: string; hospitalName: string; date: string }[];
 }
 
 export type ClaimStatus = "received" | "reviewing" | "paid";

@@ -4,12 +4,15 @@
  * 환자 성명, 질병분류기호, 발급일, 처방 의약품(명칭·1일 투여횟수·총 투약일수).
  */
 import type { OcrField } from "../types";
-import { confirm, crossCheck, emptyField, findLabelCells, pick, pickByReread, toField, type Ctx, type Where } from "./fields";
-import { idField, NAME_CHECK, newDraft, parseOrgName, type Draft } from "./extract-receipt";
+import { confirm, CROSS_AGREED, crossCheck, emptyField, findLabelCells, pick, pickByReread, toField, votesAt, type Ctx, type Where } from "./fields";
+import { idField, NAME_CHECK, newDraft, ORG_CHECK, parseOrgName, type Draft } from "./extract-receipt";
 import { cxOf, cyOf, rightOf, type Cell } from "./layout";
 import { hangul } from "./lexicon";
 import { isLooseKcd, parseCount, parseDate, parseDigits, parseKcd, parseName, parseRxNo } from "./normalize";
 import { findColumns } from "./table";
+
+/** eng 모델로 한 칸을 다시 셀 때의 배율 (1배에서는 글자를 빠뜨리는 일이 잦아 뺐다) */
+const ENG_SCALES = [1.5, 2, 3];
 
 /** 질병분류기호를 이 확신도 아래로 읽었으면 다른 모델로 읽어 같은 값이 나와야 믿는다 */
 const KCD_SURE = 90;
@@ -24,24 +27,44 @@ const engKcd = (t: string): string | null => parseKcd(t) ?? parseKcd(t.replace(/
  * 질병분류기호 칸: 라벨로 찾고, 같은 칸을 다시 읽고, 영문 단독 모델(eng)로 한 번 더 읽는다.
  * 확신도가 낮거나 모양이 흔들린 값(숫자 자리의 영문, 빠진 마침표, '$')은 eng 모델로도 같은 값이 나올 때만 믿는다.
  * (사진에서 R42 → B42, J00 → I00 처럼 첫 글자 하나가 다른 영문으로 읽혀 두 번 같게 나온 일이 있었다.)
+ * 거꾸로, 두 모델이 같은 값을 냈으면 Tesseract 의 단어 확신도가 낮아도 믿는다(CROSS_AGREED) — 2차 수정(R2-4)에서 더한 것.
+ * 깨끗한 서류에서 맞게 읽은 기호가 단어 확신도 16~62 때문에 사람 확인으로 넘어가던 일(K3 의 S72.00, J20.9·M75.1·E11.9)이 평가 집합에서 10장이었다.
  */
 export async function kcdField(ctx: Ctx, order: readonly Where[]): Promise<OcrField<string>> {
+  const same = (a: string, b: string) => a === b;
   const f = pick(ctx, ["kcd"], parseKcd, order);
   if (f) {
     const needCross = f.confidence < KCD_SURE || isLooseKcd(f.raw);
     const c = await confirm(ctx, f, parseKcd, undefined, { cross: "eng", needCross, crossParse: engKcd });
+    if (c.unread) {
+      // 같은 모델로 다시 읽은 두 번이 값을 내지 못했다(확인하지 못함). 다른 모델이 처음 값과 같은 값을 내면 두 모델이 맞춘 것이다
+      const x = await crossCheck(ctx, f.cell, f.value, engKcd, same, "eng");
+      return { ...toField(f), value: f.value, confidence: x.result === "same" ? CROSS_AGREED : Math.min(c.confidence, 55) };
+    }
     return { ...toField(f), value: c.value, confidence: c.confidence };
   }
   // 처음 읽은 글자가 기호 모양이 아니다. kor+eng 모델은 첫 글자 E·J 를 숫자 6·7 로 읽는 일이 잦아(깨끗한 처방전의 E11.9 → '611.9',
   // J18.9 → '718.9') 같은 모델로 다시 읽어도 소용이 없다 — 영문 단독 모델로 두 배율에서 읽어 둘이 같을 때만 믿는다(72, 아니면 55)
   // (실측: eng 모델은 1배에서는 글자를 빠뜨리고 1.5·2배에서 바르게 읽었다)
-  const eng = await pickByReread(ctx, ["kcd"], parseKcd, order, (a, b) => a === b, "eng", [1.5, 2]);
-  if (eng) return toField(eng);
+  const eng = await pickByReread(ctx, ["kcd"], parseKcd, order, same, "eng", [1.5, 2]);
+  if (eng) {
+    // 한 배율에서만 읽혔으면(55) kor+eng 모델로도 읽어 본다 — 같은 값이면 두 모델이 맞춘 것이다.
+    // kor+eng 가 값 모양을 내지 못하면(E → 6 으로 읽는 일이 잦다) eng 를 세 배율(1.5·2·3배)에서 읽어, 다른 값 없이 두 번 이상 같으면 믿는다
+    if (eng.confidence < CROSS_AGREED) {
+      const x = await crossCheck(ctx, eng.cell, eng.value, parseKcd, same, "kor+eng");
+      if (x.result === "same") eng.confidence = CROSS_AGREED;
+      else if (x.result === "none") {
+        const v = await votesAt(ctx, eng.cell, eng.value, parseKcd, same, "eng", ENG_SCALES);
+        if (v.same >= 2 && v.other === 0) eng.confidence = CROSS_AGREED;
+      }
+    }
+    return toField(eng);
+  }
   const again = await pickByReread(ctx, ["kcd"], parseKcd, order);
   if (!again) return toField(null);
-  // 처음 읽기가 틀렸던 칸이다 — 다른 모델로 같은 값이 나와야만 믿는다
-  const x = await crossCheck(ctx, again.cell, again.value, engKcd, (a, b) => a === b, "eng");
-  if (x.result !== "same") again.confidence = Math.min(again.confidence, 55);
+  // 처음 읽기가 틀렸던 칸이다 — 다른 모델로 같은 값이 나와야만 믿는다 (나오면 두 모델이 맞춘 것이다)
+  const x = await crossCheck(ctx, again.cell, again.value, engKcd, same, "eng");
+  again.confidence = x.result === "same" ? Math.max(again.confidence, CROSS_AGREED) : Math.min(again.confidence, 55);
   return toField(again);
 }
 
@@ -103,10 +126,10 @@ export async function extractPrescription(ctx: Ctx): Promise<Draft> {
   if (org) {
     const words = org.cell.lines.flatMap((l) => l.words);
     const found = { value: org.value, confidence: Math.round(Math.min(...words.map((w) => w.confidence))), bbox: org.cell.ink, raw: org.cell.text, cell: org.cell, where: "right" as const, labelScore: 1 };
-    const c = await confirm(ctx, found, parseOrgName, undefined, NAME_CHECK);
+    const c = await confirm(ctx, found, parseOrgName, undefined, ORG_CHECK);
     d.fields.hospitalName = { ...toField(found), value: c.value, confidence: c.confidence };
   } else {
-    d.fields.hospitalName = await idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next"], NAME_CHECK);
+    d.fields.hospitalName = await idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next"], ORG_CHECK);
   }
 
   // ── 처방 의약품 표 ──

@@ -5,8 +5,9 @@ import {
   emptyTally, type EvalReport, type KnownIssueRow, type MustReferRow, type Ratio, type Summary, type WrongAcceptCase,
 } from "@/app/lab/_lib/eval-report";
 import { GRADE_LABEL, showValue, type GradeKey } from "@/app/lab/_lib/grade";
-import type { DocType } from "@/lib/types";
-import { KNOWN, REFER_LABEL } from "./cases";
+import type { DocType, FieldKey } from "@/lib/types";
+import { KNOWN, PHOTO_SEEDS, REFER_LABEL } from "./cases";
+import { HISTORY, type HistoryRow } from "./history";
 import { wrongKinds, type CaseRecord } from "./record";
 
 const add = (r: Ratio, ok: number | boolean, n = 1) => { r[0] += Number(ok); r[1] += n; };
@@ -155,6 +156,69 @@ function known(recs: CaseRecord[]): KnownIssueRow[] {
   return out;
 }
 
+/**
+ * 사람 확인으로 넘긴 까닭 — 넘긴 항목(reviewFields)마다 그 값이 맞았는가(오경보)·틀렸는가·못 읽었는가를 단계별로 센다.
+ * 판정을 고칠 때 '어떤 장치가 맞는 값을 넘기는지'를 보려고 둔다(2차 수정 R2-4).
+ */
+export interface ReviewCauseRow {
+  key: string;
+  label: string;
+  /** 단계(0~3)마다 [맞는 값인데 넘김, 틀린 값, 못 읽음] */
+  levels: [number, number, number][];
+}
+export interface ReviewCauses {
+  fields: ReviewCauseRow[];
+  /** 검산·모양 검사의 실패로 넘긴 장 (단계별, 검사 이름별) */
+  checks: { id: string; levels: number[] }[];
+  /** 넘긴 까닭이 모두 '맞는 값'뿐이었던 장 (단계별) — 오경보만으로 사람 손이 간 서류 */
+  onlyFalseAlarm: number[];
+  /** 넘기거나(review) 거부한 장 (단계별) */
+  notOk: number[];
+}
+
+export function reviewCauses(main: CaseRecord[]): ReviewCauses {
+  const rows = new Map<string, ReviewCauseRow>();
+  const checks = new Map<string, number[]>();
+  const onlyFalseAlarm = LEVELS.map(() => 0), notOk = LEVELS.map(() => 0);
+  for (const r of main) {
+    if (!r.grade || !r.docType || r.docType === "card_slip" || r.status === "ok") continue;
+    notOk[r.level]++;
+    const outcome = new Map(r.grade.fields.map((f) => [f.key as string, f.outcome]));
+    let allFalse = (r.reviewFields ?? []).length > 0;
+    for (const k of r.reviewFields ?? []) {
+      const o = outcome.get(k);
+      const row = rows.get(k) ?? { key: k, label: GRADE_LABEL[k as GradeKey] ?? k, levels: LEVELS.map((): [number, number, number] => [0, 0, 0]) };
+      rows.set(k, row);
+      const i = o === "match" ? 0 : o === "wrong" ? 1 : 2;
+      row.levels[r.level][i]++;
+      if (o !== "match") allFalse = false;
+    }
+    // 판정에 쓰이는 검사의 실패 (안내용 검사·품질은 따로 센다)
+    for (const id of r.failedChecks) {
+      const c = checks.get(id) ?? LEVELS.map(() => 0);
+      checks.set(id, c);
+      c[r.level]++;
+      if (id !== "kcd_dx") allFalse = false;
+    }
+    if (allFalse) onlyFalseAlarm[r.level]++;
+  }
+  const total = (x: ReviewCauseRow) => x.levels.reduce((s, l) => s + l[0], 0);
+  return {
+    fields: [...rows.values()].sort((a, b) => total(b) - total(a)),
+    checks: [...checks.entries()].map(([id, levels]) => ({ id, levels })).sort((a, b) => b.levels.reduce((s, x) => s + x, 0) - a.levels.reduce((s, x) => s + x, 0)),
+    onlyFalseAlarm, notOk,
+  };
+}
+
+/** 이 프로젝트 보고서에만 있는 덧붙임 (/lab 화면이 읽는 EvalReport 의 모양은 그대로 둔다) */
+export type EvalReportX = EvalReport & {
+  /** 사진 시드 두 개 */
+  photoSeeds?: number[];
+  reviewCauses?: ReviewCauses;
+  /** 같은 평가 집합을 지난 판의 코드로 잰 수치 (history.ts) */
+  history?: HistoryRow[];
+};
+
 export interface ReportMeta {
   mode: EvalReport["mode"];
   generatedAt: string;
@@ -171,7 +235,7 @@ const SPIKE_ROWS: { label: string; values: string[] }[] = [
   { label: "사전 실험 · 권고 전처리 + 줄 기반 해석 + 합계 검산", values: ["99.6%", "99.6%", "97.9%", "98.3%"] },
 ];
 
-export function buildReport(recs: CaseRecord[], meta: ReportMeta): EvalReport {
+export function buildReport(recs: CaseRecord[], meta: ReportMeta): EvalReportX {
   const main = recs.filter((r) => r.set === "fixture" || r.set === "hospital");
   const types = [...new Set(main.map((r) => r.docType).filter((t): t is DocType => !!t && t !== "card_slip"))];
   const seeds = [...new Set(main.filter((r) => r.level > 0).map((r) => r.seed))].sort((a, b) => a - b);
@@ -234,6 +298,9 @@ export function buildReport(recs: CaseRecord[], meta: ReportMeta): EvalReport {
       ],
     },
     limits: LIMITS,
+    photoSeeds: [...PHOTO_SEEDS],
+    reviewCauses: reviewCauses(main),
+    history: HISTORY[PHOTO_SEEDS.join(",")] ?? [],
   };
 }
 
@@ -242,7 +309,7 @@ export const LIMITS = [
   "사진은 실제 휴대전화 사진이 아니라 합성 열화(기울기·조명·그림자·흐림·잡음·축소·JPEG)다. 원근 왜곡(비스듬히 찍힘), 접힌 자국, 구겨짐, 손글씨, 형광펜, 초점이 일부만 맞는 사진은 넣지 못했다.",
   "따라서 이 보고서의 숫자는 '실제 병원 영수증을 실제 휴대전화로 찍었을 때의 성능'이 아니다. 엔진의 판독 규칙과 문턱값은 같은 가상 서식을 보며 정했으므로, 여기의 숫자는 실제 성능의 위쪽 한계에 가깝다고 보아야 한다.",
   "서식 견본 27장은 엔진을 만들 때 통합 테스트로 쓰던 서류다(사진 시드는 다르게 잡았다). 병원 이력 표본은 엔진 개발에 쓰이지 않은 서류지만 서식 틀은 같다.",
-  "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 질병분류기호의 영문 단독 모델 확인)는 이 평가 집합(사진 시드 101·202)의 틀린 사례를 보며 정했다. 그래서 같은 집합의 식별 항목 오인식 수용률은 낙관적이다. 다른 사진 시드로 찍은 같은 서류(`npm run eval:ocr -- --photo-seeds 303,404 --out DIR`)의 결과를 docs/ocr-eval-heldout.md 에 따로 남겼다 — 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
+  "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 뭉개진 글자의 잉크 비율 문턱, 질병분류기호의 영문 단독 모델 확인)와 2차 수정에서 오경보를 줄인 규칙은 이 평가 집합(사진 시드 101·202)의 사례를 보며 정했다. 그래서 같은 집합의 오인식 수용률·자동 통과율은 낙관적이다. 다른 사진 시드로 찍은 같은 서류(`npm run eval:ocr -- --photo-seeds 303,404 --out DIR`)의 결과를 docs/ocr-eval-heldout.md 에 따로 남겼다 — 규칙을 정할 때 보지 않은 사진이지만, 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
   "오인식 수용률이 0 으로 나와도 '틀린 값이 통과하지 않는다'는 뜻이 아니다. 표본 수로 말할 수 있는 것은 상한뿐이다(표에 95% 상한을 함께 적었다).",
   "청구이음의 검사 가운데 본인 대조·요양기관 찾기만 쟀다. 중복 검사와 건 묶기(다른 서류와의 대조)는 서류 한 장씩 읽는 이 평가의 범위 밖이다.",
   "처리 시간은 평가를 돌린 기계(4코어, 인식 워커 2개, 두 장을 나란히 읽음)에서 잰 값이고, 같은 기계에서 다른 작업이 함께 돌면 달라진다.",

@@ -5,7 +5,7 @@
  */
 import type { DocType, OcrField } from "../types";
 import { emptyField, moneyField, pick, pickMoney, confirm, toField, type Ctx } from "./fields";
-import { idField, NAME_CHECK, newDraft, parseDept, parseOrgName, periodCheck, type Draft } from "./extract-receipt";
+import { idField, NAME_CHECK, newDraft, ORG_CHECK, parseDept, parseOrgName, periodCheck, type Draft } from "./extract-receipt";
 import { kcdField } from "./extract-prescription";
 import { hangul } from "./lexicon";
 import { parseBizNo, parseDate, parseDigits, parseName } from "./normalize";
@@ -55,7 +55,7 @@ export async function extractCert(ctx: Ctx, docType: DocType): Promise<Draft> {
     idField(ctx, ["dept"], parseDept, order),
     idField(ctx, ["diagnosis"], parseDiagnosis, order),
     kcdField(ctx, order),
-    idField(ctx, ["hospitalName"], parseOrgName, order, NAME_CHECK),
+    idField(ctx, ["hospitalName"], parseOrgName, order, ORG_CHECK),
     admission ? date(["admitDate"]) : date(["visitDate"]),
     admission ? date(["dischargeDate"]) : Promise.resolve(null),
   ]);

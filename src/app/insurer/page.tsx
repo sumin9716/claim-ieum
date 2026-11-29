@@ -62,11 +62,18 @@ export default function InsurerInbox() {
                   <td data-label="상태">
                     <span className={CLAIM_TAG[r.status]}>{STAGE_LABELS[r.status].label}</span>
                     {r.paidAmount != null && <div className="muted nowrap">{won(r.paidAmount)} 지급</div>}
-                    {r.waitingForReview && r.status === "reviewing" && <div className="muted nowrap">서류 읽는 중 — 지급 대기</div>}
+                    {r.staffCheck === "needed" ? <div className="nowrap"><span className="tag warn">담당자 확인 필요(모의)</span></div>
+                      : r.waitingForReview && r.status === "reviewing" && <div className="muted nowrap">서류 읽는 중 — 지급 대기</div>}
+                    {r.staffCheck === "done" && <div className="muted nowrap">담당자가 원본으로 확인(모의)</div>}
                   </td>
                   <td data-label="피보험자">{maskName(r.insuredName)}</td>
                   <td data-label="상품">{r.product}</td>
-                  <td data-label="청구 건 · 금액" className="num">{r.cases.length}건<div><strong>{won(r.estAmount)}</strong></div></td>
+                  <td data-label="청구 건 · 금액" className="num">
+                    {r.cases.length}건
+                    <div>{r.estAmount != null ? <strong>{won(r.estAmount)}</strong>
+                      : r.estRange ? <span className="nowrap">{won(r.estRange.low)}~{won(r.estRange.high)} (어림)</span>
+                        : <span className="muted">청구인 어림 없음 — 서류로 산정</span>}</div>
+                  </td>
                   <td data-label="서류" className="num">{r.docs.length}장</td>
                   <td data-label="실손24 전송번호">{r.transmissionNo ? <span className="mono nowrap">{r.transmissionNo}</span> : <span className="muted">없음 (사진 서류)</span>}</td>
                   <td data-label="작성자">{r.draftedByName ? <><span className="tag warn">가족 작성</span> {r.draftedByName}</> : "본인"}</td>
@@ -79,7 +86,7 @@ export default function InsurerInbox() {
           </table>
         </div>
       )}
-      <p className="muted">청구 금액은 청구서에 적힌 예상 보험금입니다. 실손24로 온 서류는 전송되는 순간에야 도착하므로, 금액은 접수 뒤 서류를 읽어 확정합니다(서류 검토).</p>
+      <p className="muted">청구 금액은 청구서에 적힌 예상 보험금입니다. 서류를 읽기 전의 어림뿐인 청구는 금액 없이(또는 범위로) 받고 서류로 산정합니다. 실손24로 온 서류는 전송되는 순간에야 도착하므로, 금액은 접수 뒤 서류를 읽어 확정합니다(서류 검토).</p>
 
       <h2>처리 절차</h2>
       <div className="c-cols2">

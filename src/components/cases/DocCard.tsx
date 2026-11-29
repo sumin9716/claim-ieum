@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import type { DocDetail, UploadResult } from "@/lib/claims";
 import { api } from "@/components/client";
+import { koDate, won } from "@/lib/format";
 import type { FieldKey, VisitKind } from "@/lib/types";
 import { DocViewer, fieldValueText } from "./DocViewer";
 import {
@@ -26,13 +27,19 @@ const ORIGIN_NOTE: Record<string, string> = {
   user: "사람이 확인한 값",
 };
 
+/** 영수증 금액이 찾을 때의 낸 돈과 다를 때 고를 까닭 하나 (본체의 PAID_MISMATCH_REASONS 와 같은 모양) */
+export type PaidReasonOption = { readonly id: string; readonly label: string };
+/** '잘 모르겠어요' — 골라도 통과시키지 않는다 (본체 규칙) */
+const UNSURE = "unsure";
+
 function inputValue(key: FieldKey, v: string | number | null | undefined): string {
   return v === null || v === undefined ? "" : String(v);
 }
 
 /** '확인 필요'인 서류의 값을 사람이 확인하고 고치는 폼 */
-function ConfirmForm({ doc, subjectName, onShow, onDone }: {
+function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
   doc: DocDetail; subjectName: string; onShow: (k: FieldKey) => void; onDone: (r: UploadResult) => void;
+  paidReasons: readonly PaidReasonOption[];
 }) {
   const p = doc.parsed!;
   const present = useMemo(() => FIELD_ORDER.filter((k) => p.fields[k]), [p]);
@@ -55,6 +62,10 @@ function ConfirmForm({ doc, subjectName, onShow, onDone }: {
   const [kind, setKind] = useState<VisitKind | "">(askKind ? "" : p.kind ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // 영수증 금액이 카드 결제(또는 실손24 진료내역)와 다르면 까닭을 묻는다 (v3 2차 검토 R2-3)
+  const mismatch = doc.paidMismatch;
+  const reasons = mismatch ? paidReasons : [];
+  const [reason, setReason] = useState("");
   const set = (k: FieldKey, v: string) => setValues((s) => ({ ...s, [k]: v }));
   const nameOff = ask.includes("patientName") && values.patientName !== subjectName;
 
@@ -73,9 +84,15 @@ function ConfirmForm({ doc, subjectName, onShow, onDone }: {
     }
     if (askKind && !kind) { setErr("외래인지 입원인지 골라 주세요."); return; }
     if (kind && kind !== p.kind) corrections.kind = kind;
+    // 금액을 고치지 않았는데 까닭도 고르지 않았으면 그대로 '확인 필요'에 남는다 — 보내기 전에 먼저 알린다
+    const moneyChanged = MONEY_FIELDS.some((k) => k in corrections);
+    if (reasons.length && !reason && !moneyChanged) {
+      setErr("금액이 다른 까닭을 하나 골라 주세요. 영수증 금액을 잘못 읽었으면 금액을 고쳐 적어 주세요.");
+      return;
+    }
     setBusy(true);
     try {
-      onDone(await api<UploadResult>(`/api/docs/${doc.id}`, "PATCH", { corrections }));
+      onDone(await api<UploadResult>(`/api/docs/${doc.id}`, "PATCH", { corrections, ...(reason ? { paidReason: reason } : {}) }));
     } catch (x) {
       setErr((x as Error).message);
     } finally {
@@ -125,6 +142,21 @@ function ConfirmForm({ doc, subjectName, onShow, onDone }: {
           </select>
         </div>
       )}
+      {mismatch && reasons.length > 0 && (
+        <fieldset className="reason-pick" aria-describedby={`${doc.id}-reason-why`}>
+          <legend>영수증 금액({won(mismatch.receipt)})이 {mismatch.how}({won(mismatch.found)})과 달라요. 왜 다른가요?</legend>
+          <p id={`${doc.id}-reason-why`} className="muted">
+            금액이 맞으면 까닭을 골라 주세요. 고른 까닭은 서류 확인 기록에 남아요. 영수증을 잘못 읽었으면 위의 금액을 고쳐 적어 주세요.
+          </p>
+          {reasons.map((r) => (
+            <label key={r.id} className={`reason${reason === r.id ? " on" : ""}`}>
+              <input type="radio" name={`${doc.id}-reason`} value={r.id} checked={reason === r.id} onChange={() => setReason(r.id)} />
+              <span>{r.label}</span>
+            </label>
+          ))}
+          {reason === UNSURE && <p className="notice" role="note">잘 모르시면 확인 필요로 남겨 둘게요. 병원이나 카드 내역에서 금액을 확인한 뒤 다시 골라 주세요.</p>}
+        </fieldset>
+      )}
       {rest.length > 0 && (
         <details>
           <summary>다른 값도 고치기 ({rest.length}개)</summary>
@@ -140,7 +172,7 @@ function ConfirmForm({ doc, subjectName, onShow, onDone }: {
 /**
  * 서류 한 장: 작은 그림(누르면 크게), 판정과 사유, 읽은 값(누르면 그림에서 그 자리), 검산 결과, 고쳐서 확정, 지우기.
  */
-export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
+export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidReasons = [] }: {
   doc: DocDetail;
   subjectName: string;
   /** 고치거나 지울 수 있는가 (권한과 건의 단계) */
@@ -148,6 +180,8 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
   lockedWhy: string | null;
   /** 값이 바뀌어 화면을 새로 그려야 할 때 */
   onChanged: (r: UploadResult | null) => void;
+  /** 영수증 금액이 찾을 때의 낸 돈과 다를 때 고를 까닭 (R2-3). 없으면 묻지 않는다 */
+  paidReasons?: readonly PaidReasonOption[];
 }) {
   const [view, setView] = useState(false);
   // 다른 분의 서류로 거부된 사진은 보관하지 않는다(그림 주소가 404) — 깨진 그림 대신 까닭을 보여 준다
@@ -208,6 +242,13 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
           {doc.confirmedByName && doc.confirmedByName !== subjectName && <span className="muted">{doc.confirmedByName} 님이 읽은 값을 확인함</span>}
         </div>
       </div>
+      {/* 금액이 찾을 때와 달랐던 까닭을 누가 골랐는지 — 서류 확인 기록 (v3 2차 검토 R2-3) */}
+      {doc.paidReason && (
+        <p className="notice" role="note">
+          금액이 다른 까닭: {doc.paidReason.label}
+          <br /><span className="muted">{doc.paidReason.byName ?? "누군가"} 님이 골랐어요 · {koDate(doc.paidReason.at)} · 영수증 {won(doc.paidReason.receipt)} / 찾을 때 {won(doc.paidReason.found)}</span>
+        </p>
+      )}
 
       {doc.issues.length > 0 && (
         <ul className="issues">
@@ -260,7 +301,7 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged }: {
 
       {doc.status === "review" && doc.readState === "done" && p && (
         canEdit
-          ? <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} />
+          ? <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
           : <p className="notice" role="note">{lockedWhy ?? "읽은 값을 확인할 수 없어요."}</p>
       )}
 

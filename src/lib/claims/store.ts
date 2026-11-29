@@ -2,10 +2,18 @@
  * 청구이음 테이블(ci_*)의 읽기·쓰기. SQL 은 이 파일에만 둔다.
  * JSON 으로 넣어 둔 열을 풀어 계약의 모양(GapCase · CaseDoc · Claim)에 보조 값을 덧붙인 행으로 돌려준다.
  */
-import { all, get, run } from "../db";
+import { all, demoNow, get, run } from "../db";
+import { CLAIM_META_TABLE } from "./schema";
 import type {
   CaseDoc, CaseStage, Claim, DocType, FieldKey, GapCase, ItemTag, ParsedDoc, SkipReason,
 } from "../types";
+
+/**
+ * 기록에 남기는 시각(createdAt 등): 시연 시계 — 날짜는 today()(DEMO_TODAY), 하루 안의 시각은 실제 (v3 2차 검토 R2-12).
+ * 보낸 때·알림·접수 시각과 같은 시계여야 '준비한 때'가 '보낸 때'보다 늦게 보이지 않는다.
+ * (경과 시간을 재는 값 — 보내는 중 표시 등 — 은 실제 시계를 쓴다)
+ */
+const stampNow = () => demoNow().toISOString();
 
 // ───────────────────────── 건 ─────────────────────────
 
@@ -71,7 +79,7 @@ export function insertCase(c: NewCase): CaseRow {
        stage,skipReason,paid,createdAt,cardPaymentId,s24DocTypes,note,foundPaid)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, c.userId, c.visitId, c.hospitalId, c.hospitalName, c.hospitalType, c.date, c.endDate, c.kind, c.dept, c.foundBy, c.route, c.blocked,
-    c.stage, c.skipReason, Math.round(c.paid), new Date().toISOString(), c.cardPaymentId,
+    c.stage, c.skipReason, Math.round(c.paid), stampNow(), c.cardPaymentId,
     c.s24DocTypes ? JSON.stringify(c.s24DocTypes) : null, c.note, foundPaidOf(c),
   );
   return getCase(id, c.userId)!;
@@ -180,7 +188,7 @@ export function insertDoc(d: NewDoc): DocRow {
        hospitalId,hospitalName,receiptNo,rxNo,chartNo,periodStart,periodEnd,claimId,transferSha256,readState)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id, d.caseId, d.userId, d.uploadedBy, d.source, d.docType, d.status, JSON.stringify(d.issues), Math.round(d.confidence),
-    new Date().toISOString(), d.image, d.mime, d.sha256, d.parsed ? JSON.stringify(d.parsed) : null, JSON.stringify(d.reviewFields),
+    stampNow(), d.image, d.mime, d.sha256, d.parsed ? JSON.stringify(d.parsed) : null, JSON.stringify(d.reviewFields),
     d.hospitalId, d.hospitalName, d.receiptNo, d.rxNo, d.chartNo, d.periodStart, d.periodEnd, d.claimId, d.transferSha256, d.readState,
   );
   return getDoc(id, d.userId)!;
@@ -216,10 +224,18 @@ export function dropDocImage(id: string, userId: string): void {
 
 export type ReviewState = "none" | "queued" | "running" | "done" | "partial" | "failed";
 
+/**
+ * 청구서의 상태. 계약(Claim.state)의 draft·sent 사이에 청구이음 안에서만 쓰는 sending(보내는 중)을 둔다 (v3 2차 검토 R2-1).
+ * 상태는 조건부 UPDATE(claimTransition)로만 바꾼다: draft → sending(보내기를 누름) → sent(접수) 또는 draft(실패).
+ * sending 인 동안에는 지우기·빼기를 받지 않는다.
+ */
+export type ClaimState = "draft" | "sending" | "sent";
+
 /** 건별 예상 금액 (청구서를 만들 때와 서류 검토 뒤에 적어 둔다) */
 export interface CaseEstSnap { amount: number; low: number; high: number; exact: boolean }
 
-export interface ClaimRow extends Claim {
+export interface ClaimRow extends Omit<Claim, "state"> {
+  state: ClaimState;
   estLow: number;
   estHigh: number;
   estExact: boolean;
@@ -265,7 +281,7 @@ export function insertClaim(c: Pick<ClaimRow, "id" | "userId" | "policyId" | "ca
   run(
     `INSERT INTO ci_claims (id,userId,policyId,caseIds,state,draftedBy,estAmount,account,createdAt,estLow,estHigh,estExact,caseEst)
      VALUES (?,?,?,?,'draft',?,?,?,?,?,?,?,?)`,
-    c.id, c.userId, c.policyId, JSON.stringify(c.caseIds), c.draftedBy, Math.round(c.estAmount), c.account, new Date().toISOString(),
+    c.id, c.userId, c.policyId, JSON.stringify(c.caseIds), c.draftedBy, Math.round(c.estAmount), c.account, stampNow(),
     Math.round(c.estLow), Math.round(c.estHigh), c.estExact ? 1 : 0, JSON.stringify(c.caseEst),
   );
   return getClaimRow(c.id)!;
@@ -289,6 +305,59 @@ export function updateClaim(id: string, patch: Partial<Omit<ClaimRow, "id" | "us
 }
 
 export const deleteClaim = (id: string) => run("DELETE FROM ci_claims WHERE id = ?", id);
+
+/**
+ * 청구서 상태를 from 일 때만 to 로 바꾼다(조건부 UPDATE 하나). 바꿨으면 true.
+ * 보내기와 지우기가 겹쳐도 둘 중 하나만 이긴다 — 프로세스 안의 잠금이 아니라 DB 가 정한다 (v3 2차 검토 R2-1).
+ * patch 의 열도 같은 문장에서 함께 고친다.
+ */
+export function claimTransition(id: string, from: ClaimState, to: ClaimState, patch: Partial<Omit<ClaimRow, "id" | "userId" | "createdAt" | "state">> = {}): boolean {
+  const keys = Object.keys(patch).filter((k) => CLAIM_COLUMNS.has(k) && k !== "state") as (keyof typeof patch)[];
+  const values = keys.map((k) => {
+    const v = patch[k];
+    if (k === "caseEst") return JSON.stringify(v ?? {});
+    if (k === "estExact") return v ? 1 : 0;
+    return (v ?? null) as string | number | null;
+  });
+  const set = ["state = ?", ...keys.map((k) => `"${k}" = ?`)].join(", ");
+  return Number(run(`UPDATE ci_claims SET ${set} WHERE id = ? AND state = ?`, to, ...values, id, from).changes) === 1;
+}
+
+/** 작성 중(draft)인 청구서만 지운다. 보내는 중·보낸 청구서면 지우지 않고 false */
+export const deleteDraftClaim = (id: string): boolean =>
+  Number(run("DELETE FROM ci_claims WHERE id = ? AND state = 'draft'", id).changes) === 1;
+
+/** 보내는 중(sending)에 남은 청구서 (멈춘 보내기를 되살피려고) */
+export const sendingClaimsOf = (userId: string): ClaimRow[] =>
+  all<RawClaim>("SELECT * FROM ci_claims WHERE userId = ? AND state = 'sending'", userId).map(toClaim);
+
+// ───────────────────────── 청구서 덧정보 (ci_claim_meta) ─────────────────────────
+
+/**
+ * 청구서마다 덧붙여 두는 값 — 계약(Claim)에도 ci_claims 열에도 없는 것 (schema.ts CLAIM_META_TABLE).
+ *   sending: 보내기를 시작한 실제 시각(경과 시간을 재려고 실제 시계)·누른 사람·그 프로세스의 표 — 멈춘 보내기를 알아보는 데 쓴다
+ *   sentRough: 보낼 때의 예상 금액 범위 — 서류를 읽은 뒤 금액이 어림보다 줄었으면 그 이유를 보여 주려고
+ *   unreadable: 자동 다시 읽기까지 다 써도 읽지 못한 서류가 남아 '읽지 못함'으로 검토를 붙였다
+ *   staffNotified: '보험사 담당자가 원본을 확인해요' 알림을 보냈다 (한 번만)
+ */
+export interface ClaimMeta {
+  sending?: { at: string; by: string; token: string } | null;
+  sentEst?: Record<string, CaseEstSnap> | null;
+  unreadable?: boolean;
+  unreadableAt?: string | null;
+  staffNotified?: boolean;
+}
+
+export function claimMeta(id: string): ClaimMeta {
+  run(CLAIM_META_TABLE);
+  const r = get<{ data: string }>("SELECT data FROM ci_claim_meta WHERE claimId = ?", id);
+  return r ? (JSON.parse(r.data) as ClaimMeta) : {};
+}
+
+export function patchClaimMeta(id: string, patch: Partial<ClaimMeta>): void {
+  const next = { ...claimMeta(id), ...patch };
+  run("INSERT INTO ci_claim_meta (claimId, data) VALUES (?, ?) ON CONFLICT(claimId) DO UPDATE SET data = excluded.data", id, JSON.stringify(next));
+}
 
 /** 작성 중인 청구서에 담긴 건을 바꾼다 (claims.removeFromDraft — 몇 건만 뺄 때). 보낸 청구서는 바꾸지 않는다 */
 export const setDraftCases = (id: string, caseIds: readonly string[]) =>

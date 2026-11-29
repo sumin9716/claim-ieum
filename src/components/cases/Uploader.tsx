@@ -10,18 +10,30 @@ import { fixJosa, nextStepFor } from "./text";
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = ["image/png", "image/jpeg", "image/webp"];
 
+/** 서류 한 장을 올리고 읽는 일. ticket 은 판독 대기 표 — 올리기 요청에 함께 보내면 진행(차례를 기다려요)을 물을 수 있다 */
+export type DocJob = (ticket: string) => Promise<UploadResult>;
+
+/** 판독 대기 표: 이 화면에서만 쓰는 무작위 글자 (서버 규칙: 8~64자의 영문·숫자·-·_). 자료가 아니라 요청 표시라 난수를 쓴다 */
+function newTicket(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 /** 서류 한 장을 올리고 읽는 일의 진행 상태. 한 번에 한 장만 한다 */
 export function useDocJob(onDone?: (r: UploadResult) => void) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [ticket, setTicket] = useState<string | null>(null);
   const [result, setResult] = useState<UploadResult | null>(null);
   const [err, setErr] = useState("");
   const running = useRef(false);
-  const run = useCallback(async (label: string, job: () => Promise<UploadResult>) => {
+  const run = useCallback(async (label: string, job: DocJob) => {
     if (running.current) return;
     running.current = true;
-    setBusy(label); setErr(""); setResult(null);
+    const t = newTicket();
+    setBusy(label); setTicket(t); setErr(""); setResult(null);
     try {
-      const r = await job();
+      const r = await job(t);
       setResult(r);
       onDone?.(r);
     } catch (e) {
@@ -29,21 +41,51 @@ export function useDocJob(onDone?: (r: UploadResult) => void) {
     } finally {
       running.current = false;
       setBusy(null);
+      setTicket(null);
     }
   }, [onDone]);
-  return { busy, result, err, run, clear: () => { setResult(null); setErr(""); } };
+  return { busy, ticket, result, err, run, clear: () => { setResult(null); setErr(""); } };
 }
 
 const READ_STEPS = ["사진을 올리고 있어요", "서류의 글자를 읽고 있어요", "금액이 맞는지 계산해 보고 있어요", "거의 다 됐어요"];
 
-/** 판독 진행 표시. 한 장에 2~4초쯤 걸리므로 화면이 멈춘 것처럼 보이지 않게 지금 하는 일과 흐른 시간을 알린다 */
-export function Reading({ label }: { label: string }) {
+type Progress = { phase: "waiting" | "reading" | "done"; ahead: number; label: string } | null;
+
+/**
+ * 판독 진행 표시. 한 장에 2~4초쯤 걸리므로 화면이 멈춘 것처럼 보이지 않게 지금 하는 일과 흐른 시간을 알린다.
+ * 서버는 동시에 읽는 사진 수를 제한한다 — 표(ticket)가 있으면 진행을 물어, 앞 사진을 기다리는 동안은
+ * '차례를 기다려요 (앞에 N장)'를 보여 준다 (v3 2차 검토 R2-16). 기다리는 동안은 읽는 단계 글을 넘기지 않는다.
+ */
+export function Reading({ label, ticket }: { label: string; ticket?: string | null }) {
   const [sec, setSec] = useState(0);
+  const [progress, setProgress] = useState<Progress>(null);
+  const [readFrom, setReadFrom] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setSec((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  const step = Math.min(READ_STEPS.length - 1, Math.floor(sec / 1.5));
+  useEffect(() => {
+    if (!ticket) return;
+    let stop = false;
+    const ask = async () => {
+      try {
+        const r = await fetch(`/api/docs/progress?ticket=${encodeURIComponent(ticket)}`);
+        const j = (await r.json().catch(() => ({}))) as { progress?: Progress };
+        if (!stop && r.ok) setProgress(j.progress ?? null);
+      } catch { /* 진행을 묻지 못해도 올리기는 그대로 간다 */ }
+    };
+    void ask();
+    const t = setInterval(ask, 800);
+    return () => { stop = true; clearInterval(t); };
+  }, [ticket]);
+  const waiting = progress?.phase === "waiting";
+  // 기다리다가 차례가 오면 그때부터 읽는 단계를 센다
+  const wasWaiting = useRef(false);
+  useEffect(() => {
+    if (waiting) wasWaiting.current = true;
+    else if (wasWaiting.current) { wasWaiting.current = false; setReadFrom(sec); }
+  }, [waiting, sec]);
+  const step = Math.min(READ_STEPS.length - 1, Math.floor(Math.max(0, sec - readFrom) / 1.5));
   // 시연 도우미처럼 아래쪽 단추를 눌렀으면 이 표시는 화면 위로 벗어나 있다 — 보이는 곳으로 데려온다 (v3 검토 ux-2)
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.scrollIntoView({ block: "nearest" }); }, []);
@@ -51,7 +93,14 @@ export function Reading({ label }: { label: string }) {
     <div className="reading" role="status" aria-live="polite" ref={ref}>
       <p><strong>{label}</strong></p>
       <div className="bar" aria-hidden><i /></div>
-      <p>{READ_STEPS[step]}… <span className="muted">({sec}초째 · 보통 2~4초 걸려요)</span></p>
+      {waiting ? (
+        <p className="wait-turn">
+          <span aria-hidden>⏳ </span><strong>{progress!.label}</strong>
+          <br /><span className="muted">다른 서류를 먼저 읽고 있어요. 차례가 오면 바로 읽어요. ({sec}초째)</span>
+        </p>
+      ) : (
+        <p>{READ_STEPS[step]}… <span className="muted">({sec}초째 · 보통 2~4초 걸려요)</span></p>
+      )}
     </div>
   );
 }
@@ -104,7 +153,7 @@ export function Uploader({ caseId, disabled, disabledWhy, run }: {
   caseId: string | null;
   disabled: boolean;
   disabledWhy: string | null;
-  run: (label: string, job: () => Promise<UploadResult>) => void;
+  run: (label: string, job: DocJob) => void;
 }) {
   const [err, setErr] = useState("");
 
@@ -115,11 +164,12 @@ export function Uploader({ caseId, disabled, disabledWhy, run }: {
     setErr("");
     if (!TYPES.includes(file.type)) { setErr("사진 파일(JPG·PNG·WebP)만 올릴 수 있어요. PDF 는 화면을 찍어 올려 주세요."); return; }
     if (file.size > MAX_BYTES) { setErr("사진이 너무 커요(10MB 초과). 카메라 화질을 낮추거나 다시 찍어 주세요."); return; }
-    run("올린 사진을 읽고 있어요", () => {
+    run("올린 사진을 읽고 있어요", (ticket) => {
       const form = new FormData();
       form.append("image", file, file.name || "photo");
       form.append("source", "photo");
       if (caseId) form.append("caseId", caseId);
+      form.append("ticket", ticket);
       return apiForm<UploadResult>("/api/docs", form);
     });
   }

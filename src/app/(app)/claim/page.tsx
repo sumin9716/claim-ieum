@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ClaimBuilder, type PickCase } from "@/components/flow/ClaimBuilder";
 import { Box, NeedSenior } from "@/components/flow/Parts";
+import { roughWhy } from "@/components/cases/text";
 import { docNames, rangeText } from "@/components/flow/text";
 import { casesOf, claimsOf, summaryFor, type CaseView } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -27,6 +28,9 @@ function toPick(v: CaseView): PickCase {
     uploadedNames: docNames(uploaded.map((d) => d.docType)),
     offline: v.s24Now === "HOSPITAL_OFFLINE",
     mates: v.groupMates,
+    // 어림의 근거 한 줄과, 같은 날 짝 건을 기다리는 어림인지 (v3 2차 검토 R2-11 · R2-13)
+    roughWhy: roughWhy(v.estimate, { receiptRead: v.coveredSelf != null })?.text ?? null,
+    partnerWait: !v.estimate.exact && v.estimate.roughReason === "group_partner",
   };
 }
 

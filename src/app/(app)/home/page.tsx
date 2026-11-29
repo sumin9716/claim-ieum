@@ -4,7 +4,7 @@ import { Speak } from "@/components/Speak";
 import { Finder } from "@/components/cases/Finder";
 import { Dday } from "@/components/cases/parts";
 import {
-  BLOCK_SHORT, ESTIMATE_CAVEAT, KIND_LABEL, RIDER_MISSING, deadlineHint, estimateNote, estimateText, rangeShort, rangeWon,
+  BLOCK_SHORT, KIND_LABEL, estimateCaveat, RIDER_MISSING, deadlineHint, estimateNote, estimateText, rangeShort, rangeWon,
 } from "@/components/cases/text";
 import { casesOf, claimsOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -110,7 +110,7 @@ export default async function Home() {
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
       + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
       // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게 (v3 검토 fidelity-5)
-      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${ESTIMATE_CAVEAT}`)
+      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
     : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.${urgentText(sum)}`;
 
   // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건

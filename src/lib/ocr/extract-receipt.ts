@@ -9,7 +9,7 @@
  */
 import type { DocType, FieldKey, OcrCheck, OcrField, ParsedRow, VisitKind } from "../types";
 import {
-  confirm, crossCheck, emptyField, variantCheck, findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, pick, pickByReread, pickMoney, toField,
+  blobby, confirm, crossCheck, emptyField, variantCheck, findLabelCells, moneyAt, moneyField, moneyOfCell, noMoney, pick, pickByReread, pickMoney, toField,
   type ConfirmOpts, type Ctx, type Found, type MoneyRead, type Where,
 } from "./fields";
 import { cxOf, cyOf, wordsOf, type Cell } from "./layout";
@@ -56,8 +56,10 @@ export async function idField<T extends string | number>(
     const again = await pickByReread(ctx, keys, parse, order);
     // 처음 읽기가 틀렸던 칸이다. 다른 전처리·다른 모델로도 읽어 다른 값이 나오면 믿지 않는다
     if (again && opts.variants && again.confidence >= 60) {
-      const v = await variantCheck(ctx, again.cell.ink, again.value, parse);
-      if (v.result === "other") again.confidence = Math.min(again.confidence, 55);
+      const minor = opts.minor;
+      const v = await variantCheck(ctx, again.cell.ink, again.value, parse, undefined,
+        minor ? (a: T, b: T) => typeof a === "string" && typeof b === "string" && minor(a, b) : undefined);
+      if (v.result === "other" || (opts.blob && blobby(ctx, again.cell.ink, again.value))) again.confidence = Math.min(again.confidence, 55);
     }
     if (again && opts.cross && again.confidence >= 60) {
       const x = await crossCheck(ctx, again.cell, again.value, parse, (a, b) => a === b, opts.cross);
@@ -70,10 +72,33 @@ export async function idField<T extends string | number>(
 }
 
 /**
- * 이름 칸(환자 성명·기관 이름)의 확인: 값 자리를 다른 전처리로 더 읽어 견준다.
+ * 환자 성명 칸의 확인: 값 자리를 다른 전처리로 더 읽어 견주고, 뭉개진 글자(blob)가 있으면 믿지 않는다.
  * (kor 단독 모델로 다시 읽는 것도 해 봤지만, 한글만 있는 줄에서는 kor+eng 와 결과가 한 글자도 다르지 않아 확인이 되지 않았다)
  */
-export const NAME_CHECK: ConfirmOpts = { variants: true };
+export const NAME_CHECK: ConfirmOpts = { variants: true, blob: true };
+
+/** 기관 종별을 나타내는 꼬리 낱말 (일반 낱말 — 특정 기관 이름의 사전이 아니다) */
+const ORG_KIND = ["대학교병원", "대학병원", "종합병원", "요양병원", "한방병원", "치과병원", "치과의원", "한의원", "의원", "병원", "약국"];
+const ORG_TAIL_SRC = `(?:${[...DEPTS].sort((a, b) => b.length - a.length).join("|")})?(?:${ORG_KIND.join("|")})`;
+const ORG_TAIL = new RegExp(`${ORG_TAIL_SRC}$`);
+const ORG_TAIL_WORD = new RegExp(`^${ORG_TAIL_SRC}$`);
+
+/**
+ * 기관 이름에서 다른 읽기와의 차이가 '종별 꼬리'(○○과의원·종합병원·약국 같은 일반 낱말) 안에만 있고, 다른 읽기 쪽 꼬리는 낱말이 깨졌는가.
+ * 예: 대구시민종합병원 ↔ 대구시민총합병원 — '총합병원'은 낱말이 아니다. 이런 차이는 이름을 의심할 근거가 아니다(변형 읽기의 흔들림).
+ * 꼬리가 둘 다 낱말이면(내과의원 ↔ 외과의원) 진짜 다른 기관일 수 있으므로 차이로 센다. 앞부분(고유한 이름)이 다르면 언제나 차이로 센다.
+ */
+export function orgTailOnly(value: string, other: string): boolean {
+  const v = value.replace(/\s+/g, ""), o = other.replace(/\s+/g, "");
+  const m = ORG_TAIL.exec(v);
+  if (!m || v.length !== o.length) return false;
+  const stem = v.slice(0, m.index);
+  // 다른 읽기에서 같은 자리(꼬리)가 낱말이 아니어야 한다 — '총합병원'은 끝의 '병원'만 보면 낱말 같지만 꼬리 전체로는 아니다
+  return o.startsWith(stem) && !ORG_TAIL_WORD.test(o.slice(stem.length));
+}
+
+/** 기관 이름 칸의 확인: 이름 칸처럼 변형으로 더 읽되, 종별 꼬리 낱말이 깨진 읽기는 다름으로 세지 않는다 */
+export const ORG_CHECK: ConfirmOpts = { variants: true, minor: orgTailOnly };
 
 /** 기간(시작·종료)을 두 항목으로 */
 export async function periodFields(
@@ -280,7 +305,7 @@ export async function extractReceipt(ctx: Ctx, docType: DocType, allowRepair: bo
 
   const [, hospitalName, totals, totalAmount, patientTotal, insurerTotal, due] = await Promise.all([
     extractReceiptIds(ctx, d, { chartNo: !pharmacy, dept: docType === "receipt", bizNo: true }),
-    idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next", "under"], NAME_CHECK),
+    idField(ctx, ["hospitalName"], parseOrgName, ["right", "inline", "next", "under"], ORG_CHECK),
     readTotalsRow(ctx),
     pickMoney(ctx, ["totalAmount"]),
     pickMoney(ctx, ["patientTotal"]),
@@ -314,8 +339,23 @@ export async function extractReceipt(ctx: Ctx, docType: DocType, allowRepair: bo
   // +d/−d 로 상쇄되게 틀려도 통과하므로, 열 합이 다르면 괘선이 있어도 금액이 어느 열인지 믿을 수 없다 (세부내역서의 rows_sum 과 같은 원칙)
   const sumsRead = FOUR.every((k) => sums[k] !== null && sums[k] !== undefined);
   const sumsDiffer = sumsRead ? FOUR.filter((k) => sums[k] !== v.fields[k].value) : [];
+  // 한 열만 다르고, 합계 행의 네 금액을 모두 그대로 읽었으며(검산으로 고치거나 채운 값이 없다) 두 검산식(진료비 총액·환자부담 총액)이 맞는 경우:
+  // 바뀌어 놓인 열(본인부담금 ↔ 비급여)이나 +d/−d 로 상쇄된 열은 언제나 두 열 이상이 다르게 나온다. 한 열만 다르면서 합계 행이 따로 읽은
+  // 두 총액과 맞으려면 합계 행의 그 칸과 두 총액이 같은 만큼 함께 틀려야 하는데, 그보다는 항목 행의 한 칸을 잘못 읽은 것이다
+  // (2차 수정 R2-4: 평가 집합에서 이렇게 걸린 영수증 3장은 모두 항목 행의 오독이었고 합계 행의 금액은 맞았다). 이때는 사람 확인으로 넘기지 않고 사유만 남긴다.
+  const sumsOk = v.checks.filter((c) => c.id === "sum_total" || c.id === "sum_patient");
+  // 그대로 읽은 값: OCR 로 읽은 값이거나, 빈칸으로 인쇄된 0원(blankMoney — 출처가 derived 이지만 계산한 값이 아니다)
+  const asRead = (k: MoneyKey) => v.fields[k].origin === "ocr"
+    || (v.fields[k].origin === "derived" && money[k].raw === "" && money[k].value !== null && v.fields[k].value === money[k].value);
+  const itemRowSlip = sumsDiffer.length === 1 && FOUR.every(asRead) && sumsOk.length === 2 && sumsOk.every((c) => c.ok);
   if (!totals.found) {
     d.checks.push({ id: "totals_row", label: "합계 행 찾기", ok: false, detail: "금액 표의 합계 행을 찾지 못했어요" });
+  } else if (totals.gridded && itemRowSlip) {
+    const k = sumsDiffer[0];
+    d.checks.push({
+      id: "columns", label: "항목 행의 열 합 = 합계 행", ok: true,
+      detail: `${MONEY_LABEL[k]}: 항목 행의 합 ${won(sums[k] as number)} ≠ 합계 ${won(v.fields[k].value as number)} — 다른 열과 두 총액이 합계 행과 맞아 항목 행 한 칸의 오독으로 봤어요`,
+    });
   } else if (totals.gridded && sumsDiffer.length) {
     d.checks.push({
       id: "columns", label: "항목 행의 열 합 = 합계 행", ok: false,

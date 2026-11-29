@@ -176,6 +176,7 @@ export function checkText(c: { id: string; label: string; ok: boolean; detail: s
     hospital: "어느 병원의 서류인지 찾았어요",
     quality: "사진이 또렷해요",
     repair: "잘못 읽힌 숫자를 합계로 바로잡았어요",
+    paid_match: "찾을 때의 금액과 다른 까닭을 확인했어요",
   };
   const bad: Record<string, string> = {
     sum_total: "금액 네 가지를 더한 값이 진료비 총액과 달라요",
@@ -240,16 +241,68 @@ export function periodText(date: string, endDate: string, fmt: (iso: string) => 
 /** 서류를 읽기 전의 금액에 붙이는 단서 — 찾기 결과·읽어 주기·첫 화면이 같은 말을 쓴다 */
 export const ESTIMATE_CAVEAT = "서류를 읽기 전의 어림이라 서류와 심사에 따라 달라질 수 있어요.";
 
+/** 어림(exact=false)인 금액이 가진 덧정보 — 본체(claims/board · rules)가 채운다. 서버 전용 모듈을 끌어오지 않으려고 모양만 적는다 */
+type RoughInfo = {
+  exact: boolean;
+  /** own_docs: 이 건의 서류를 아직 읽지 않음 / group_partner: 공제를 함께 나누는 같은 날 다른 건의 서류를 기다림 (R2-13) */
+  roughReason?: "own_docs" | "group_partner";
+  waitingFor?: readonly { caseId: string; hospitalName: string; date: string }[];
+  /** 범위의 근거 (rules.RoughEstimate.basis — 카드 결제만 / 실손24 조회 / 급여·비급여 나눔). 건 계산이 그대로 넘긴다 (R2-11) */
+  basis?: { source: string; text: string };
+};
+const waitsPartner = (e: RoughInfo) => !e.exact && e.roughReason === "group_partner";
+
 /**
  * 받을 돈 합계 아래의 덧말. 몇 건은 서류로 확인했는데도 '서류를 읽기 전의 어림'이라고만 하면
- * 올린 서류가 소용없었던 것처럼 보인다 (v3 검토 ux-10) — 확인한 건수를 함께 말한다. 모두 확인했으면 null
+ * 올린 서류가 소용없었던 것처럼 보인다 (v3 검토 ux-10) — 확인한 건수를 함께 말한다. 모두 확인했으면 null.
+ * 서류는 다 읽었지만 같은 날 짝 건(약국 등)의 서류를 기다리는 어림은 '서류를 읽기 전'으로 세지 않는다 (v3 2차 검토 R2-13) —
+ * 그런 건이 있을 때의 문장은 본체의 claims.estimateNoteText 와 같다.
  */
-export function estimateNote(open: readonly { estimate: { exact: boolean } }[]): string | null {
+export function estimateNote(open: readonly { estimate: RoughInfo }[]): string | null {
   const n = open.length;
   const done = open.filter((c) => c.estimate.exact).length;
   if (n === 0 || done === n) return null;
-  if (done === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
-  return `${n}건 가운데 ${done}건은 서류로 확인한 금액이고, 나머지 ${n - done}건은 서류를 읽기 전의 어림이에요.`;
+  const partner = open.filter((c) => waitsPartner(c.estimate)).length;
+  const before = n - done - partner;
+  if (partner === 0) {
+    if (done === 0) return "서류를 읽기 전의 어림이에요. 영수증을 읽으면 정확해져요.";
+    return `${n}건 가운데 ${done}건은 서류로 확인한 금액이고, 나머지 ${n - done}건은 서류를 읽기 전의 어림이에요.`;
+  }
+  if (done === 0 && before === 0) return "서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림이에요. 그 건의 서류를 읽으면 금액이 정해져요.";
+  const parts = [
+    done > 0 ? `${done}건은 서류로 확인한 금액` : "",
+    before > 0 ? `${before}건은 서류를 읽기 전의 어림` : "",
+    `${partner}건은 서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림`,
+  ].filter(Boolean);
+  return `${n}건 가운데 ${parts.join(", ")}이에요.`;
+}
+
+/** 합계를 읽어 줄 때의 단서: 어림이 모두 짝 건을 기다리는 것이면 '서류를 읽기 전'이라 하지 않는다 (R2-13) */
+export function estimateCaveat(open: readonly { estimate: RoughInfo }[]): string {
+  const rough = open.filter((c) => !c.estimate.exact);
+  return rough.length > 0 && rough.every((c) => waitsPartner(c.estimate))
+    ? "같은 날 다른 건의 서류를 기다리는 어림이라 서류와 심사에 따라 달라질 수 있어요."
+    : ESTIMATE_CAVEAT;
+}
+
+/**
+ * 금액이 왜 아직 어림인지 한 줄 (확정이면 null).
+ *  - 같은 날 짝 건 때문이면: 그 건 이름과 링크할 건(partners) — '서류를 읽기 전'이라 하지 않는다 (R2-13)
+ *  - 이 건의 서류 때문이면: 범위의 근거(카드 결제만 알아서 넓어요 등)와 '서류를 읽으면 정확해져요' (R2-11)
+ * receiptRead: 영수증은 이미 읽었는가 (그래도 어림이면 세부내역서 같은 다른 서류가 모자란 것이다)
+ */
+export function roughWhy(e: RoughInfo, opts: { receiptRead?: boolean } = {}): { text: string; partners: { caseId: string; hospitalName: string; date: string }[] } | null {
+  if (e.exact) return null;
+  if (waitsPartner(e) && e.waitingFor?.length) {
+    const partners = [...e.waitingFor];
+    const names = [...new Set(partners.map((m) => m.hospitalName))].join("·");
+    return { text: `이 건의 서류는 다 확인했어요. 같은 날 ${names} 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).`, partners };
+  }
+  const basis = e.basis?.text ? ` ${e.basis.text}` : "";
+  const text = opts.receiptRead
+    ? `영수증은 읽었지만 다른 서류가 모자라 아직 어림한 금액이에요.${basis} 필요한 서류를 모두 읽으면 정확해져요.`
+    : `영수증을 읽기 전이라 어림한 금액이에요.${basis} 서류를 읽으면 정확해져요.`;
+  return { text, partners: [] };
 }
 
 /**

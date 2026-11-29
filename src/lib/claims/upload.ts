@@ -23,19 +23,26 @@ import {
   type Visit, type VisitKind,
 } from "../types";
 import {
-  adoptOrphans, applyDocs, isDead, isOpen, isReceiptType, matchCase, normName, numField, refreshStages, strField, type DocKey,
+  adoptOrphans, applyDocs, isDead, isLive, isOpen, isReceiptType, matchCase, normName, numField, PAID_MISMATCH, PAID_MISMATCH_REASONS, paidReasonLabel,
+  paidReasonOf, reasonFits, receiptPaid, refreshStages, strField, type DocKey, type PaidMismatchReason, type PaidReasonRecord,
 } from "./board";
 import {
   casesOfUser, deleteCase, docsOfUser, dropDocImage, getCase, getDoc, getDocImage, insertCase, insertDoc, updateDoc,
   type CaseRow, type DocRow, type StoredParsed,
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
+import { readProgress, withReadSlot, type ReadProgress } from "./gate";
 
 export type UploadSource = "photo" | "app";
 
 export interface UploadOptions {
   /** 이 건의 서류로 올린다. 서류에 적힌 병원·날짜가 그 건과 다르면 서류에 적힌 대로 맞는 건을 찾는다 */
   caseId?: string;
+  /**
+   * (R2-16) 화면이 만든 표(8~64자의 영문·숫자·-·_). 주면 판독을 기다리는 동안 uploadProgress(ctx, ticket) 로
+   * '차례를 기다려요'·'서류를 읽고 있어요'를 물을 수 있다. 모양이 맞지 않으면 쓰지 않는다(올리기는 그대로 된다)
+   */
+  ticket?: string;
 }
 
 /** 서류 한 장의 자세한 내용 — 확인 화면이 '어디를 읽었나'를 보여 줄 때 쓴다 (항목마다 값·확신도·위치) */
@@ -51,7 +58,17 @@ export interface DocDetail extends CaseDocView {
   rxNo: string | null;
   /** 판독 결과. 줄 글자(lines)는 보관하지 않는다. fields[키].bbox 는 width×height 기준 좌표 */
   parsed: StoredParsed | null;
+  /**
+   * (R2-3) 영수증 금액이 찾을 때의 낸 돈과 달라 '확인 필요'인 영수증이면 두 금액 — 확인 화면이 까닭(PAID_MISMATCH_REASONS)을 묻는다.
+   * how: '카드로 결제한 금액' 또는 '실손24 진료내역의 낸 돈'. 해당 없으면 null
+   */
+  paidMismatch: { receipt: number; found: number; how: string } | null;
+  /** (R2-3) 사람이 고른 '금액이 다른 까닭'의 기록 (고른 까닭으로 통과한 영수증). 없으면 null */
+  paidReason: (PaidReasonRecord & { label: string; byName: string | null }) | null;
 }
+
+/** 이 건을 찾을 때 낸 돈을 어디서 알았나 (영수증 금액과 다를 때 쓰는 말) */
+const foundHow = (c: Pick<CaseRow, "cardPaymentId">) => (c.cardPaymentId ? "카드로 결제한 금액" : "실손24 진료내역의 낸 돈");
 
 export interface UploadResult {
   doc: DocDetail;
@@ -82,11 +99,21 @@ const isDate = (s: unknown): s is string =>
   && new Date(s + "T00:00:00Z").toISOString().slice(0, 10) === s;
 
 const nameOf = (id: string | null | undefined) => (id ? getUser(id)?.name ?? null : null);
-const toDetail = (d: DocRow): DocDetail => ({
-  ...caseDocView(d), mime: d.mime, sha256: d.sha256,
-  uploadedByName: nameOf(d.uploadedBy), confirmedBy: d.confirmedBy ?? null, confirmedByName: nameOf(d.confirmedBy),
-  receiptNo: d.receiptNo, rxNo: d.rxNo, parsed: d.parsed,
-});
+function toDetail(d: DocRow): DocDetail {
+  const c = d.caseId ? getCase(d.caseId, d.userId) : undefined;
+  const receipt = receiptPaid(d.parsed);
+  const found = c?.foundPaid ?? null;
+  const mismatch = d.status === "review" && isReceiptType(d.docType) && d.issues.some((x) => x.startsWith(PAID_MISMATCH))
+    && receipt !== null && found !== null && receipt !== found;
+  const why = paidReasonOf(d.parsed);
+  return {
+    ...caseDocView(d), mime: d.mime, sha256: d.sha256,
+    uploadedByName: nameOf(d.uploadedBy), confirmedBy: d.confirmedBy ?? null, confirmedByName: nameOf(d.confirmedBy),
+    receiptNo: d.receiptNo, rxNo: d.rxNo, parsed: d.parsed,
+    paidMismatch: mismatch ? { receipt: receipt!, found: found!, how: foundHow(c!) } : null,
+    paidReason: why ? { ...why, label: paidReasonLabel(why.reason), byName: nameOf(why.by) } : null,
+  };
+}
 
 function needDraft(ctx: Ctx) {
   if (!ctx.canDraft) throw new AppError("내역 확인만 허락받은 상태라 서류를 올리거나 고칠 수 없어요.", 403);
@@ -211,18 +238,26 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
   const rawName = strField(p, "patientName");
   const name = normName(rawName);
   const liveOk = others.filter((d) => d.status === "ok" && d.readState === "done");
+  const hid = out.hospital?.id ?? null;
+  const sameHospital = (d: DocRow) => !!hid && d.hospitalId === hid;
+  const exactName = (d: DocRow) => normName(strField(d.parsed, "patientName")) === expect;
+  /** 같은 병원 같은 날의 영수증이 본인 것으로 확인돼 있는가 (처방전·확인서처럼 서류를 가리는 번호가 없는 서류의 연결) */
+  const sameDayReceipt = (docType === "prescription" || docType === "admission_cert" || docType === "visit_cert") && !!out.periodStart
+    && liveOk.some((d) => sameHospital(d) && isReceiptType(d.docType) && d.periodStart === out.periodStart && exactName(d));
   if (!name) {
     // 판독 단계에서 이미 같은 말을 했으면 되풀이하지 않는다
     if (out.issues.some((x) => x.includes("환자 이름"))) { if (out.status === "ok") out.status = "review"; if (!out.reviewFields.includes("patientName")) out.reviewFields.push("patientName"); }
     else review("환자 이름을 읽지 못했어요. 서류의 이름을 확인해 주세요", "patientName");
-    out.checks.push({ id: "identity", label: "본인 대조", ok: false, detail: "환자 이름을 읽지 못했어요" });
+    // 이름을 읽지 못한 서류는 연결만으로 본인 서류로 보지 않는다(형제·자매의 서류일 수 있다). 다만 연결이 있다는 사실은 남긴다 (R2-5)
+    out.checks.push({
+      id: "identity", label: "본인 대조", ok: false,
+      detail: sameDayReceipt ? "환자 이름을 읽지 못했어요 (같은 병원 같은 날의 영수증은 본인 것으로 확인돼 있어요 — 이름을 확인하면 통과해요)" : "환자 이름을 읽지 못했어요",
+    });
   } else if (name === expect) {
     out.checks.push({ id: "identity", label: "본인 대조", ok: true, detail: `환자 이름이 ${subject.name} 님과 같아요` });
   } else if (oneCharOff(name, expect)) {
-    // 한 글자 오독은 서류의 다른 식별값이 받쳐 줄 때만 본인 서류로 본다
-    const hid = out.hospital?.id ?? null;
-    const sameHospital = (d: DocRow) => !!hid && d.hospitalId === hid;
-    const exactName = (d: DocRow) => normName(strField(d.parsed, "patientName")) === expect;
+    // 한 글자 오독은 서류를 가리는 번호(환자등록번호 · 영수증번호)가 본인 서류와 같을 때만 본인 서류로 본다.
+    // 같은 병원 같은 날의 영수증이 있다는 것만으로는 대신하지 않는다 — 형제·자매(김영숙·김영지)가 같은 날 같은 병원에 간 서류일 수 있다 (R2-5)
     let evidence: string | null = null;
     // 반대 증거: 같은 병원의 본인 서류와 환자등록번호가 다르면 다른 사람(이름이 한 글자 다른 형제·자매 등)의 서류일 수 있다
     const chartClash = !!out.chartNo && liveOk.some((d) => sameHospital(d) && exactName(d) && !!d.chartNo && d.chartNo !== out.chartNo);
@@ -232,9 +267,6 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
       evidence = "같은 병원의 다른 서류와 환자등록번호가 같아요";
     } else if (out.receiptNo && liveOk.some((d) => sameHospital(d) && d.receiptNo === out.receiptNo && d.docType !== docType && exactName(d))) {
       evidence = "같은 영수증번호의 다른 서류가 본인 것으로 확인돼 있어요";
-    } else if ((docType === "prescription" || docType === "admission_cert" || docType === "visit_cert") && out.periodStart
-      && liveOk.some((d) => sameHospital(d) && isReceiptType(d.docType) && d.periodStart === out.periodStart && exactName(d))) {
-      evidence = "같은 병원 같은 날의 영수증이 본인 것으로 확인돼 있어요";
     }
     const readAs = josa(`'${rawName}'`, "으로/로");
     if (evidence) {
@@ -243,8 +275,12 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
       review(`환자 이름이 ${readAs} 읽혔고 환자등록번호도 ${subject.name} 님의 다른 서류와 달라요. 가족의 서류가 아닌지 확인해 주세요`, "patientName", "chartNo");
       out.checks.push({ id: "identity", label: "본인 대조", ok: false, detail: `이름이 한 글자 다르고 환자등록번호(${out.chartNo})가 본인 서류와 달라요` });
     } else {
-      review(`환자 이름이 ${readAs} 읽혔어요. ${subject.name} 님의 서류가 맞는지 확인해 주세요`, "patientName");
-      out.checks.push({ id: "identity", label: "본인 대조", ok: false, detail: `이름이 한 글자 달라요 ('${rawName}')` });
+      // OCR 이 한 글자를 잘못 읽었을 수도, 이름이 비슷한 가족의 서류일 수도 있다 — 사람이 서류를 보고 확인한다
+      review(`서류의 환자 이름(${rawName})이 본인(${subject.name})과 달라요 — 본인 서류가 맞는지 확인해 주세요`, "patientName");
+      out.checks.push({
+        id: "identity", label: "본인 대조", ok: false,
+        detail: `이름이 한 글자 달라요 ('${rawName}')${sameDayReceipt ? ". 같은 병원 같은 날의 영수증은 본인 것으로 확인돼 있지만, 이름이 다른 서류는 그것만으로 본인 서류로 보지 않아요" : ""}`,
+      });
     }
   } else {
     return reject(`${OTHER_PERSON} (서류의 환자 이름: ${rawName}). ${subject.name} 님의 서류만 올릴 수 있어요`);
@@ -361,6 +397,29 @@ function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: 
     }
   }
 
+  // 등록되지 않은 기관(또는 기관을 찾지 못한 서류): 진료일이 같은 건과 병원 이름만 한 글자 다르면 같은 병원의 이름을 잘못 읽었을 수 있다.
+  // 새 건을 만들면 같은 진료가 두 건이 된다 — 그 건에 붙이고 병원 이름을 묻는다 (R2-4, 확신도 99 로 '가상한빚병원'이 통과한 일이 있었다).
+  // 사람이 그 이름이 맞다고 확인했으면(origin user) 다른 병원으로 보고 서류대로 정리한다
+  if (k.periodStart && k.hospitalName && p.fields.hospitalName?.origin !== "user") {
+    const end = k.periodEnd && k.periodEnd >= k.periodStart ? k.periodEnd : k.periodStart;
+    const read = normName(k.hospitalName);
+    const near = (current ? [current] : cases).filter((c) => isOpen(c)
+      && (!k.hospitalId || !c.hospitalId || c.hospitalId === k.hospitalId)
+      && oneCharOff(normName(c.hospitalName), read) && (c.date === k.periodStart || c.endDate === end));
+    if (near.length === 1) {
+      const c = near[0];
+      const closed = closedReason(c);
+      if (closed) return { target: null, created: false, reject: closed, notice: null };
+      return {
+        target: c, created: false, reject: null, notice: null,
+        review: {
+          issue: `서류의 병원 이름('${k.hospitalName}')이 ${current ? "고르신 진료" : "같은 날 진료"}의 병원(${c.hospitalName})과 한 글자 달라요. 같은 병원의 서류인지 확인해 주세요`,
+          fields: ["hospitalName"],
+        },
+      };
+    }
+  }
+
   // 맞는 건이 없다: 영수증·세부내역서면 새 건을 만든다 (카드·조회로 찾지 못한 진료가 이렇게 발견된다)
   const unsure = (f: FieldKey) => j.reviewFields.includes(f);
   const canCreate = (isReceiptType(docType) || docType === "detail") && !!k.periodStart && !!k.hospitalName
@@ -431,9 +490,91 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
   for (const c of casesOfUser(subject.id)) {
     if (touched.has(c.id) && c.stage !== "claimed" && c.stage !== "drafted") applyDocs(c, docs);
   }
+  // 같은 건의 확인된 영수증과 기관 이름을 대조해, 병원 이름만 흐렸던 서류를 통과시킨다. 그렇게 바뀐 건은 금액을 다시 뽑는다
+  const matched = matchHospitalNames(subject, touched);
+  if (matched.size) {
+    const again = docsOfUser(subject.id);
+    for (const c of casesOfUser(subject.id)) if (matched.has(c.id)) applyDocs(c, again);
+  }
   adoptOrphans(subject);
   refreshStages(subject);
   return { caseId: j.status === "rejected" ? null : caseId, created, notice };
+}
+
+/** 기관 이름을 같은 건의 영수증과 대조할 서류 — 사업자등록번호·영수증번호가 없거나 기관을 이름으로만 찾는 서류 */
+const NAME_MATCH_DOCS: readonly (DocType | "unknown")[] = ["detail", "visit_cert", "admission_cert", "prescription"];
+
+/** 영수증이 정말 그 등록 기관의 것인가: 상호를 그대로 읽었거나, 사람이 확인했거나, 사업자등록번호가 같다 */
+function firmHospital(d: DocRow, h: Hospital): boolean {
+  const f = d.parsed?.fields.hospitalName;
+  return (!!f && (f.origin === "user" || normName(strField(d.parsed, "hospitalName")) === normName(h.name)))
+    || strField(d.parsed, "bizNo") === h.bizNo;
+}
+
+/**
+ * 서류 사이 대조로 기관 이름을 확인한다 (v3 2차 검토 R2-4).
+ * 같은 건에 본인 것으로 확인된(ok) 영수증이 있고 그 영수증으로 등록 기관이 정해져 있을 때, 세부내역서·확인서·처방전이
+ *   ① 병원 이름 하나만 '확인 필요'이고(다른 항목·검산은 모두 통과)
+ *   ② 읽은 이름이 그 기관 이름과 정확히 같거나 한 글자만 다르고 (OCR 이 받침 하나를 잘못 읽은 경우: 빛 → 빚, 튼 → 톤)
+ *   ③ 진료일과 (서류에 있다면) 금액도 그 영수증과 같으면
+ * 판정을 통과(ok)로 올리고 이름을 등록 기관 이름으로 바꾼다(origin "derived", 읽은 글자는 raw 에 남긴다).
+ * 두 글자 이상 다르거나, 등록 기관이 없거나, 영수증이 아직 확인되지 않았으면 그대로 사람이 확인한다.
+ * 판독 결과에는 '같은 건의 영수증에서 확인한 병원과 같아요'를 남긴다. 반환: 서류가 바뀐 건 id
+ */
+function matchHospitalNames(subject: User, caseIds: ReadonlySet<string>): Set<string> {
+  const changed = new Set<string>();
+  if (!caseIds.size) return changed;
+  const docs = docsOfUser(subject.id);
+  for (const c of casesOfUser(subject.id)) {
+    if (!caseIds.has(c.id) || !isOpen(c) || !c.hospitalId) continue;
+    const h = getHospital(c.hospitalId);
+    if (!h) continue;
+    const mine = docs.filter((d) => d.caseId === c.id && isLive(d));
+    const anchors = mine.filter((d) => d.status === "ok" && isReceiptType(d.docType) && d.hospitalId === h.id && !!d.parsed && firmHospital(d, h));
+    if (!anchors.length) continue;
+    for (const d of mine) {
+      if (d.status !== "review" || !d.parsed || !NAME_MATCH_DOCS.includes(d.docType)) continue;
+      if (d.reviewFields.length !== 1 || d.reviewFields[0] !== "hospitalName") continue;
+      const p = d.parsed;
+      const f = p.fields.hospitalName;
+      const raw = strField(p, "hospitalName");
+      const read = normName(raw);
+      if (!f || f.origin === "user" || !read) continue;
+      const exact = read === normName(h.name);
+      if (!exact && !oneCharOff(read, normName(h.name))) continue;
+      // 진료일(입원 확인서는 퇴원일까지)과 서류에 적힌 금액이 그 영수증과 같아야 한다
+      const end = (x: DocRow) => x.periodEnd ?? x.periodStart;
+      let moneyCompared = false;
+      const anchor = anchors.find((a) => {
+        if (!d.periodStart || a.periodStart !== d.periodStart) return false;
+        if (d.docType === "admission_cert" && end(a) !== end(d)) return false;
+        for (const k of ["coveredSelf", "fullSelf", "noncovered"] as const) {
+          const x = numField(p, k);
+          if (x === null) continue;
+          if (x !== numField(a.parsed, k)) return false;
+          moneyCompared = true;
+        }
+        return true;
+      });
+      if (!anchor) continue;
+      // 병원 이름 말고는 걸리는 것이 없어야 한다: 그 이름을 또렷하다고 쳐도 판정이 통과이고, 남은 사유가 모두 판독 단계의 것이어야 한다
+      const base = assessDoc({ ...p, lines: [] });
+      const sure = assessDoc({ ...p, fields: { ...p.fields, hospitalName: { ...f, confidence: 100 } }, lines: [] });
+      if (sure.status !== "ok" || sure.issues.length || !d.issues.every((x) => base.issues.includes(x))) continue;
+      const detail = `${h.name} — 같은 건의 영수증에서 확인한 병원과 같아요 (진료일${moneyCompared ? "·금액" : ""}도 같아요`
+        + `${exact ? "" : `, 서류에는 '${raw}'`})`;
+      updateDoc(d.id, {
+        status: "ok", issues: [], reviewFields: [], hospitalId: h.id, hospitalName: h.name,
+        parsed: {
+          ...p,
+          fields: { ...p.fields, hospitalName: { ...f, value: h.name, confidence: Math.max(f.confidence, SURE), origin: "derived" } },
+          checks: [...p.checks.filter((x) => x.id !== "hospital"), { id: "hospital", label: "요양기관 찾기", ok: true, detail }],
+        },
+      });
+      changed.add(c.id);
+    }
+  }
+  return changed;
 }
 
 /**
@@ -582,8 +723,11 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
 
   let parsed: ParsedDoc;
   try {
-    parsed = await readDocument(kept);
+    // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (R2-16, gate.ts)
+    parsed = await withReadSlot(subject.id, opts.ticket ?? null, () => readDocument(kept));
   } catch (e) {
+    // 기다리는 사진이 너무 많으면(503) 보관함에 남기지 않고 그대로 알린다
+    if (e instanceof AppError) throw e;
     // 읽다가 난 오류를 삼키지 않는다: 보관함에 실패로 남기고 사유를 돌려준다
     console.error("서류 판독 실패", e);
     const doc = insertDoc({
@@ -615,6 +759,14 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
   return resultOf(ctx, out.id, out.placed);
 }
 
+/**
+ * (R2-16) 올리기 요청에 함께 보낸 표의 판독 진행 상황 — '차례를 기다려요 (앞에 2장)' · '서류를 읽고 있어요' · '다 읽었어요'.
+ * 지금 보고 있는 가입자(ctx.subject)의 표만 보인다. 모르는 표면 null
+ */
+export function uploadProgress(ctx: Ctx, ticket: string): ReadProgress | null {
+  return readProgress(ctx.subject.id, String(ticket ?? ""));
+}
+
 // ───────────────────────── 사람이 고치기 ─────────────────────────
 
 const MONEY_LABEL: Record<string, string> = {
@@ -627,6 +779,15 @@ const FIELD_LABEL: Partial<Record<FieldKey, string>> = {
 
 /** 사람이 확인·수정한 값. 항목 키 → 새 값 (그대로 맞으면 넣지 않아도 된다). kind 는 외래·입원 구분이 불확실할 때 */
 export type Corrections = Partial<Record<FieldKey, string | number | null>> & { kind?: VisitKind };
+
+/** confirmDoc 의 선택 인자 */
+export interface ConfirmOptions {
+  /**
+   * (R2-3) 영수증 금액이 찾을 때의 낸 돈(카드 결제 등)과 다를 때 고른 까닭 — PAID_MISMATCH_REASONS 의 id.
+   * 'unsure' 이거나 없으면 예전처럼 '확인 필요'에 남는다. 금액의 방향과 맞지 않는 까닭(영수증이 더 큰데 '다른 진료와 합쳐 결제')도 받지 않는다.
+   */
+  paidReason?: PaidMismatchReason;
+}
 
 const FIELD_KEYS: readonly FieldKey[] = [
   "hospitalName", "hospitalCode", "bizNo", "receiptNo", "patientName", "chartNo", "periodStart", "periodEnd", "dept", "kcd", "diagnosis",
@@ -704,7 +865,7 @@ function recheck(p: StoredParsed, kind: VisitKind | undefined): void {
  * 그 뒤 검산·본인 대조·중복 검사를 다시 하고, 통과하면 ok 가 되어 건의 금액에 반영된다. 고친 내역은 감사 기록에 남는다.
  * 권한 없음 403, 남의 서류·없는 서류 404, 확인할 것이 없는 서류 409, 값이 잘못됨 400.
  */
-export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {}): UploadResult {
+export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {}, opts: ConfirmOptions = {}): UploadResult {
   const subject = ctx.subject;
   const doc = getDoc(String(docId ?? ""), subject.id);
   if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
@@ -718,6 +879,10 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   if (!corrections || typeof corrections !== "object") throw new AppError("고칠 값의 모양이 올바르지 않아요.");
   const { kind, ...fields } = corrections;
   if (kind !== undefined && !KINDS.includes(kind)) throw new AppError("진료 구분이 올바르지 않아요.");
+  const paidReason = opts?.paidReason;
+  if (paidReason !== undefined && paidReason !== null && !PAID_MISMATCH_REASONS.some((r) => r.id === paidReason)) {
+    throw new AppError("금액이 다른 까닭이 올바르지 않아요.");
+  }
 
   const p: StoredParsed = JSON.parse(JSON.stringify(doc.parsed)) as StoredParsed;
   const changes: Record<string, [unknown, unknown]> = {};
@@ -741,6 +906,30 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const unasked = MONEY.filter((k) => k in changes && !asked.has(k));
   recheck(p, kind);
 
+  // ── 금액이 찾을 때의 낸 돈과 다른 까닭 (R2-3) ── 확인할 때마다 새로 정한다: 예전에 고른 까닭은 지우고, 이번에 고른 것만 남긴다
+  delete (p as StoredParsed & { paidReason?: PaidReasonRecord }).paidReason;
+  p.checks = p.checks.filter((c) => c.id !== "paid_match");
+  let reasonLabel: string | null = null;
+  let reasonIssue: string | null = null;
+  const recvPaid = receiptPaid(p);
+  const foundPaid = current?.foundPaid ?? null;
+  if (paidReason && paidReason !== "unsure" && current && isReceiptType(p.docType) && recvPaid !== null && foundPaid !== null && recvPaid !== foundPaid) {
+    const label = paidReasonLabel(paidReason);
+    const how = foundHow(current);
+    if (!reasonFits(paidReason, recvPaid, foundPaid)) {
+      reasonIssue = `고르신 까닭('${label}')과 금액이 맞지 않아요. 영수증 금액(${won(recvPaid)})이 ${how}(${won(foundPaid)})보다 `
+        + `${recvPaid > foundPaid ? "많아요" : "적어요"}. 금액을 다시 확인하거나 맞는 까닭을 골라 주세요`;
+    } else {
+      reasonLabel = label;
+      const record: PaidReasonRecord = { reason: paidReason, receipt: recvPaid, found: foundPaid, by: ctx.me.id, at: today() };
+      (p as StoredParsed & { paidReason?: PaidReasonRecord }).paidReason = record;
+      p.checks.push({
+        id: "paid_match", label: "찾을 때의 금액과 대조", ok: true,
+        detail: `영수증 금액 ${won(recvPaid)}이 ${josa(`${how} ${won(foundPaid)}`, "과/와")} 달라요 — ${ctx.me.name} 님이 까닭을 골랐어요: ${label}`,
+      });
+    }
+  }
+
   const assessed = assessDoc({ ...p, lines: [] });
   const out = tx(() => {
     const others = docsOfUser(subject.id).filter((d) => d.id !== doc.id);
@@ -751,6 +940,11 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.issues.unshift(`확인할 곳이 아니던 금액을 읽은 값과 다르게 고쳤어요 (${what}). 서류의 금액이 맞는지 한 번 더 확인해 주세요`);
       for (const k of unasked) if (!j.reviewFields.includes(k)) j.reviewFields.push(k);
     }
+    if (reasonIssue && j.status !== "rejected") {
+      j.status = "review";
+      j.issues.unshift(reasonIssue);
+      for (const k of MONEY) if (p.fields[k] && !j.reviewFields.includes(k)) j.reviewFields.push(k);
+    }
     // 사람이 고친 뒤에도 이름이 본인과 다르면 본인 서류가 아니다
     if (j.status !== "rejected" && normName(strField(p, "patientName")) && normName(strField(p, "patientName")) !== normName(subject.name)
       && "patientName" in fields) {
@@ -760,13 +954,15 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     }
     const placed = settle(subject, doc.id, p.docType, p, j, current, doc.caseId);
     updateDoc(doc.id, { confirmedBy: ctx.me.id });
-    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}`);
+    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? "" : "(쓰지 않음)"}` : ""}`);
     // 가족이 고쳤으면 본인에게 알린다 (무엇을 바꿨는지와 함께)
     if (ctx.me.id !== subject.id) {
       const keys = Object.keys(changes).map((k) => (k === "kind" ? "진료 구분" : FIELD_LABEL[k as FieldKey] ?? k));
       notify(
         subject.id, "doc", `${ctx.me.name} 님이 서류의 읽은 값을 확인했어요`,
-        `${docName(doc)}${keys.length ? `에서 ${josa(keys.join(", "), "을/를")} 고쳤어요` : "에서 읽은 값이 맞다고 확인했어요"}. 서류 화면에서 볼 수 있어요.`,
+        `${docName(doc)}${keys.length ? `에서 ${josa(keys.join(", "), "을/를")} 고쳤어요` : "에서 읽은 값이 맞다고 확인했어요"}.`
+          + (reasonLabel ? ` 영수증 금액이 ${foundHow(current!)}과 다른 까닭으로 '${reasonLabel}'를 골랐어요.` : "")
+          + " 서류 화면에서 볼 수 있어요.",
         placed.caseId ? `/gaps/${placed.caseId}` : "/gaps",
       );
     }

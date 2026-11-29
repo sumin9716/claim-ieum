@@ -27,7 +27,7 @@ export default async function ClaimsPage() {
     <>
       <h1>{isOwner ? "청구 내역" : `${subject.name} 님의 청구 내역`}</h1>
       {/* 진행 중인 청구가 있을 때만 몇 초마다 다시 그린다 */}
-      {sent.some(moving) && <Refresher seconds={3} />}
+      {(sent.some(moving) || drafts.some((c) => c.sending)) && <Refresher seconds={3} />}
 
       {claims.length === 0 && (
         <>
@@ -46,14 +46,17 @@ export default async function ClaimsPage() {
               <li key={c.id} className="card urgent">
                 <div className="f-head">
                   <span className="f-title"><span aria-hidden>📄 </span>{whereText(c.cases)}</span>
-                  <span className="tag red">아직 안 보냈어요</span>
+                  {c.sending ? <span className="tag f-blue">보내고 있어요</span> : <span className="tag red">아직 안 보냈어요</span>}
                 </div>
                 <p>예상 보험금 <strong className="money">{rangeText(c.estLow, c.estHigh)}</strong></p>
                 <p className="f-sub">
                   {c.draftedByOther ? `${c.draftedByName} 님이 준비` : isOwner ? "내가 준비" : `${subject.name} 님이 준비`} · {koDateTime(c.createdAt)}
                 </p>
-                {c.lastError && <p className="notice">⚠️ 지난번에 보내지 못했어요. 눌러서 까닭을 확인해 주세요.</p>}
-                {isOwner ? (
+                {c.lastError && !c.sending && <p className="notice">⚠️ 지난번에 보내지 못했어요. 눌러서 까닭을 확인해 주세요.</p>}
+                {/* 보내는 중에는 지우기·고치기·다시 보내기가 막힌다(본체 409) — 단추 대신 지금 하는 일을 알린다 (v3 2차 검토 R2-1) */}
+                {c.sending ? (
+                  <p role="status"><span className="f-spin" aria-hidden /> 우체국보험에 보내고 있어요. 끝나면 ‘보낸 청구’로 옮겨 가요.</p>
+                ) : isOwner ? (
                   <Link className="btn primary" href={`/claim/${c.id}`} style={{ marginTop: 10 }}>확인하고 보내기</Link>
                 ) : (
                   <>
@@ -89,12 +92,15 @@ export default async function ClaimsPage() {
                       <ReadMeter done={c.review.done} total={c.review.total} />
                     </>
                   )}
-                  {(c.review.state === "failed" || c.review.state === "partial") && (
+                  {/* 지급이 무엇을 기다리는지 (v3 2차 검토 R2-2) — 읽는 중이면 위의 진행 막대로 충분하다 */}
+                  {c.waitingForReview && c.waitingForReview.what !== "reading" ? (
+                    <p className="notice">{c.waitingForReview.what === "staff" ? "🧑‍💼" : "⚠️"} {c.waitingForReview.text} 눌러서 확인해 주세요.</p>
+                  ) : !c.waitingForReview && status !== "paid" && (c.review.state === "failed" || c.review.state === "partial") ? (
                     <p className="notice">⚠️ 읽지 못한 서류가 있어 금액을 다 정하지 못했어요. 눌러서 확인해 주세요.</p>
-                  )}
+                  ) : null}
 
                   {status === "paid" ? (
-                    <p><span aria-hidden>💰 </span>보험금 <strong className="f-amount">{won(c.paidAmount ?? c.estAmount)}</strong>이 들어왔어요<br /><span className="f-sub">{c.account} 계좌</span></p>
+                    <p><span aria-hidden>💰 </span>보험금 <strong className="f-amount">{won(c.paidAmount ?? c.estAmount)}</strong>이 들어왔어요<br /><span className="f-sub">{c.account} 계좌{c.staffCheck === "done" ? " · 보험사 담당자가 원본으로 확인(모의)" : ""}</span></p>
                   ) : fixed ? (
                     <p>확정 예상액 <strong className="f-amount">약 {won(c.estAmount)}</strong><br /><span className="f-sub">서류를 읽고 계산했어요. 심사 결과에 따라 달라질 수 있어요.</span></p>
                   ) : (

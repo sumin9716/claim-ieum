@@ -26,13 +26,11 @@ describe("flow-8 전송이 서버를 막지 않는다", () => {
     const ids = eligible(jung).slice(0, 13).map((v) => v.id);
     expect(ids.length).toBeGreaterThanOrEqual(10);
     let last = performance.now();
-    let worst = 0;
-    let ticks = 0;
+    const gaps: number[] = [];
     const timer = setInterval(() => {
       const now = performance.now();
-      worst = Math.max(worst, now - last);
+      gaps.push(now - last);
       last = now;
-      ticks++;
     }, 10);
     const started = performance.now();
     const pending = transmit(jung, jung, ids);
@@ -40,13 +38,32 @@ describe("flow-8 전송이 서버를 막지 않는다", () => {
     expect(performance.now() - started).toBeLessThan(200);
     const { transmission, docs } = await pending;
     clearInterval(timer);
+    const total = performance.now() - started;
     expect(transmission.status).toBe("sent");
     expect(docs.length).toBeGreaterThanOrEqual(ids.length);
-    expect(ticks).toBeGreaterThan(3);
-    // 장 하나를 그리는 동안(0.3초 남짓) 루프를 붙잡지 않는다 — 여유를 두고 250ms
-    expect(worst).toBeLessThan(250);
+    const s = loopStats(gaps, total);
+    const tag = JSON.stringify(s);
+    // 지키려는 뜻: 서류 26장을 한 번에 동기로 그리면(고치기 전) 루프가 전송 시간 내내(6.8초) 멈췄다.
+    // 그때는 타이머가 한 번도 돌지 못하거나, 돈다 해도 가장 긴 간격이 전송 시간의 거의 전부다.
+    expect(s.ticks, tag).toBeGreaterThan(3);
+    // ① 가장 긴 멈춤이 전송 시간의 일부일 뿐이다 — 부하로 전송이 느려지면 함께 늘어나는 상대 기준이라 부하에 덜 흔들린다.
+    //    서류 한 장 분량(전송 시간 ÷ 장 수)의 몇 배 안에 들어야 한다: 동기로 되돌아가면 장 수 배가 된다.
+    expect(s.worst, tag).toBeLessThan(Math.max(250, (3 * total) / docs.length));
+    expect(s.worst, tag).toBeLessThan(total / 4);
+    // ② 한 번의 긴 멈춤(가비지 수집·다른 테스트 작업자의 CPU 점유)이 아니라 루프가 대체로 제때 도는지는 중앙값·상위 10% 로 본다.
+    //    전체 실행 부하에서 한 번 261ms 가 나와 예전의 '최댓값 < 250ms' 단언이 흔들렸다 (v3 2차 검토 R2-14)
+    expect(s.median, tag).toBeLessThan(50);
+    expect(s.p90, tag).toBeLessThan(120);
   });
 });
+
+/** 타이머 간격 통계: 몇 번 돌았나, 가장 긴 간격, 중앙값, 상위 10% 경계 */
+function loopStats(gaps: readonly number[], total: number) {
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const at = (q: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] : Infinity);
+  const r = (n: number) => Math.round(n);
+  return { ticks: gaps.length, worst: r(sorted.at(-1) ?? Infinity), median: r(at(0.5)), p90: r(at(0.9)), total: r(total) };
+}
 
 describe("시연 시계", () => {
   it("전송 시각과 조회 시각의 한국 날짜가 전송번호의 날짜(DEMO_TODAY)와 같다", async () => {

@@ -1,5 +1,5 @@
 /**
- * 전 구간 시나리오 A~I (I 는 폭 360px·글씨 130% 의 사용성). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
+ * 전 구간 시나리오 A~J (I 는 폭 360px·글씨 130% 의 사용성, J 는 2차 검토의 새 항목). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
  * 선택자는 역할·이름(접근성 트리) 기준이다 — 어르신이 화면에서 읽는 말이 바뀌면 시험도 같이 알게 된다.
  *
  * 닻 진료(가상 데이터에 일부러 심어 둔 건 — docs/DATA.md):
@@ -499,12 +499,13 @@ scenario("C", "최은서(딸, 작성 권한) → 이순돌 — 가족이 청구�
     const p = c.page;
     await enter(c, "이순돌");
     await consentAndFind(c);
-    // 18건: 폐렴 입원(L2)의 낸 돈이 508,820원으로 바뀌어 노후실손 입원 공제(30만원)를 넘었다 (v3 검토 money-9 — 전에는 17건, L2 는 공제 미만)
+    // 18건: 폐렴 입원(L2)의 낸 돈이 노후실손 입원 공제(30만원)를 넘는다 (v3 검토 money-9 — 전에는 17건, L2 는 공제 미만).
+    // 2차 검토 R2-9 로 L2 에서 보상 제외 항목을 빼 낸 돈이 435,820원(어림 95,070~108,650원)이 되어 합계도 그만큼 줄었다
     // 금액 범위는 찾은 직후의 어림이 약관 구성을 다 덮도록 넓어진 값이다 (v3 검토 money-1~3)
     match(await c.text(p.getByRole("status").first()), /받을 수 있는 진료 18건/, "찾기 결과");
     await p.getByRole("button", { name: "결과 보기" }).click();
     const hero = await c.text(p.getByRole("region", { name: "받을 수 있는 돈" }));
-    match(hero, /약 719,680~822,490원/, "받을 수 있는 돈(범위)");
+    match(hero, /약 668,580~764,090원/, "받을 수 있는 돈(범위)");
     const urgent = await c.text(p.getByRole("region", { name: /기한이 얼마 남지 않았어요/ }));
     match(urgent, /서구중앙병원/, "임박 건(L1)의 병원");
     match(urgent, /2026년 12월 13일까지 — 16일 남음/, "임박 건(L1)의 기한");
@@ -619,8 +620,8 @@ scenario("D", "박지훈(조회만) → 김영자 — 볼 수는 있지만 준�
     const p = c.page;
     await enter(c, "박지훈");
     await p.getByRole("heading", { name: "가족", level: 1 }).waitFor();
-    await p.getByRole("button", { name: /^김영자 010-1111-0001/ }).click();
-    eq(await p.getByLabel("도와드릴 분의 휴대전화 번호").inputValue(), "010-1111-0001", "시연 번호가 칸에 들어가야 한다");
+    await p.getByRole("button", { name: /^김영자 010-0000-0001/ }).click();
+    eq(await p.getByLabel("도와드릴 분의 휴대전화 번호").inputValue(), "010-0000-0001", "시연 번호가 칸에 들어가야 한다");
     await p.getByRole("radio", { name: /^보기만/ }).check();
     await p.getByRole("button", { name: "허락 요청 보내기" }).click();
     await c.see("허락을 기다리는 중");
@@ -1238,7 +1239,7 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
     const p = c.page;
     // 안 읽은 알림을 둘 이상 만든다: 연결되지 않은 가족(윤서연)이 요청을 보냈다가 취소하면 김영자에게 알림이 두 번 간다
     await enterQuick(c, "윤서연");
-    const req = await c.api("POST", "/api/delegations", { phone: "010-1111-0001", relation: "손녀", scope: "view" });
+    const req = await c.api("POST", "/api/delegations", { phone: "010-0000-0001", relation: "손녀", scope: "view" });
     eq(req.status, 200, "윤서연의 요청");
     eq((await c.api("PATCH", `/api/delegations/${req.json.id}`, { action: "revoke" })).status, 200, "윤서연의 요청 취소");
     await enterQuick(c, "김영자");
@@ -1262,3 +1263,178 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
     await p.waitForURL((u) => u.pathname === "/");
   });
 }, { width: 360 });
+
+// ───────────────────────── J. 2차 검토: 금액이 다른 까닭 · 담당자 확인 · 보내는 중 ─────────────────────────
+
+/**
+ * 시험용 DB 를 직접 연다 (서버와 같은 파일). 화면으로는 흉내 낼 수 없는 '시간이 흐름'을 만들 때만 쓴다.
+ * 서버가 쓰는 중이면 잠깐 기다린다(busy_timeout).
+ */
+async function openTestDb() {
+  const file = process.env.E2E_DB_FILE;
+  ok(file, "시험용 DB 파일을 알아야 한다 (run.mjs 가 E2E_DB_FILE 로 넘긴다 — E2E_BASE_URL 로 돌릴 때는 E2E_DB_PATH 도 주세요)");
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA busy_timeout = 10000");
+  return db;
+}
+
+/** 우체국보험 접수 건의 시계를 sec 초 앞당긴다 — '접수하고 그만큼 지났다'와 같다 (가상 우체국보험의 심사 단계는 이 시계로 센다) */
+async function ageInsurerClaim(receiptNo, sec) {
+  const db = await openTestDb();
+  try {
+    const row = db.prepare("SELECT clockAt FROM ins_claims WHERE receiptNo = ?").get(receiptNo);
+    ok(row, `접수 건 ${receiptNo} 이 DB 에 있어야 한다`);
+    const older = new Date(Date.parse(row.clockAt) - sec * 1000).toISOString();
+    db.prepare("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?").run(older, receiptNo);
+  } finally {
+    db.close();
+  }
+}
+
+scenario("J", "2차 검토 — 금액이 다른 까닭 고르기 · 읽지 못한 서류는 보험사 담당자 확인 뒤 지급 · 보내는 중에는 지울 수 없음", (s) => {
+  s.step("영수증 금액이 카드 결제와 다르면 까닭을 큰 단추로 고르고, 고른 까닭이 서류 확인 기록에 남는다 (R2-3)", async (c) => {
+    const p = c.page;
+    // 준비: 사진이 흐려 '확인 필요'가 된 영수증을 하나 만든다 (어두운 곳에서 급히 찍은 사진 — 같은 사진은 늘 같게 읽힌다)
+    let found = null;
+    for (const who of ["한옥분", "정만복", "이순돌", "김영자"]) {
+      await enterQuick(c, who);
+      await ensureFound(c);
+      for (const x of (await casesOf(c)).filter((v) => v.open && v.route === "paper" && v.kind !== "pharmacy" && v.foundBy.includes("card"))) {
+        for (const docType of ["receipt", "simple_receipt"]) {
+          const r = await c.api("POST", "/api/demo/photo", { caseId: x.id, docType, level: 3 });
+          if (r.status !== 200) continue;
+          if (r.json?.doc?.status === "review" && r.json.doc.caseId === x.id) { found = { who, caseId: x.id, docId: r.json.doc.id, paid: x.paid }; break; }
+          if (r.json?.doc?.status !== "rejected") await c.api("DELETE", `/api/docs/${r.json.doc.id}`);
+        }
+        if (found) break;
+      }
+      if (found) break;
+    }
+    ok(found, "어두운 사진으로 '확인 필요' 영수증을 만들 수 있어야 한다");
+    c.state.mm = found;
+    // 본인이 영수증을 보고 금액을 고쳐 적은 것처럼: 카드 결제보다 1만원 많은 영수증 (검산식이 맞게 네 칸을 함께 적는다)
+    const self = found.paid + 10_000;
+    const fix = await c.api("PATCH", `/api/docs/${found.docId}`, {
+      corrections: { coveredSelf: self, coveredInsurer: 20_000, fullSelf: 0, noncovered: 0, totalAmount: self + 20_000, patientTotal: self },
+    });
+    eq(fix.status, 200, "금액 고치기");
+    eq(fix.json.doc.status, "review", "카드 결제와 다른 금액은 까닭 없이 통과하지 않는다");
+
+    await c.go(`/gaps/${found.caseId}#review`);
+    // 확인하라고 묻지 않던 금액을 고쳤으니 한 번 더 묻는다 → 고친 금액이 맞다고 확정하면, 그제야 카드 결제와 다른 금액이 드러나 까닭을 묻는다
+    await c.see("확인할 곳이 아니던 금액을 읽은 값과 다르게 고쳤어요");
+    await p.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).first().click();
+    const box = p.getByRole("group", { name: /왜 다른가요/ });
+    await box.waitFor();
+    const legend = await c.text(box);
+    match(legend, new RegExp(`영수증 금액\\(${self.toLocaleString("ko-KR")}원\\)이 카드로 결제한 금액\\(${found.paid.toLocaleString("ko-KR")}원\\)과 달라요`), "두 금액을 말한다");
+    for (const label of ["일부를 현금·다른 카드로 냈어요", "영수증 금액이 맞아요 (카드 결제가 다른 진료와 합쳐졌어요)", "잘 모르겠어요"]) {
+      await box.getByRole("radio", { name: label }).waitFor();
+    }
+    // 단추는 손가락으로 누르기 쉬운 크기 (56px 이상)
+    const h = await box.locator("label.reason").first().evaluate((el) => el.getBoundingClientRect().height);
+    ok(h >= 56, `까닭 단추의 높이 ${Math.round(h)}px`);
+    await c.shot("금액이 다른 까닭 묻기");
+    await box.getByRole("radio", { name: "일부를 현금·다른 카드로 냈어요" }).check();
+    await p.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).first().click();
+    await c.see("금액이 다른 까닭: 일부를 현금·다른 카드로 냈어요");
+    await c.see(`${found.who} 님이 골랐어요`);
+    const d = await c.api("GET", `/api/docs/${found.docId}`);
+    eq(d.json.status, "ok", "까닭을 고른 영수증은 통과");
+    eq(d.json.paidReason?.reason, "split_payment", "고른 까닭의 기록");
+    await c.shot("고른 까닭이 남음");
+  });
+
+  s.step("실손24 서류를 다 읽기 전에 오래 걸리면 '보험사 담당자 확인 중(모의)', 담당자 확인 완료 뒤 원본 기록 금액으로 지급된다 (R2-2)", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "정만복");
+    await ensureFound(c);
+    const ready = (await casesOf(c)).filter((x) => x.open && x.route === "s24" && x.nextAction === "send");
+    ok(ready.length >= 11, `정만복의 바로 보낼 수 있는 건이 11건 이상 있어야 한다(이 단계 6건 + 다음 단계 5건) — ${ready.length}건`);
+    // 서류가 여러 장(12장)이라 다 읽는 데 시간이 걸린다 — 그 사이에 시계를 앞당기고 담당자 확인까지 마친다
+    const made = await c.api("POST", "/api/claims", { caseIds: ready.slice(0, 6).map((x) => x.id) });
+    eq(made.json?.ok, true, "청구서 준비");
+    const sent = await c.api("POST", `/api/claims/${made.json.claim.id}/send`);
+    eq(sent.status, 200, "보내기");
+    const receiptNo = sent.json.receiptNo;
+    ok(receiptNo, "접수번호");
+    // 서류를 읽는 동안(몇 초)에 '접수하고 10분 넘게 지났다'로 만든다 — 가상 우체국보험은 그러면 담당자 확인으로 넘긴다(STAFF_AFTER_SEC)
+    await ageInsurerClaim(receiptNo, 700);
+    const v = await c.api("GET", `/api/claims/${made.json.claim.id}`);
+    eq(v.json.claim.staffCheck, "needed", "담당자 확인 필요 (서류를 다 읽기 전에 시계를 앞당겨야 한다)");
+    eq(v.json.claim.statusLabel, "보험사 담당자 확인 중", "청구 단계 이름");
+    c.state.staff = { claimId: made.json.claim.id, receiptNo };
+
+    await c.go(`/claims/${made.json.claim.id}`);
+    await c.see("보험사 담당자 확인 중");
+    const wait = p.getByRole("region", { name: /보험사 담당자가 원본 서류를 확인해요/ });
+    await wait.waitFor();
+    match(await c.text(wait), /보험사 담당자가 원본을 확인해요\(모의\).*보통 며칠 걸려요\(모의 안내\)/, "무엇을 기다리는지");
+    await c.shot("담당자 확인 중");
+
+    // 우체국보험(가상) 접수 화면의 '담당자 확인 완료(모의)'
+    await c.go(`/insurer/${receiptNo}`);
+    await c.see("담당자 확인 필요(모의)");
+    await p.getByRole("button", { name: "담당자 확인 완료(모의)" }).click();
+    await c.see("담당자가 원본으로 정한 금액", { timeout: 30_000 });
+    const staffAmount = wonIn(await c.text(p.getByRole("main")), "담당자가 원본으로 정한 금액");
+    ok(staffAmount !== null, "담당자가 정한 금액이 보여야 한다");
+
+    await c.go(`/claims/${made.json.claim.id}`);
+    await c.see("보험금이 들어왔어요");
+    const main = await c.text(p.getByRole("main"));
+    match(main, /보험사 담당자가 원본 서류로 확인해 지급했어요\(모의\)/, "담당자 확인 안내");
+    eq(wonIn(main, "지급액"), staffAmount, "지급액 = 담당자가 원본 기록으로 정한 금액");
+    ok(!/읽지 못한 서류 다시 읽기/.test(main), "지급을 마친 청구에는 다시 읽기 단추가 없다");
+    await c.shot("담당자 확인 뒤 지급");
+  });
+
+  s.step("보내는 중인 청구서는 지울 수 없다(409) — 보내기는 끝까지 가서 접수 1건 = 청구 내역 1건 (R2-1)", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "정만복");
+    const ready = (await casesOf(c)).filter((x) => x.open && x.route === "s24" && x.nextAction === "send");
+    ok(ready.length >= 5, `정만복의 바로 보낼 수 있는 건이 여럿 있어야 한다(보내는 데 몇 초 걸리게) — ${ready.length}건`);
+    const made = await c.api("POST", "/api/claims", { caseIds: ready.map((x) => x.id) });
+    eq(made.json?.ok, true, "청구서 준비");
+    const id = made.json.claim.id;
+    const before = (await c.api("GET", "/api/claims")).json.claims.filter((x) => x.state === "sent").length;
+    // 보내기를 누르고(기다리지 않음), 병원이 서류를 그리는 동안 지우기를 누른다
+    const sending = c.api("POST", `/api/claims/${id}/send`);
+    let mid = null;
+    for (let i = 0; i < 40; i++) {
+      await p.waitForTimeout(100);
+      mid = (await c.api("GET", `/api/claims/${id}`)).json?.claim;
+      if (mid?.sending || mid?.state === "sent") break;
+    }
+    ok(mid?.sending, "보내는 중이어야 한다 (보내기가 너무 빨리 끝났거나 시작하지 않았다)");
+    const del = await c.api("DELETE", `/api/claims/${id}`);
+    eq(del.status, 409, "보내는 중 지우기");
+    match(del.json?.error, /보내고 있어요/, "지우기 거절 사유");
+    const without = await c.api("POST", `/api/claims/${id}/without`, { exclude: [ready[0].id] });
+    eq(without.status, 409, "보내는 중 진료 빼기");
+    // 화면: 지우기·보내기 단추 대신 '보내고 있어요'
+    await c.go(`/claim/${id}`);
+    const now = (await c.api("GET", `/api/claims/${id}`)).json.claim;
+    if (now.sending) {
+      await c.see("이 청구서를 보내고 있어요");
+      eq(await p.getByRole("button", { name: "청구서 지우기" }).count() + await p.getByRole("button", { name: "보내기", exact: true }).count(), 0,
+        "보내는 중 화면의 지우기·보내기 단추 수");
+      await c.shot("보내는 중");
+    }
+    const done = await sending;
+    eq(done.status, 200, "보내기");
+    ok(done.json.receiptNo, "접수번호");
+    const after = (await c.api("GET", "/api/claims")).json.claims;
+    eq(after.filter((x) => x.state === "sent").length, before + 1, "청구 내역의 보낸 청구 수 (+1)");
+    const mine = after.find((x) => x.id === id);
+    eq(mine?.state, "sent", "그 청구서는 보냄");
+    eq(mine.receiptNo, done.json.receiptNo, "청구 내역의 접수번호 = 보내기의 접수번호");
+    const cases = await casesOf(c);
+    for (const x of ready) {
+      const k = cases.find((v) => v.id === x.id);
+      eq(k?.stage, "claimed", `${x.hospitalName} ${x.date} 의 단계`);
+      eq(k?.claimId, id, `${x.hospitalName} ${x.date} 의 청구서`);
+    }
+  });
+});

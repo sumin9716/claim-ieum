@@ -2,9 +2,10 @@
  * 평가 결과(EvalReport) → 사람이 읽는 보고서(docs/ocr-eval.md).
  * 숫자는 모두 EvalReport 에서만 가져온다 — 보고서와 json 이 어긋날 수 없게.
  */
-import { frac, pct, upper95, type EvalReport, type Ratio, type Summary } from "@/app/lab/_lib/eval-report";
+import { frac, pct, upper95, type Ratio, type Summary } from "@/app/lab/_lib/eval-report";
 import { EXTRA_KEYS, GRADE_LABEL, ID_KEYS, MONEY_KEYS, showValue, type GradeKey } from "@/app/lab/_lib/grade";
 import { DOC_LABEL, type DocType } from "@/lib/types";
+import type { EvalReportX } from "./aggregate";
 
 const LEVEL_NAME = ["깨끗한 이미지(0)", "사진 1단계", "사진 2단계", "사진 3단계"];
 const TYPE_ORDER: DocType[] = ["receipt", "simple_receipt", "pharmacy_receipt", "detail", "prescription", "admission_cert", "visit_cert", "card_slip"];
@@ -52,16 +53,29 @@ const fieldCounts = (m: Partial<Record<GradeKey, number>>): string => {
   return e.length ? e.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${GRADE_LABEL[k]} ${n}건`).join(", ") : "없음";
 };
 
-export function renderMarkdown(r: EvalReport): string {
+/** 규칙을 맞출 때 본 사진 시드 — 이 밖의 시드로 잰 보고서는 '보류 집합' 보고서로 쓴다 */
+const TUNING_SEEDS = "101,202";
+
+export function renderMarkdown(r: EvalReportX): string {
   const o = r.overall;
   const L = r.levels;
   const out: string[] = [];
   const p = (...lines: string[]) => out.push(...lines, "");
+  const seeds = (r.photoSeeds ?? []).join(",");
+  const heldout = !!seeds && seeds !== TUNING_SEEDS;
+  const json = heldout ? "docs/ocr-eval-heldout.json" : "docs/ocr-eval.json";
 
-  p("# 서류 판독(OCR) 평가 보고서");
+  p(heldout ? `# 서류 판독(OCR) 평가 보고서 — 다른 사진 시드(${(r.photoSeeds ?? []).join("·")})` : "# 서류 판독(OCR) 평가 보고서");
+  if (heldout) {
+    p(
+      `> **규칙을 맞출 때 본 사진(시드 101·202, [ocr-eval.md](ocr-eval.md))과 다른 시드로 같은 서류를 찍어 잰 결과다 (보류 집합).** `
+      + `\`npm run eval:ocr -- --photo-seeds ${seeds} --out DIR\` 의 출력을 그대로 옮겼다. 깨끗한 이미지(0단계)·넘겨야 하는 경우·알려진 문제는 시드와 상관이 없어 ocr-eval.md 와 같은 그림이다. `
+      + "2차 수정(R2-4)에서는 이 집합을 마지막에 한 번만 쟀고, 그 결과를 보고 규칙을 다시 고치지 않았다.",
+    );
+  }
   p(
     `> ${r.mode === "quick" ? "**빠른 실행(--quick) 결과다. 표본이 작아 참고용이다.** " : ""}이 파일은 \`npm run eval:ocr\` 이 만든다 (손으로 고치지 않는다). `
-    + `원자료 요약은 \`docs/ocr-eval.json\`, 화면은 \`/lab\`.`,
+    + `원자료 요약은 \`${json}\`, 화면은 \`/lab\`.`,
     `> 만든 때 ${r.generatedAt} · 가상 이력 기준일 ${r.today} · 이미지 ${r.images}장 · 걸린 시간 ${Math.floor(r.durationSec / 60)}분 ${Math.round(r.durationSec % 60)}초 `
     + `(${r.env.cpus}코어, 인식 워커 ${r.env.ocrWorkers}개, ${r.env.concurrency}장씩 나란히, Node ${r.env.node})`,
   );
@@ -94,6 +108,25 @@ export function renderMarkdown(r: EvalReport): string {
     "'95% 상한'은 이 표본 수에서 말할 수 있는 한계다. 0건이 나와도 참값이 0 이라는 뜻이 아니라, \"참값이 상한보다 클 가능성이 5% 미만\"이라는 뜻이다(Clopper–Pearson 한쪽 구간). "
     + "같은 서류를 여러 조건으로 찍은 것이라 서로 독립이 아니므로 실제 불확실성은 이보다 크다.",
   );
+
+  if (r.history?.length) {
+    p("### 1.1 판 비교 — 같은 평가 집합을 판마다 잰 것");
+    p(
+      "1차 전: 검토 1차 수정 전의 코드(커밋 6ae80ee). 1차 후: 1차 수정 뒤(커밋 fa59c10) — 식별 항목을 지키는 장치를 더해 오인식은 줄었지만 맞는 값까지 사람 확인으로 넘기는 일이 늘었다. "
+      + "2차 후: 지금 — 그 오경보를 줄인 판(무엇을 바꿨는지는 4.6.1 절과 6 절). 지난 판의 수치는 tests/eval/lib/history.ts 에 옮겨 적은 것이다.",
+    );
+    const cur = { label: "**2차 후 (지금)**", passByLevel: L.map((s) => autoPass(s)), pass: autoPass(o), idWrong: o.wrongAccept.id, money: o.wrongAccept.money,
+      afterClaim: [o.afterClaim.wrongAny, o.afterClaim.ok] as Ratio, mustRefer: [r.mustRefer.reduce((s, x) => s + x.okWrong, 0), r.mustRefer.reduce((s, x) => s + x.n, 0)] as Ratio,
+      byField: o.wrongAcceptByField as Record<string, number> };
+    p(table(
+      ["판", ...LEVEL_NAME.map((n) => `자동 통과 · ${n}`), "자동 통과 · 전체", "오인식 수용 · 식별 항목", "오인식 수용 · 금액", "넘겨야 하는 경우 · 잘못 통과", "청구이음 검사 뒤 틀린 값"],
+      [...r.history, cur].map((h) => [
+        h.label, ...h.passByLevel.map((x) => frac(x)), frac(h.pass),
+        `${h.idWrong[0]}/${h.idWrong[1]}${Object.keys(h.byField).length ? ` (${fieldCounts(h.byField as Partial<Record<GradeKey, number>>)})` : ""}`,
+        `${h.money[0]}/${h.money[1]}`, `${h.mustRefer[0]}/${h.mustRefer[1]}`, `${h.afterClaim[0]}/${h.afterClaim[1]}`,
+      ]),
+    ));
+  }
 
   // ───────────── 방법 ─────────────
   p("## 2. 방법");
@@ -190,6 +223,44 @@ export function renderMarkdown(r: EvalReport): string {
     L.map((s, i) => [LEVEL_NAME[i], String(s.status.ok), String(s.status.review), String(s.status.rejected), frac(autoPass(s)), `${s.afterClaim.ok} (값이 틀린 것 ${s.afterClaim.wrongAny})`]),
   ));
 
+  const rc = r.reviewCauses;
+  if (rc) {
+    p("### 4.6.1 사람 확인으로 넘긴 까닭 — 맞는 값을 넘긴 것(오경보)과 틀린·못 읽은 값");
+    p(
+      "넘긴(review) 서류의 항목마다 그 값이 실제로 맞았는지 셌다. '맞는 값'은 판독은 맞았는데 확인 장치(다시 읽기의 엇갈림·변형 읽기·뭉개진 글자·다른 모델 확인)가 믿지 못해 넘긴 것 — 오경보다. "
+      + "'틀린 값'·'못 읽음'은 넘긴 것이 옳았던 경우다. 칸마다 맞는 값 / 틀린 값 / 못 읽음.",
+    );
+    if (rc.fields.length) {
+      p(table(
+        ["항목", ...LEVEL_NAME, "전체 (맞는 값 / 틀린 값 / 못 읽음)"],
+        rc.fields.map((f) => {
+          const t = f.levels.reduce((a, l) => [a[0] + l[0], a[1] + l[1], a[2] + l[2]], [0, 0, 0]);
+          return [f.label, ...f.levels.map((l) => `${l[0]} / ${l[1]} / ${l[2]}`), `${t[0]} / ${t[1]} / ${t[2]}`];
+        }),
+      ));
+    }
+    if (rc.checks.length) {
+      p("검사가 실패해 넘기거나 거부한 장 (검사 이름별, 단계별 장수 — kcd_dx 는 안내용이라 그것만으로는 넘기지 않는다):");
+      p(table(["검사", ...LEVEL_NAME], rc.checks.map((c) => [`\`${c.id}\``, ...c.levels.map(String)])));
+    }
+    p(`넘기거나 거부한 장 가운데 넘긴 까닭이 모두 '맞는 값'뿐이었던 장(오경보만으로 사람 손이 간 서류): ${rc.onlyFalseAlarm.map((n, i) => `${LEVEL_NAME[i]} ${n}/${rc.notOk[i]}`).join(" · ")}.`);
+    const before = (r.history ?? []).filter((h) => h.falseAlarms);
+    if (before.length) {
+      const now: Record<string, number> = Object.fromEntries(rc.fields.map((f) => [f.key, f.levels.reduce((s, l) => s + l[0], 0)]));
+      const keys = [...new Set([...before.flatMap((h) => Object.keys(h.falseAlarms!)), ...Object.keys(now)])]
+        .filter((k) => before.some((h) => h.falseAlarms![k]) || now[k])
+        .sort((a, b) => (before[0].falseAlarms![b] ?? 0) - (before[0].falseAlarms![a] ?? 0));
+      p("맞는 값을 넘긴 항목 수(오경보, 모든 단계 합)의 판 비교:");
+      p(table(
+        ["판", ...keys.map((k) => GRADE_LABEL[k as GradeKey] ?? k), "오경보만으로 넘긴 장 (0·1·2·3단계)"],
+        [
+          ...before.map((h) => [h.label, ...keys.map((k) => String(h.falseAlarms![k] ?? 0)), (h.onlyFalseAlarm ?? []).map((x) => `${x[0]}/${x[1]}`).join(" · ")]),
+          ["**2차 후 (지금)**", ...keys.map((k) => String(now[k] ?? 0)), rc.onlyFalseAlarm.map((n, i) => `${n}/${rc.notOk[i]}`).join(" · ")],
+        ],
+      ));
+    }
+  }
+
   p("### 4.7 오인식 수용");
   p(table(
     ["조건", "금액", "식별 항목", "금액+식별+종류", "틀리게 통과한 식별 항목", "읽지 못한 채 통과한 식별 항목", "틀리게 통과한 보조 항목"],
@@ -261,13 +332,15 @@ export function renderMarkdown(r: EvalReport): string {
     : `- **금액**: 통과한 금액 서류 ${o.wrongAccept.money[1]}장 가운데 ${o.wrongAccept.money[0]}장에서 틀린 금액이 통과했다 (4.7 절의 사례). 검산이 잡지 못하는 오독이 있다는 뜻이므로 고쳐야 한다.`);
   // 식별 항목을 지키는 장치 (판독 규칙이 바뀌면 이 글도 함께 고친다)
   const idGuard = "번호·기호·이름에는 검산식이 없어 같은 칸을 다시 읽어 맞춰 본다: 두 번 같을 때만 문턱 이상의 확신도를 주고(다르면 사람 확인), "
-    + "환자 성명·기관 이름은 값 자리를 다른 전처리(이진화·선명하게)로 더 읽어 다른 글자가 나오면 사람에게 넘기며, "
-    + "질병분류기호는 형식을 엄격히 보고(숫자만 읽힌 것에서 영문자를 만들지 않는다) 영문 단독 모델로 한 번 더 읽고, 확인서에서는 병명과 장(첫 글자)을 대조한다. "
+    + "환자 성명·기관 이름은 값 자리를 다른 전처리로 더 읽어(2배로 선명하게 한 것 하나와 이진화 문턱 130·150·170 셋) 선명하게 한 것이 다르거나 이진화 둘 이상이 다르면 사람에게 넘긴다 "
+    + "(기관 이름의 '종합병원'·'○○과의원' 같은 종별 꼬리 낱말이 깨진 읽기는 세지 않는다). 환자 성명은 글자 칸의 잉크 비율로 뭉개진 글자도 잡는다. "
+    + "질병분류기호는 형식을 엄격히 보고(숫자만 읽힌 것에서 영문자를 만들지 않는다) 영문 단독 모델로 한 번 더 읽어 두 모델이 같은 값을 낼 때 믿고, 확인서에서는 병명과 장(첫 글자)을 대조한다. "
     + "이 장치의 문턱은 이 평가 집합을 보고 정했으므로, 같은 집합의 숫자는 낙관적이다 — 다른 사진 시드로 잰 결과(`--photo-seeds`)를 함께 봐야 한다.";
   lines.push(o.wrongAccept.id[0] === 0
     ? `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장에서 틀리게 읽힌 식별 항목은 없었다 (95% 상한 ${upper(o.wrongAccept.id)}). ${idGuard}`
     : `- **식별 항목**: 통과한 서류 ${o.wrongAccept.id[1]}장 가운데 ${o.wrongAccept.id[0]}장에서 식별 항목이 틀린 채 통과했다 (${fieldCounts(o.wrongAcceptByField)}). `
-      + `${idGuard} 그래도 같은 오독이 모든 읽기에서 되풀이되면 통과한다. 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.`);
+      + `${idGuard} 그래도 같은 오독이 모든 읽기에서 되풀이되면 통과한다(흐린 사진에서 '희 → 회'처럼 획이 하나 다른 글자). `
+      + "환자 성명은 청구이음이 본인 이름과 한 글자까지 대조하므로(4.7 절의 '청구이음 검사 뒤') 그대로 청구되지 않는다. 번호는 서류끼리의 대조(영수증번호·교부번호)가 더 필요하다.");
   const missing = Object.keys(o.missingAcceptByField).length;
   if (missing) lines.push(`- **읽지 못한 채 통과한 값**: ${fieldCounts(o.missingAcceptByField)}. 필수 항목이 아니라서 통과한 것이다. 틀린 값은 아니지만, 그 값이 필요한 뒤 단계(예: 처방전의 질병분류기호로 서류 요건을 채우는 일)에서 다시 막힌다.`);
   const refWrong = r.mustRefer.filter((m) => m.okWrong);
@@ -312,7 +385,7 @@ export function renderMarkdown(r: EvalReport): string {
 }
 
 /** 터미널에 찍는 짧은 요약 */
-export function renderConsole(r: EvalReport): string {
+export function renderConsole(r: EvalReportX): string {
   const row = (name: string, s: Summary) =>
     `  ${name.padEnd(12)} ${String(s.docs).padStart(3)}장  분류 ${pct(s.classified).padStart(6)}  금액 ${pct(s.moneyFields).padStart(6)}  식별 ${pct(s.idFields).padStart(6)}  `
     + `통과 ${pct([s.status.ok, s.docs]).padStart(6)}  오인식 수용 금액 ${s.wrongAccept.money[0]}/${s.wrongAccept.money[1]} · 전체 ${s.wrongAccept.any[0]}/${s.wrongAccept.any[1]}  ${s.ms.median}ms`;

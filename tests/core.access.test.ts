@@ -143,7 +143,7 @@ describe("access-11 · flow-11 — handler() 응답과 본문", () => {
 describe("access-4 — 전화번호만으로 이름·사용자 번호가 드러나지 않는다", () => {
   it("가입한 번호와 가입하지 않은 번호의 요청 응답이 같고, 허락 전에는 이름 대신 가린 번호만 보인다", async () => {
     login("u_yoon");
-    const known = await delegationsPost(req("/api/delegations", { method: "POST", json: { phone: "010-1111-0004", relation: "손녀", scope: "view" } }));
+    const known = await delegationsPost(req("/api/delegations", { method: "POST", json: { phone: "010-0000-0004", relation: "손녀", scope: "view" } }));
     const unknown = await delegationsPost(req("/api/delegations", { method: "POST", json: { phone: "010-9999-0004", relation: "손녀", scope: "view" } }));
     expect(known.status).toBe(200);
     expect(unknown.status).toBe(200);

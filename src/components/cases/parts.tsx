@@ -1,11 +1,12 @@
 /**
  * 받을 돈 화면들이 함께 쓰는 작은 표시 부품 (상태 없음 — 서버·클라이언트 어디서나 쓴다).
  */
+import Link from "next/link";
 import type { ReactNode } from "react";
-import { won } from "@/lib/format";
+import { koDate, won } from "@/lib/format";
 import type { Estimate } from "@/lib/types";
 import { easyLine } from "../flow/text";
-import { ddayLabel, ddayWords, estimateText, selfShareText, type RouteInfo } from "./text";
+import { ddayLabel, ddayWords, estimateText, roughWhy, selfShareText, type RouteInfo } from "./text";
 
 /** 기한 표시. 임박은 색과 함께 시계 그림·글자로도 알린다 */
 export function Dday({ daysLeft, urgent }: { daysLeft: number; urgent: boolean }) {
@@ -41,6 +42,8 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
 }) {
   const last = estimate.lines.length - 1;
   const share = third ? "본인이 내는 몫" : "내가 내는 몫";
+  // 왜 아직 어림인지: 범위의 근거 또는 기다리는 같은 날 짝 건 (v3 2차 검토 R2-11 · R2-13)
+  const why = roughWhy(estimate, { receiptRead });
   return (
     <div className="calc">
       <p className="calc-eq" aria-label={`낸 돈 ${won(paid)}에서 ${share} ${selfShareText(paid, estimate)}을 빼면 받을 돈은 ${estimateText(estimate)}`}>
@@ -52,10 +55,17 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
       </p>
       <p className="muted">
         &lsquo;{share}&rsquo;은 보험이 있어도 가입자가 직접 내기로 약속한 돈(자기부담금)이에요.
-        {!estimate.exact && (receiptRead
-          ? " 영수증은 읽었지만 다른 서류가 모자라 아직 어림한 금액이에요. 필요한 서류를 모두 읽으면 정확해져요."
-          : " 영수증을 읽기 전이라 어림한 금액이고, 서류를 읽으면 정확해져요.")}
       </p>
+      {why && (
+        <p className="rough-why" role="note">
+          <span aria-hidden>ℹ️ </span>{why.text}
+          {why.partners.map((m) => (
+            <Link key={m.caseId} className="btn ghost small" href={`/gaps/${m.caseId}`}>
+              {m.hospitalName} 건 보기 <span className="sr">({koDate(m.date)})</span>
+            </Link>
+          ))}
+        </p>
+      )}
       <details open={open}>
         <summary>계산 펼쳐 보기</summary>
         <table className="calc-lines">

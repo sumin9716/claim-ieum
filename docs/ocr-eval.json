@@ -1,9 +1,9 @@
 {
   "version": 1,
   "mode": "full",
-  "generatedAt": "2026-11-29T04:29:53.167Z",
+  "generatedAt": "2026-11-29T07:59:01.281Z",
   "today": "2026-11-27",
-  "durationSec": 576.3,
+  "durationSec": 623.7,
   "images": 326,
   "env": {
     "node": "v22.23.5",
@@ -225,7 +225,7 @@
         46
       ],
       "idFields": [
-        428,
+        430,
         431
       ],
       "extraFields": [
@@ -269,9 +269,9 @@
           "missing": 0
         },
         "periodStart": {
-          "match": 68,
+          "match": 70,
           "wrong": 0,
-          "missing": 2
+          "missing": 0
         },
         "periodEnd": {
           "match": 52,
@@ -358,8 +358,8 @@
         9
       ],
       "status": {
-        "ok": 61,
-        "review": 9,
+        "ok": 67,
+        "review": 3,
         "rejected": 0
       },
       "wrongAccept": {
@@ -369,11 +369,11 @@
         ],
         "id": [
           0,
-          61
+          67
         ],
         "any": [
           0,
-          61
+          67
         ],
         "lines": [
           0,
@@ -384,15 +384,15 @@
       "missingAcceptByField": {
         "kcd": 1
       },
-      "extraWrongInOk": 0,
+      "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 61,
+        "ok": 67,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2561,
-        "p90": 4659,
-        "mean": 3103
+        "median": 2698,
+        "p90": 4769,
+        "mean": 3238
       },
       "repaired": [
         0,
@@ -551,26 +551,26 @@
         9
       ],
       "status": {
-        "ok": 65,
-        "review": 5,
+        "ok": 66,
+        "review": 4,
         "rejected": 0
       },
       "wrongAccept": {
         "money": [
           0,
-          42
+          43
         ],
         "id": [
           0,
-          65
+          66
         ],
         "any": [
           0,
-          65
+          66
         ],
         "lines": [
           0,
-          20
+          21
         ]
       },
       "wrongAcceptByField": {},
@@ -579,13 +579,13 @@
       },
       "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 65,
+        "ok": 66,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2613,
-        "p90": 4565,
-        "mean": 3105
+        "median": 2716,
+        "p90": 5203,
+        "mean": 3246
       },
       "repaired": [
         0,
@@ -744,43 +744,43 @@
         9
       ],
       "status": {
-        "ok": 54,
-        "review": 15,
+        "ok": 63,
+        "review": 6,
         "rejected": 1
       },
       "wrongAccept": {
         "money": [
           0,
-          37
+          41
         ],
         "id": [
           0,
-          54
+          63
         ],
         "any": [
           0,
-          54
+          63
         ],
         "lines": [
           0,
-          17
+          21
         ]
       },
       "wrongAcceptByField": {},
       "missingAcceptByField": {
-        "bizNo": 2,
+        "bizNo": 4,
         "receiptNo": 1,
         "kcd": 1
       },
       "extraWrongInOk": 0,
       "afterClaim": {
-        "ok": 54,
+        "ok": 63,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2550,
-        "p90": 5291,
-        "mean": 3186
+        "median": 2948,
+        "p90": 5883,
+        "mean": 3573
       },
       "repaired": [
         0,
@@ -939,42 +939,44 @@
         9
       ],
       "status": {
-        "ok": 37,
-        "review": 33,
+        "ok": 45,
+        "review": 25,
         "rejected": 0
       },
       "wrongAccept": {
         "money": [
           0,
-          27
+          33
         ],
         "id": [
-          0,
-          37
+          1,
+          45
         ],
         "any": [
-          0,
-          37
+          1,
+          45
         ],
         "lines": [
           0,
-          14
+          16
         ]
       },
-      "wrongAcceptByField": {},
+      "wrongAcceptByField": {
+        "patientName": 1
+      },
       "missingAcceptByField": {
         "receiptNo": 1,
-        "kcd": 1
+        "kcd": 2
       },
       "extraWrongInOk": 1,
       "afterClaim": {
-        "ok": 37,
+        "ok": 44,
         "wrongAny": 0
       },
       "ms": {
-        "median": 2955,
-        "p90": 5781,
-        "mean": 3600
+        "median": 3235,
+        "p90": 6002,
+        "mean": 3988
       },
       "repaired": [
         0,
@@ -1001,7 +1003,7 @@
       184
     ],
     "idFields": [
-      1689,
+      1691,
       1724
     ],
     "extraFields": [
@@ -1045,9 +1047,9 @@
         "missing": 1
       },
       "periodStart": {
-        "match": 278,
+        "match": 280,
         "wrong": 0,
-        "missing": 2
+        "missing": 0
       },
       "periodEnd": {
         "match": 206,
@@ -1134,43 +1136,45 @@
       36
     ],
     "status": {
-      "ok": 217,
-      "review": 62,
+      "ok": 241,
+      "review": 38,
       "rejected": 1
     },
     "wrongAccept": {
       "money": [
         0,
-        149
+        160
       ],
       "id": [
-        0,
-        217
+        1,
+        241
       ],
       "any": [
-        0,
-        217
+        1,
+        241
       ],
       "lines": [
         0,
-        72
+        79
       ]
     },
-    "wrongAcceptByField": {},
-    "missingAcceptByField": {
-      "bizNo": 2,
-      "receiptNo": 2,
-      "kcd": 5
+    "wrongAcceptByField": {
+      "patientName": 1
     },
-    "extraWrongInOk": 2,
+    "missingAcceptByField": {
+      "bizNo": 4,
+      "receiptNo": 2,
+      "kcd": 6
+    },
+    "extraWrongInOk": 3,
     "afterClaim": {
-      "ok": 217,
+      "ok": 240,
       "wrongAny": 0
     },
     "ms": {
-      "median": 2652,
-      "p90": 5296,
-      "mean": 3249
+      "median": 2903,
+      "p90": 5517,
+      "mean": 3511
     },
     "repaired": [
       0,
@@ -1331,8 +1335,8 @@
           3
         ],
         "status": {
-          "ok": 21,
-          "review": 4,
+          "ok": 23,
+          "review": 2,
           "rejected": 0
         },
         "wrongAccept": {
@@ -1342,11 +1346,11 @@
           ],
           "id": [
             0,
-            21
+            23
           ],
           "any": [
             0,
-            21
+            23
           ],
           "lines": [
             0,
@@ -1355,15 +1359,15 @@
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {},
-        "extraWrongInOk": 0,
+        "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 21,
+          "ok": 23,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2868,
-          "p90": 6391,
-          "mean": 3721
+          "median": 2855,
+          "p90": 5345,
+          "mean": 3671
         },
         "repaired": [
           0,
@@ -1552,9 +1556,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2760,
-          "p90": 5320,
-          "mean": 3574
+          "median": 2954,
+          "p90": 5528,
+          "mean": 3628
         },
         "repaired": [
           0,
@@ -1713,41 +1717,41 @@
           3
         ],
         "status": {
-          "ok": 16,
-          "review": 8,
+          "ok": 20,
+          "review": 4,
           "rejected": 1
         },
         "wrongAccept": {
           "money": [
             0,
-            11
+            14
           ],
           "id": [
             0,
-            16
+            20
           ],
           "any": [
             0,
-            16
+            20
           ],
           "lines": [
             0,
-            5
+            7
           ]
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {
-          "bizNo": 1
+          "bizNo": 2
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 16,
+          "ok": 20,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2885,
-          "p90": 6114,
-          "mean": 3737
+          "median": 3364,
+          "p90": 6804,
+          "mean": 4586
         },
         "repaired": [
           0,
@@ -1906,22 +1910,22 @@
           3
         ],
         "status": {
-          "ok": 15,
-          "review": 10,
+          "ok": 17,
+          "review": 8,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            12
+            14
           ],
           "id": [
             0,
-            15
+            17
           ],
           "any": [
             0,
-            15
+            17
           ],
           "lines": [
             0,
@@ -1934,13 +1938,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 15,
+          "ok": 17,
           "wrongAny": 0
         },
         "ms": {
-          "median": 4259,
-          "p90": 6476,
-          "mean": 4312
+          "median": 3757,
+          "p90": 8487,
+          "mean": 4765
         },
         "repaired": [
           0,
@@ -1968,7 +1972,7 @@
           28
         ],
         "idFields": [
-          270,
+          272,
           273
         ],
         "extraFields": [
@@ -2012,9 +2016,9 @@
             "missing": 0
           },
           "periodStart": {
-            "match": 43,
+            "match": 45,
             "wrong": 0,
-            "missing": 2
+            "missing": 0
           },
           "periodEnd": {
             "match": 32,
@@ -2101,8 +2105,8 @@
           6
         ],
         "status": {
-          "ok": 40,
-          "review": 5,
+          "ok": 44,
+          "review": 1,
           "rejected": 0
         },
         "wrongAccept": {
@@ -2112,11 +2116,11 @@
           ],
           "id": [
             0,
-            40
+            44
           ],
           "any": [
             0,
-            40
+            44
           ],
           "lines": [
             0,
@@ -2129,13 +2133,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 40,
+          "ok": 44,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2498,
-          "p90": 4188,
-          "mean": 2760
+          "median": 2694,
+          "p90": 4748,
+          "mean": 2998
         },
         "repaired": [
           0,
@@ -2294,26 +2298,26 @@
           6
         ],
         "status": {
-          "ok": 43,
-          "review": 2,
+          "ok": 44,
+          "review": 1,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            27
+            28
           ],
           "id": [
             0,
-            43
+            44
           ],
           "any": [
             0,
-            43
+            44
           ],
           "lines": [
             0,
-            14
+            15
           ]
         },
         "wrongAcceptByField": {},
@@ -2322,13 +2326,13 @@
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 43,
+          "ok": 44,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2443,
-          "p90": 4312,
-          "mean": 2845
+          "median": 2659,
+          "p90": 5203,
+          "mean": 3034
         },
         "repaired": [
           0,
@@ -2487,43 +2491,43 @@
           6
         ],
         "status": {
-          "ok": 38,
-          "review": 7,
+          "ok": 43,
+          "review": 2,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            26
+            27
           ],
           "id": [
             0,
-            38
+            43
           ],
           "any": [
             0,
-            38
+            43
           ],
           "lines": [
             0,
-            12
+            14
           ]
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {
-          "bizNo": 1,
+          "bizNo": 2,
           "receiptNo": 1,
           "kcd": 1
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 38,
+          "ok": 43,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2423,
-          "p90": 5004,
-          "mean": 2880
+          "median": 2662,
+          "p90": 5108,
+          "mean": 3010
         },
         "repaired": [
           0,
@@ -2682,41 +2686,43 @@
           6
         ],
         "status": {
-          "ok": 22,
-          "review": 23,
+          "ok": 28,
+          "review": 17,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            15
+            19
           ],
           "id": [
-            0,
-            22
+            1,
+            28
           ],
           "any": [
-            0,
-            22
+            1,
+            28
           ],
           "lines": [
             0,
-            8
+            10
           ]
         },
-        "wrongAcceptByField": {},
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
         "missingAcceptByField": {
-          "kcd": 1
+          "kcd": 2
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 22,
+          "ok": 27,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2844,
-          "p90": 5298,
-          "mean": 3204
+          "median": 3141,
+          "p90": 5592,
+          "mean": 3556
         },
         "repaired": [
           0,
@@ -2889,9 +2895,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 4568,
-          "p90": 4918,
-          "mean": 4308
+          "median": 4740,
+          "p90": 5345,
+          "mean": 4661
         },
         "repaired": [
           0,
@@ -3060,9 +3066,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 4168,
-          "p90": 4926,
-          "mean": 4286
+          "median": 5015,
+          "p90": 5517,
+          "mean": 4911
         },
         "repaired": [
           0,
@@ -3201,22 +3207,22 @@
           0
         ],
         "status": {
-          "ok": 11,
-          "review": 5,
+          "ok": 13,
+          "review": 3,
           "rejected": 1
         },
         "wrongAccept": {
           "money": [
             0,
-            11
+            13
           ],
           "id": [
             0,
-            11
+            13
           ],
           "any": [
             0,
-            11
+            13
           ],
           "lines": [
             0,
@@ -3225,17 +3231,17 @@
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {
-          "bizNo": 2
+          "bizNo": 4
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 11,
+          "ok": 13,
           "wrongAny": 0
         },
         "ms": {
-          "median": 5107,
-          "p90": 6114,
-          "mean": 5147
+          "median": 5163,
+          "p90": 6773,
+          "mean": 5376
         },
         "repaired": [
           0,
@@ -3374,22 +3380,22 @@
           0
         ],
         "status": {
-          "ok": 10,
-          "review": 7,
+          "ok": 13,
+          "review": 4,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            10
+            13
           ],
           "id": [
             0,
-            10
+            13
           ],
           "any": [
             0,
-            10
+            13
           ],
           "lines": [
             0,
@@ -3400,13 +3406,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 10,
+          "ok": 13,
           "wrongAny": 0
         },
         "ms": {
-          "median": 5579,
-          "p90": 7359,
-          "mean": 5541
+          "median": 5684,
+          "p90": 8025,
+          "mean": 5938
         },
         "repaired": [
           0,
@@ -3572,9 +3578,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2381,
-          "p90": 2823,
-          "mean": 2356
+          "median": 2694,
+          "p90": 3381,
+          "mean": 2767
         },
         "repaired": [
           0,
@@ -3738,9 +3744,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2334,
-          "p90": 2760,
-          "mean": 2361
+          "median": 2499,
+          "p90": 2954,
+          "mean": 2531
         },
         "repaired": [
           0,
@@ -3874,22 +3880,22 @@
           0
         ],
         "status": {
-          "ok": 7,
-          "review": 1,
+          "ok": 8,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            7
+            8
           ],
           "id": [
             0,
-            7
+            8
           ],
           "any": [
             0,
-            7
+            8
           ],
           "lines": [
             0,
@@ -3900,13 +3906,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 7,
+          "ok": 8,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2712,
-          "p90": 3477,
-          "mean": 2766
+          "median": 3076,
+          "p90": 3364,
+          "mean": 2996
         },
         "repaired": [
           0,
@@ -4070,9 +4076,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2955,
-          "p90": 4259,
-          "mean": 3140
+          "median": 3235,
+          "p90": 3975,
+          "mean": 3365
         },
         "repaired": [
           0,
@@ -4233,9 +4239,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2333,
-          "p90": 2696,
-          "mean": 2343
+          "median": 2353,
+          "p90": 3199,
+          "mean": 2489
         },
         "repaired": [
           0,
@@ -4394,9 +4400,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2552,
-          "p90": 2895,
-          "mean": 2569
+          "median": 2399,
+          "p90": 3445,
+          "mean": 2548
         },
         "repaired": [
           0,
@@ -4555,9 +4561,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2313,
-          "p90": 3000,
-          "mean": 2356
+          "median": 2500,
+          "p90": 3313,
+          "mean": 2577
         },
         "repaired": [
           0,
@@ -4686,22 +4692,22 @@
           0
         ],
         "status": {
-          "ok": 6,
-          "review": 2,
+          "ok": 8,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            6
+            8
           ],
           "id": [
             0,
-            6
+            8
           ],
           "any": [
             0,
-            6
+            8
           ],
           "lines": [
             0,
@@ -4712,13 +4718,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 6,
+          "ok": 8,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2482,
-          "p90": 2882,
-          "mean": 2507
+          "median": 3083,
+          "p90": 3777,
+          "mean": 3043
         },
         "repaired": [
           0,
@@ -4874,9 +4880,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 3482,
-          "p90": 6934,
-          "mean": 3987
+          "median": 3193,
+          "p90": 6981,
+          "mean": 4099
         },
         "repaired": [
           0,
@@ -5000,39 +5006,39 @@
           0
         ],
         "status": {
-          "ok": 11,
-          "review": 2,
+          "ok": 12,
+          "review": 1,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            11
+            12
           ],
           "id": [
             0,
-            11
+            12
           ],
           "any": [
             0,
-            11
+            12
           ],
           "lines": [
             0,
-            11
+            12
           ]
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 11,
+          "ok": 12,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2959,
-          "p90": 7422,
-          "mean": 3937
+          "median": 2901,
+          "p90": 6797,
+          "mean": 3880
         },
         "repaired": [
           0,
@@ -5156,26 +5162,26 @@
           0
         ],
         "status": {
-          "ok": 11,
-          "review": 2,
+          "ok": 12,
+          "review": 1,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            11
+            12
           ],
           "id": [
             0,
-            11
+            12
           ],
           "any": [
             0,
-            11
+            12
           ],
           "lines": [
             0,
-            11
+            12
           ]
         },
         "wrongAcceptByField": {},
@@ -5184,13 +5190,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 11,
+          "ok": 12,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2805,
-          "p90": 6863,
-          "mean": 3786
+          "median": 3938,
+          "p90": 9374,
+          "mean": 4738
         },
         "repaired": [
           0,
@@ -5314,26 +5320,26 @@
           0
         ],
         "status": {
-          "ok": 8,
-          "review": 5,
+          "ok": 9,
+          "review": 4,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            8
+            9
           ],
           "id": [
             0,
-            8
+            9
           ],
           "any": [
             0,
-            8
+            9
           ],
           "lines": [
             0,
-            8
+            9
           ]
         },
         "wrongAcceptByField": {},
@@ -5342,13 +5348,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 8,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 3521,
-          "p90": 6876,
-          "mean": 4244
+          "median": 4303,
+          "p90": 8490,
+          "mean": 4908
         },
         "repaired": [
           0,
@@ -5476,9 +5482,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2614,
-          "p90": 6391,
-          "mean": 3005
+          "median": 2668,
+          "p90": 2852,
+          "mean": 2621
         },
         "repaired": [
           0,
@@ -5604,9 +5610,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2677,
-          "p90": 3372,
-          "mean": 2703
+          "median": 2659,
+          "p90": 3400,
+          "mean": 2659
         },
         "repaired": [
           0,
@@ -5700,8 +5706,8 @@
           9
         ],
         "status": {
-          "ok": 6,
-          "review": 3,
+          "ok": 9,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
@@ -5711,15 +5717,15 @@
           ],
           "id": [
             0,
-            6
+            9
           ],
           "any": [
             0,
-            6
+            9
           ],
           "lines": [
             0,
-            6
+            9
           ]
         },
         "wrongAcceptByField": {},
@@ -5728,13 +5734,13 @@
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 6,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2468,
-          "p90": 2885,
-          "mean": 2460
+          "median": 2899,
+          "p90": 3369,
+          "mean": 2746
         },
         "repaired": [
           0,
@@ -5828,8 +5834,8 @@
           9
         ],
         "status": {
-          "ok": 6,
-          "review": 3,
+          "ok": 7,
+          "review": 2,
           "rejected": 0
         },
         "wrongAccept": {
@@ -5839,30 +5845,30 @@
           ],
           "id": [
             0,
-            6
+            7
           ],
           "any": [
             0,
-            6
+            7
           ],
           "lines": [
             0,
-            6
+            7
           ]
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {
-          "kcd": 1
+          "kcd": 2
         },
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 6,
+          "ok": 7,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2965,
-          "p90": 4310,
-          "mean": 3211
+          "median": 2987,
+          "p90": 3860,
+          "mean": 3154
         },
         "repaired": [
           0,
@@ -5973,8 +5979,8 @@
           0
         ],
         "status": {
-          "ok": 4,
-          "review": 2,
+          "ok": 6,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
@@ -5984,11 +5990,11 @@
           ],
           "id": [
             0,
-            4
+            6
           ],
           "any": [
             0,
-            4
+            6
           ],
           "lines": [
             0,
@@ -5997,15 +6003,15 @@
         },
         "wrongAcceptByField": {},
         "missingAcceptByField": {},
-        "extraWrongInOk": 0,
+        "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 4,
+          "ok": 6,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1863,
-          "p90": 2469,
-          "mean": 1897
+          "median": 1881,
+          "p90": 2153,
+          "mean": 1970
         },
         "repaired": [
           0,
@@ -6144,9 +6150,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 2075,
-          "p90": 2156,
-          "mean": 2075
+          "median": 1984,
+          "p90": 2192,
+          "mean": 2005
         },
         "repaired": [
           0,
@@ -6285,9 +6291,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 1670,
-          "p90": 1813,
-          "mean": 1685
+          "median": 1549,
+          "p90": 2406,
+          "mean": 1829
         },
         "repaired": [
           0,
@@ -6406,11 +6412,11 @@
             0
           ],
           "id": [
-            0,
+            1,
             2
           ],
           "any": [
-            0,
+            1,
             2
           ],
           "lines": [
@@ -6418,17 +6424,19 @@
             0
           ]
         },
-        "wrongAcceptByField": {},
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
         "missingAcceptByField": {},
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 2,
+          "ok": 1,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1952,
-          "p90": 2107,
-          "mean": 1998
+          "median": 2046,
+          "p90": 2513,
+          "mean": 2206
         },
         "repaired": [
           0,
@@ -6456,7 +6464,7 @@
           0
         ],
         "idFields": [
-          43,
+          45,
           45
         ],
         "extraFields": [
@@ -6470,9 +6478,9 @@
             "missing": 0
           },
           "periodStart": {
-            "match": 7,
+            "match": 9,
             "wrong": 0,
-            "missing": 2
+            "missing": 0
           },
           "hospitalName": {
             "match": 9,
@@ -6534,8 +6542,8 @@
           0
         ],
         "status": {
-          "ok": 5,
-          "review": 4,
+          "ok": 9,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
@@ -6545,11 +6553,11 @@
           ],
           "id": [
             0,
-            5
+            9
           ],
           "any": [
             0,
-            5
+            9
           ],
           "lines": [
             0,
@@ -6560,13 +6568,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 5,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1737,
-          "p90": 2200,
-          "mean": 1793
+          "median": 1920,
+          "p90": 2238,
+          "mean": 1855
         },
         "repaired": [
           0,
@@ -6700,9 +6708,9 @@
           "wrongAny": 0
         },
         "ms": {
-          "median": 1895,
-          "p90": 2024,
-          "mean": 1898
+          "median": 1843,
+          "p90": 2233,
+          "mean": 1856
         },
         "repaired": [
           0,
@@ -6806,8 +6814,8 @@
           0
         ],
         "status": {
-          "ok": 7,
-          "review": 2,
+          "ok": 9,
+          "review": 0,
           "rejected": 0
         },
         "wrongAccept": {
@@ -6817,11 +6825,11 @@
           ],
           "id": [
             0,
-            7
+            9
           ],
           "any": [
             0,
-            7
+            9
           ],
           "lines": [
             0,
@@ -6832,13 +6840,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 7,
+          "ok": 9,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1411,
-          "p90": 1764,
-          "mean": 1456
+          "median": 1960,
+          "p90": 2215,
+          "mean": 1875
         },
         "repaired": [
           0,
@@ -6942,8 +6950,8 @@
           0
         ],
         "status": {
-          "ok": 2,
-          "review": 7,
+          "ok": 3,
+          "review": 6,
           "rejected": 0
         },
         "wrongAccept": {
@@ -6953,11 +6961,11 @@
           ],
           "id": [
             0,
-            2
+            3
           ],
           "any": [
             0,
-            2
+            3
           ],
           "lines": [
             0,
@@ -6968,13 +6976,13 @@
         "missingAcceptByField": {},
         "extraWrongInOk": 0,
         "afterClaim": {
-          "ok": 2,
+          "ok": 3,
           "wrongAny": 0
         },
         "ms": {
-          "median": 1776,
-          "p90": 2458,
-          "mean": 1839
+          "median": 2340,
+          "p90": 3074,
+          "mean": 2392
         },
         "repaired": [
           0,
@@ -7138,26 +7146,26 @@
           13
         ],
         "status": {
-          "ok": 84,
-          "review": 20,
+          "ok": 89,
+          "review": 15,
           "rejected": 0
         },
         "wrongAccept": {
           "money": [
             0,
-            56
+            61
           ],
           "id": [
             0,
-            84
+            89
           ],
           "any": [
             0,
-            84
+            89
           ],
           "lines": [
             0,
-            28
+            30
           ]
         },
         "wrongAcceptByField": {},
@@ -7167,13 +7175,13 @@
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 84,
+          "ok": 89,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2652,
-          "p90": 5674,
-          "mean": 3365
+          "median": 2943,
+          "p90": 5883,
+          "mean": 3583
         },
         "repaired": [
           0,
@@ -7335,42 +7343,44 @@
           14
         ],
         "status": {
-          "ok": 72,
-          "review": 33,
+          "ok": 85,
+          "review": 20,
           "rejected": 1
         },
         "wrongAccept": {
           "money": [
             0,
-            50
+            56
           ],
           "id": [
-            0,
-            72
+            1,
+            85
           ],
           "any": [
-            0,
-            72
+            1,
+            85
           ],
           "lines": [
             0,
-            23
+            28
           ]
         },
-        "wrongAcceptByField": {},
+        "wrongAcceptByField": {
+          "patientName": 1
+        },
         "missingAcceptByField": {
-          "bizNo": 2,
-          "kcd": 1
+          "bizNo": 4,
+          "kcd": 2
         },
         "extraWrongInOk": 1,
         "afterClaim": {
-          "ok": 72,
+          "ok": 84,
           "wrongAny": 0
         },
         "ms": {
-          "median": 2738,
-          "p90": 5263,
-          "mean": 3230
+          "median": 2987,
+          "p90": 5446,
+          "mean": 3621
         },
         "repaired": [
           0,
@@ -7735,14 +7745,14 @@
       "label": "해상도가 아주 낮은 사진",
       "expect": "통과하지 않는다(다시 찍기)",
       "n": 5,
-      "rejected": 5,
-      "review": 0,
+      "rejected": 4,
+      "review": 1,
       "okCorrect": 0,
       "okWrong": 0,
       "cases": [
         {
           "id": "refer_low_res_receipt_35",
-          "status": "rejected",
+          "status": "review",
           "readType": "receipt",
           "note": "원본의 35% 크기 + JPEG 40"
         },
@@ -7814,25 +7824,45 @@
       "id": "K1",
       "title": "어두운 사진(3단계)의 통원확인서 질병분류기호 오독이 통과",
       "reported": "김영자 님 통원확인서(M17.9)를 3단계 사진으로 올리면 질병분류기호가 'I41.79'(확신도 78)로 읽히고 ok 로 통과",
-      "observed": "김영자 2023-10-04 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 review, 질병분류기호 M17.9 → M17.9 (확신도 90), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (병원(약국) 이름) | 김영자 2024-01-12 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 review, 질병분류기호 M17.9 → M17.9 (확신도 72), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (병원(약국) 이름) | 김영자 2024-01-26 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 review, 질병분류기호 M17.9 → M17.9 (확신도 89), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (병원(약국) 이름)",
+      "observed": "김영자 2023-10-04 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 ok, 질병분류기호 M17.9 → M17.9 (확신도 90) | 김영자 2024-01-12 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 review, 질병분류기호 M17.9 → M17.9 (확신도 72), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (병원(약국) 이름) | 김영자 2024-01-26 통원확인서, 3단계, 시연 도우미와 같은 시드: 판정 ok, 질병분류기호 M17.9 → M17.9 (확신도 89)",
       "reproduced": false
     },
     {
       "id": "K2",
       "title": "깨끗한 처방전에서 일부 질병분류기호를 읽지 못함",
       "reported": "깨끗한 처방전의 E11.9 · J18.9 · J20.9 가 null 로 나옴",
-      "observed": "E11.9 처방전 (이순돌 2023-11-10), 깨끗한 이미지: 판정 ok, 질병분류기호 E11.9 → E11.9 (확신도 72) | J18.9 처방전 (이순돌 2025-07-10), 깨끗한 이미지: 판정 review, 질병분류기호 J18.9 → J18.9 (확신도 55), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (질병분류기호) | J20.9 처방전 (황보람 2024-03-30), 깨끗한 이미지: 판정 ok, 질병분류기호 J20.9 → J20.9 (확신도 72)",
+      "observed": "E11.9 처방전 (이순돌 2023-11-10), 깨끗한 이미지: 판정 ok, 질병분류기호 E11.9 → E11.9 (확신도 72) | J18.9 처방전 (이순돌 2025-07-10), 깨끗한 이미지: 판정 ok, 질병분류기호 J18.9 → J18.9 (확신도 72) | J20.9 처방전 (황보람 2024-03-30), 깨끗한 이미지: 판정 ok, 질병분류기호 J20.9 → J20.9 (확신도 72)",
       "reproduced": false
     },
     {
       "id": "K3",
       "title": "깨끗한 확인서가 '확인 필요'로 넘어감",
       "reported": "서구중앙병원 통원확인서(이순돌 2023-12-13)의 진료 시작일을 못 읽음 · 달구벌대학교병원 입·퇴원확인서(박말순)의 S72.00 이 낮은 확신도",
-      "observed": "서구중앙병원 통원확인서 (이순돌 2023-12-13), 깨끗한 이미지: 판정 review, 질병분류기호 R42 → R42 (확신도 99), 진료 시작일 → (못 읽음), 사유: 진료 시작일을(를) 읽지 못했어요 | 달구벌대학교병원 입·퇴원확인서 (박말순 2026-03-22), 깨끗한 이미지: 판정 review, 질병분류기호 S72.00 → S72.00 (확신도 46), 사유: 또렷하지 않은 글자가 있어요. 맞는지 확인해 주세요 (질병분류기호)",
-      "reproduced": true
+      "observed": "서구중앙병원 통원확인서 (이순돌 2023-12-13), 깨끗한 이미지: 판정 ok, 질병분류기호 R42 → R42 (확신도 99) | 달구벌대학교병원 입·퇴원확인서 (박말순 2026-03-22), 깨끗한 이미지: 판정 ok, 질병분류기호 S72.00 → S72.00 (확신도 72)",
+      "reproduced": false
     }
   ],
-  "wrongAccepts": [],
+  "wrongAccepts": [
+    {
+      "id": "hv_v00053_admission_cert_L3_s202",
+      "set": "hospital",
+      "docType": "admission_cert",
+      "level": 3,
+      "seed": 202,
+      "fields": [
+        {
+          "key": "patientName",
+          "label": "환자 성명",
+          "truth": "배정희",
+          "value": "배정회",
+          "confidence": 89,
+          "origin": "ocr"
+        }
+      ],
+      "note": "",
+      "afterClaim": "review — 사람 확인으로 넘어감"
+    }
+  ],
   "spike": {
     "note": "사전 실험은 v2 의 영수증 한 서식 24장 × 10항목(요양기관기호·영수증번호·성명·생년월일·날짜·진료구분·진단·급여·비급여·합계)을 쟀고, 사진 열화도 지금과 다르다(사전 실험의 1·2·3단계는 해상도를 0.85·0.70·0.55배로 줄였고, 지금의 simulatePhoto 는 1·2단계가 원래 크기, 3단계가 0.7배다). 지금 엔진의 수치는 청구에 쓰는 서류 7종(카드 전표 제외)의 금액 여섯 항목 + 식별 항목이다(맞은 칸 / 채점한 칸). 같은 자로 잰 것이 아니므로 방향만 견준다.",
     "columns": [
@@ -7872,7 +7902,7 @@
       {
         "label": "지금 엔진 · 전체 서류 7종",
         "values": [
-          "99.6% (704/707)",
+          "99.9% (706/707)",
           "99.3% (702/707)",
           "97.6% (690/707)",
           "97.7% (691/707)"
@@ -7885,9 +7915,545 @@
     "사진은 실제 휴대전화 사진이 아니라 합성 열화(기울기·조명·그림자·흐림·잡음·축소·JPEG)다. 원근 왜곡(비스듬히 찍힘), 접힌 자국, 구겨짐, 손글씨, 형광펜, 초점이 일부만 맞는 사진은 넣지 못했다.",
     "따라서 이 보고서의 숫자는 '실제 병원 영수증을 실제 휴대전화로 찍었을 때의 성능'이 아니다. 엔진의 판독 규칙과 문턱값은 같은 가상 서식을 보며 정했으므로, 여기의 숫자는 실제 성능의 위쪽 한계에 가깝다고 보아야 한다.",
     "서식 견본 27장은 엔진을 만들 때 통합 테스트로 쓰던 서류다(사진 시드는 다르게 잡았다). 병원 이력 표본은 엔진 개발에 쓰이지 않은 서류지만 서식 틀은 같다.",
-    "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 질병분류기호의 영문 단독 모델 확인)는 이 평가 집합(사진 시드 101·202)의 틀린 사례를 보며 정했다. 그래서 같은 집합의 식별 항목 오인식 수용률은 낙관적이다. 다른 사진 시드로 찍은 같은 서류(`npm run eval:ocr -- --photo-seeds 303,404 --out DIR`)의 결과를 docs/ocr-eval-heldout.md 에 따로 남겼다 — 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
+    "식별 항목을 지키는 장치(이름 칸 변형 읽기의 변형·문턱, 뭉개진 글자의 잉크 비율 문턱, 질병분류기호의 영문 단독 모델 확인)와 2차 수정에서 오경보를 줄인 규칙은 이 평가 집합(사진 시드 101·202)의 사례를 보며 정했다. 그래서 같은 집합의 오인식 수용률·자동 통과율은 낙관적이다. 다른 사진 시드로 찍은 같은 서류(`npm run eval:ocr -- --photo-seeds 303,404 --out DIR`)의 결과를 docs/ocr-eval-heldout.md 에 따로 남겼다 — 규칙을 정할 때 보지 않은 사진이지만, 서류와 서식은 같으므로 완전히 독립된 표본은 아니다.",
     "오인식 수용률이 0 으로 나와도 '틀린 값이 통과하지 않는다'는 뜻이 아니다. 표본 수로 말할 수 있는 것은 상한뿐이다(표에 95% 상한을 함께 적었다).",
     "청구이음의 검사 가운데 본인 대조·요양기관 찾기만 쟀다. 중복 검사와 건 묶기(다른 서류와의 대조)는 서류 한 장씩 읽는 이 평가의 범위 밖이다.",
     "처리 시간은 평가를 돌린 기계(4코어, 인식 워커 2개, 두 장을 나란히 읽음)에서 잰 값이고, 같은 기계에서 다른 작업이 함께 돌면 달라진다."
+  ],
+  "photoSeeds": [
+    101,
+    202
+  ],
+  "reviewCauses": {
+    "fields": [
+      {
+        "key": "hospitalName",
+        "label": "병원(약국) 이름",
+        "levels": [
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            3,
+            0
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            6,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "patientName",
+        "label": "환자 성명",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            8,
+            7,
+            1
+          ]
+        ]
+      },
+      {
+        "key": "totalAmount",
+        "label": "진료비 총액",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "patientTotal",
+        "label": "환자부담 총액",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "fullSelf",
+        "label": "전액본인부담",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "noncovered",
+        "label": "비급여",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "kcd",
+        "label": "질병분류기호",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2
+          ]
+        ]
+      },
+      {
+        "key": "receiptNo",
+        "label": "영수증번호",
+        "levels": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "periodStart",
+        "label": "진료 시작일",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "coveredSelf",
+        "label": "본인부담금",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "coveredInsurer",
+        "label": "공단부담금",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "periodEnd",
+        "label": "진료 종료일",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "key": "rxNo",
+        "label": "처방전 교부번호",
+        "levels": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ]
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "id": "sum_total",
+        "levels": [
+          0,
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "id": "sum_patient",
+        "levels": [
+          0,
+          0,
+          2,
+          0
+        ]
+      },
+      {
+        "id": "rows_sum",
+        "levels": [
+          0,
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "id": "columns",
+        "levels": [
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "id": "totals_row",
+        "levels": [
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      {
+        "id": "row_split",
+        "levels": [
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    ],
+    "onlyFalseAlarm": [
+      3,
+      1,
+      1,
+      14
+    ],
+    "notOk": [
+      3,
+      4,
+      7,
+      25
+    ]
+  },
+  "history": [
+    {
+      "label": "1차 전",
+      "passByLevel": [
+        [
+          65,
+          70
+        ],
+        [
+          65,
+          70
+        ],
+        [
+          61,
+          70
+        ],
+        [
+          57,
+          70
+        ]
+      ],
+      "pass": [
+        248,
+        280
+      ],
+      "idWrong": [
+        11,
+        248
+      ],
+      "money": [
+        0,
+        174
+      ],
+      "afterClaim": [
+        6,
+        243
+      ],
+      "mustRefer": [
+        1,
+        38
+      ],
+      "byField": {
+        "hospitalName": 5,
+        "patientName": 5,
+        "kcd": 2
+      }
+    },
+    {
+      "label": "1차 후",
+      "passByLevel": [
+        [
+          61,
+          70
+        ],
+        [
+          65,
+          70
+        ],
+        [
+          54,
+          70
+        ],
+        [
+          37,
+          70
+        ]
+      ],
+      "pass": [
+        217,
+        280
+      ],
+      "idWrong": [
+        0,
+        217
+      ],
+      "money": [
+        0,
+        149
+      ],
+      "afterClaim": [
+        0,
+        217
+      ],
+      "mustRefer": [
+        0,
+        38
+      ],
+      "byField": {},
+      "falseAlarms": {
+        "hospitalName": 19,
+        "patientName": 11,
+        "kcd": 10,
+        "totalAmount": 5,
+        "patientTotal": 5,
+        "fullSelf": 4,
+        "noncovered": 4,
+        "coveredSelf": 3,
+        "coveredInsurer": 3,
+        "periodStart": 3,
+        "receiptNo": 2,
+        "bizNo": 1
+      },
+      "onlyFalseAlarm": [
+        [
+          7,
+          9
+        ],
+        [
+          2,
+          5
+        ],
+        [
+          8,
+          16
+        ],
+        [
+          23,
+          33
+        ]
+      ]
+    }
   ]
 }

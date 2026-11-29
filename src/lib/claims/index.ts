@@ -6,7 +6,7 @@
  *
  *   찾기      findGaps(ctx)
  *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
- *   서류      uploadDoc · confirmDoc · removeDoc · docDetail · docImage
+ *   서류      uploadDoc · uploadProgress · confirmDoc · removeDoc · docDetail · docImage · PAID_MISMATCH_REASONS(금액이 다른 까닭)
  *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
  *   청구서    draftClaim · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
  *
@@ -15,18 +15,20 @@
  */
 export { findGaps, type FindResult } from "./find";
 export {
-  casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, blockText,
-  type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable,
+  casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, blockText, estimateNoteText,
+  type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough,
 } from "./view";
 export {
-  uploadDoc, confirmDoc, removeDoc, docDetail, docImage,
+  uploadDoc, uploadProgress, confirmDoc, removeDoc, docDetail, docImage,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
-  type UploadSource, type UploadOptions, type UploadResult, type DocDetail, type Corrections, type UnlistedVisit,
+  type UploadSource, type UploadOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
 } from "./upload";
 export {
   draftClaim, sendClaim, discardDraft, removeFromDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
+  READ_ATTEMPTS, SENDING_STALE_SEC,
   type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs,
 } from "./claim";
-export { zeroText } from "./board";
+export { READ_CONCURRENCY, READ_QUEUE_MAX, type ReadProgress, type ReadPhase } from "./gate";
+export { zeroText, PAID_MISMATCH_REASONS, type PaidMismatchReason, type PaidReasonRecord, type CaseEst } from "./board";
 export { tagOf, TAG_LABEL, type TagHit } from "./tags";
-export type { ExcludedWhy, CaseEstSnap, ReviewState, StoredParsed } from "./store";
+export type { ExcludedWhy, CaseEstSnap, ReviewState, StoredParsed, ClaimState } from "./store";

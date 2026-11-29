@@ -39,6 +39,10 @@ export interface PickCase {
   offline: boolean;
   /** 같은 날 묶음(진료 + 약국)의 다른 건 */
   mates: string[];
+  /** 어림이면 그 근거 한 줄 (범위가 왜 넓은지, 또는 어느 짝 건을 기다리는지). 확정이면 null (v3 2차 검토 R2-11) */
+  roughWhy: string | null;
+  /** 서류는 다 읽었지만 같은 날 짝 건 때문에 어림인가 (R2-13) */
+  partnerWait: boolean;
 }
 
 interface Props {
@@ -131,6 +135,10 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
   const low = chosen.reduce((s, c) => s + c.low, 0);
   const high = chosen.reduce((s, c) => s + c.high, 0);
   const exact = chosen.length > 0 && chosen.every((c) => c.exact);
+  // 어림의 까닭: 서류를 읽기 전인 건이 하나라도 있으면 그 말을, 모두 같은 날 짝 건을 기다리는 것이면 그 말을 한다 (R2-13)
+  const roughNote = chosen.some((c) => !c.exact && !c.partnerWait)
+    ? "서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 서류를 읽으면 정확해져요."
+    : "서류는 읽었지만 같은 날 다른 건(약국 등)의 서류를 기다리는 어림이에요. 그 건의 서류를 읽으면 정확해져요.";
   const hasS24 = chosen.some((c) => c.route === "s24");
   const anyOffline = chosen.some((c) => c.offline);
   // 같은 날 다녀온 약국·병원이 있는데 하나만 골랐을 때 알려 준다 — 함께 내면 내가 내는 몫을 한 번만 뺀다
@@ -287,7 +295,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
           </Box>
         )}
         {viewer.canDraft && chosen.length > 0 && !exact && (
-          <p className="f-sub">※ 서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 영수증을 읽으면 정확해져요.</p>
+          <p className="f-sub">※ {roughNote}</p>
         )}
       </>
     );
@@ -320,6 +328,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
             </div>
             <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
             <p>예상 보험금 <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+            {c.roughWhy && <p className="f-sub">{c.roughWhy}</p>}
             <Box kind={c.route === "s24" ? "info" : "plain"} icon={c.route === "s24" ? "🏥" : "📷"} title="서류는 이렇게 가요">
               <p>{howSent(c)}</p>
             </Box>
@@ -334,7 +343,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         <p className="f-sub">
           {exact
             ? "서류를 읽고 계산한 금액이에요."
-            : "아직 서류를 읽기 전이라 낸 돈으로 어림한 금액이에요. 보낸 뒤 병원 서류를 읽으면 정확해져요."}
+            : `${roughNote}${chosen.some((c) => c.route === "s24" && !c.exact) ? " 병원이 보내는 서류는 보낸 뒤에 읽어요." : ""}`}
           {" "}실제 보험금은 우체국보험의 심사 결과에 따라 달라질 수 있어요.
         </p>
       </section>

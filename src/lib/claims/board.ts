@@ -12,7 +12,7 @@ import { josa, won } from "../format";
 import { claimHistory, type ClaimHistoryRow } from "../mydata";
 import {
   assignGroupKeys, deadlineOf, emptyUsage, estimateCases, isExpired, missingDocs, policyOn, requiredDocs, roughEstimateGroup, ruleCaseOf,
-  planSpec, tagAmounts, usageKey, type DocRequirement, type RoughEstimate, type Usage,
+  planSpec, tagAmounts, usageKey, type DocRequirement, type RoughEstimate, type RoughInput, type Usage,
 } from "../rules";
 import type { DocType, Estimate, Policy, SkipReason, User, VisitKind } from "../types";
 import {
@@ -84,7 +84,44 @@ export interface ApplyResult {
 }
 
 const MONEY_KEYS = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered", "totalAmount", "patientTotal"] as const;
-const PAID_MISMATCH = "영수증의 환자부담 총액";
+export const PAID_MISMATCH = "영수증의 환자부담 총액";
+
+/**
+ * 영수증 금액이 찾을 때의 낸 돈(카드 결제 · 실손24 조회)과 다를 때 사람이 고르는 까닭 (v3 2차 검토 R2-3).
+ * 화면은 이 목록을 그대로 보여 준다. 까닭을 고르면 영수증 금액을 건의 금액으로 쓰고, 고른 까닭은 서류의 검사 기록(paid_match)에 남는다.
+ * '잘 모르겠어요'를 고르거나 까닭 없이 확인하면 예전처럼 '확인 필요'에 남는다 (잘못 고친 금액이 그냥 통과하지 않게).
+ *  - split_payment: 진료비 일부를 현금이나 다른 카드로 냈다 → 영수증 금액이 카드 결제보다 커야 맞다
+ *  - combined_payment: 같은 날 다른 진료(약국 등)와 한 번에 결제했다 → 영수증 금액이 카드 결제보다 작아야 맞다
+ * 방향이 맞지 않는 까닭은 받지 않는다 (금액을 몇 배로 잘못 적고 아무 까닭이나 고르는 것을 막는다).
+ */
+export const PAID_MISMATCH_REASONS = [
+  { id: "split_payment", label: "일부를 현금·다른 카드로 냈어요" },
+  { id: "combined_payment", label: "영수증 금액이 맞아요 (카드 결제가 다른 진료와 합쳐졌어요)" },
+  { id: "unsure", label: "잘 모르겠어요" },
+] as const;
+export type PaidMismatchReason = (typeof PAID_MISMATCH_REASONS)[number]["id"];
+export const paidReasonLabel = (r: PaidMismatchReason) => PAID_MISMATCH_REASONS.find((x) => x.id === r)?.label ?? r;
+
+/** 사람이 고른 까닭의 기록. 판독 결과(parsed JSON)에 덧붙여 보관한다 — 그때의 두 금액이 지금과 같을 때만 쓴다 */
+export interface PaidReasonRecord {
+  reason: Exclude<PaidMismatchReason, "unsure">;
+  /** 고를 때의 영수증 금액(본인부담금 + 전액본인부담 + 비급여)과 찾을 때의 낸 돈 */
+  receipt: number;
+  found: number;
+  /** 고른 사람과 날짜 */
+  by: string;
+  at: string;
+}
+export const paidReasonOf = (p: StoredParsed | null): PaidReasonRecord | null =>
+  ((p as (StoredParsed & { paidReason?: PaidReasonRecord }) | null)?.paidReason ?? null);
+/** 영수증의 환자부담 금액(세 칸의 합). 하나라도 읽지 못했으면 null */
+export const receiptPaid = (p: StoredParsed | null): number | null => {
+  const s = numField(p, "coveredSelf"), f = numField(p, "fullSelf"), n = numField(p, "noncovered");
+  return s === null || f === null || n === null ? null : s + f + n;
+};
+/** 고른 까닭이 두 금액의 방향과 맞는가 */
+export const reasonFits = (reason: PaidMismatchReason, receipt: number, found: number) =>
+  (reason === "split_payment" && receipt > found) || (reason === "combined_payment" && receipt < found);
 
 /**
  * 건에 붙은 서류에서 금액·종류·질병분류기호·꼬리표를 다시 뽑아 건에 적는다.
@@ -105,11 +142,14 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
   if (receipt?.parsed && foundPaid !== null) {
     const p = receipt.parsed;
     const total = numField(p, "coveredSelf")! + numField(p, "fullSelf")! + numField(p, "noncovered")!;
-    if (total !== foundPaid) {
+    // 사람이 서류를 보고 '금액이 다른 까닭'을 골라 확인했으면(R2-3) 영수증 금액을 쓴다 — 고를 때의 두 금액이 지금과 같을 때만
+    const why = paidReasonOf(p);
+    const explained = !!why && why.receipt === total && why.found === foundPaid && reasonFits(why.reason, total, foundPaid);
+    if (total !== foundPaid && !explained) {
       out.paidMismatch = true;
       const how = c.cardPaymentId ? "카드로 결제한 금액" : "실손24 진료내역의 낸 돈";
       const issue = `${PAID_MISMATCH}(${won(total)})이 ${josa(`${how}(${won(foundPaid)})`, "과/와")} 달라요. `
-        + "같은 진료의 영수증인지, 금액을 바르게 읽고 적었는지 확인해 주세요";
+        + "같은 진료의 영수증인지, 금액을 바르게 읽고 적었는지 확인해 주세요. 금액이 맞으면 다른 까닭(일부 현금 결제 등)을 골라 확인할 수 있어요";
       updateDoc(receipt.id, {
         status: "review", issues: [...receipt.issues.filter((x) => !x.startsWith(PAID_MISMATCH)), issue],
         reviewFields: [...new Set([...receipt.reviewFields, ...MONEY_KEYS])],
@@ -251,6 +291,15 @@ export interface CaseEst {
    */
   noncoveredPayMax: number;
   policyId: string | null;
+  /**
+   * 어림(estimate.exact=false)인 이유 (v3 2차 검토 R2-13). 확정이거나 0 원으로 정해진 건은 null.
+   *  - own_docs: 이 건의 서류를 아직 읽지(확인하지) 않았다
+   *  - group_partner: 이 건의 서류는 다 확인했지만, 공제를 함께 나누는 같은 날 묶음의 다른 건(partnerIds)이 아직 어림이다
+   * 같은 값이 estimate.roughReason · estimate.waitingFor 로도 나간다(건 보기 화면이 그대로 쓴다).
+   */
+  reason: "own_docs" | "group_partner" | null;
+  /** reason 이 group_partner 일 때 그 묶음 상대 건 id (아직 확정되지 않은 건). 그 밖에는 빈 배열 */
+  partnerIds: string[];
 }
 
 const ZERO_TEXT: Record<SkipReason, string> = {
@@ -319,9 +368,10 @@ export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy
     return !!policy && planSpec(policy).pharmacy.mode === "merged";
   };
   // 함께 청구될 수 있는 건끼리만 본다: 둘 다 아직 청구서에 없거나 같은 청구서에 담긴 건. 이미 따로 보낸 건은 그 청구대로 계산한다
-  const waiting = (c: CaseRow) => !!c.groupKey
-    && cases.some((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && !m.confirmed
-      && (m.claimId ?? null) === (c.claimId ?? null) && shares(c, m));
+  /** 공제를 함께 나누는데 아직 확정되지 않은 묶음 상대 건 */
+  const partnersOf = (c: CaseRow) => (!c.groupKey ? [] : cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && !m.confirmed
+    && (m.claimId ?? null) === (c.claimId ?? null) && shares(c, m)));
+  const waiting = (c: CaseRow) => partnersOf(c).length > 0;
   const exact = cases.filter((c) => c.confirmed && !isDead(c) && !waiting(c));
   const ruleCases = exact.flatMap((c) => {
     const r = ruleCaseOf(c, c.rxNo);
@@ -336,19 +386,19 @@ export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy
     if (c && policy && initial[usageKey(policy, c.date)] && c.manual + c.injection + c.mri > 0) {
       estimate = { ...estimate, notes: [...estimate.notes, NOTE_OTHER_CHANNEL] };
     }
-    out.set(r.id, { estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, noncoveredPayMax: r.noncoveredPay, policyId: r.policyId });
+    out.set(r.id, { estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, noncoveredPayMax: r.noncoveredPay, policyId: r.policyId, reason: null, partnerIds: [] });
   }
 
   const roughByGroup = new Map<string, Map<string, RoughEstimate>>();
   for (const c of cases) {
     if (out.has(c.id)) continue;
     if (isDead(c)) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, noncoveredPayMax: 0, policyId: null });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [] });
       continue;
     }
     const policy = policyOn(policies, c.date);
     if (!policy) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [] });
       continue;
     }
     const key = `${policy.id}|${groupOf(c)}`;
@@ -356,15 +406,53 @@ export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy
     if (!group) {
       // 묶음의 건을 모두 넣어야 4세대·노후실손의 '외래+약국 합산 공제'가 반영된다
       const members = cases.filter((m) => groupOf(m) === groupOf(c) && !isDead(m));
-      const rough = roughEstimateGroup(members.map((m) => ({ id: m.id, paid: m.paid, kind: m.kind, hospitalType: m.hospitalType })), policy);
+      const rough = roughEstimateGroup(members.map(roughInputOf), policy);
       group = new Map(rough.cases.map((x) => [x.id, x.estimate]));
       roughByGroup.set(key, group);
     }
     const est = group.get(c.id)!;
+    // 어림인 이유: 이 건의 서류를 다 확인했는데 어림이면, 공제를 함께 나누는 묶음 상대 건이 아직이기 때문이다 (R2-13)
+    const partners = c.confirmed ? partnersOf(c) : [];
+    const reason = partners.length ? "group_partner" as const : "own_docs" as const;
+    const estimate: RoughEstimate = reason === "group_partner"
+      ? {
+        ...est, roughReason: reason,
+        waitingFor: partners.map((m) => ({ caseId: m.id, hospitalName: m.hospitalName, date: m.date })),
+        // '서류를 읽기 전이라 …' 대신 무엇을 기다리는지 말한다
+        notes: [partnerNote(c, partners), ...est.notes.filter((x) => !BEFORE_READ.test(x))],
+      }
+      : { ...est, roughReason: reason };
     // 급여·비급여 구분을 모르니 비급여 보험금은 0 부터 '받을 수 있는 큰 쪽'까지다 (범위의 큰 쪽은 어느 구성보다도 크다)
-    out.set(c.id, { estimate: est, zeroReason: est.skipReason, noncoveredPay: 0, noncoveredPayMax: Math.max(0, est.high), policyId: policy.id });
+    out.set(c.id, {
+      estimate, zeroReason: est.skipReason, noncoveredPay: 0, noncoveredPayMax: Math.max(0, est.high), policyId: policy.id,
+      reason, partnerIds: partners.map((m) => m.id),
+    });
   }
   return out;
+}
+
+/** rules 의 어림 문구 가운데 '서류(영수증)를 읽기 전이라 …'인 것 */
+const BEFORE_READ = /읽기 전이라/;
+
+/** 묶음 상대 건 때문에 어림일 때의 첫 문구: '같은 날 내당약국 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).' */
+function partnerNote(c: CaseRow, partners: readonly CaseRow[]): string {
+  const names = [...new Set(partners.map((m) => m.hospitalName))].join("·");
+  const when = partners.every((m) => m.date === c.date) ? "같은 날 " : "";
+  return `서류는 다 확인했어요. ${when}${names} 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).`;
+}
+
+/**
+ * 어림 계산에 넘길 건의 정보 — 가진 정보로만 범위를 좁힌다 (rules.RoughInput, 2차 검토 R2-11).
+ *  - source: 실손24 조회로 찾았거나(병원이 진료 종류를 알려 줌) 실손24 경로면 "s24", 카드 결제만이면 "card"
+ *  - split: 영수증을 읽어 급여(본인부담금 + 전액본인부담)·비급여 금액을 알면 넣는다
+ */
+function roughInputOf(m: CaseRow): RoughInput & { id: string } {
+  const fromS24 = m.route === "s24" || m.foundBy.split(",").map((s) => s.trim()).includes("s24");
+  const known = m.coveredSelf != null && m.fullSelf != null && m.noncovered != null;
+  return {
+    id: m.id, paid: m.paid, kind: m.kind, hospitalType: m.hospitalType, source: fromS24 ? "s24" : "card",
+    split: known ? { covered: m.coveredSelf! + m.fullSelf!, noncovered: m.noncovered! } : null,
+  };
 }
 
 // ───────────────────────── 서류 요건 ─────────────────────────

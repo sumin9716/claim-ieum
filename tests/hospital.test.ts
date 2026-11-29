@@ -303,7 +303,10 @@ describe("이야기 닻", () => {
     expect([ago(l2), daysBetween(l2.endDate, TODAY)]).toEqual([526, 520]);
     expect(l2).toMatchObject({ paidBy: "card", kcd: "J18.9" });
     expect(itemsOf(l2.id).find((i) => i.category === "입원료")).toMatchObject({ days: 6 });
-    expect(tagged(l2, "certificate")).toHaveLength(1);
+    // 2차 검토 R2-9: 시연 핵심 건이라 보상 제외 항목(입·퇴원확인서 발급 수수료 포함)을 넣지 않는다 — 확정액이 어림 범위 안에 들게.
+    // 예전 기대(확인서 발급 수수료 1줄)는 그 3,000원이 보상 제외라 확정액을 어림 아래로 끌어내렸다
+    expect(tagged(l2, "certificate")).toHaveLength(0);
+    expect(itemsOf(l2.id).filter((i) => i.tag != null && !["manual", "injection", "mri"].includes(i.tag))).toEqual([]);
 
     const l3 = at(LEE, "평리비뇨의학과의원").find((v) => ago(v) === 150)!;
     expect(itemsOf(l3.id).find((i) => i.category === "초음파 진단료")).toMatchObject({ noncovered: 65000 });

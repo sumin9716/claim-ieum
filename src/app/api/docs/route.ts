@@ -46,6 +46,8 @@ async function readForm(req: Request): Promise<FormData | null> {
  *   image   사진 파일 (PNG·JPEG·WebP, 10MB 이하)
  *   caseId  어느 진료 건의 서류인지 (없으면 서류에 적힌 병원·날짜로 맞는 건을 찾거나 새 건을 만든다)
  *   source  "photo"(기본, 종이를 찍은 사진) | "app"(병원 앱에서 받은 이미지)
+ *   ticket  (선택) 화면이 만든 표 — 판독을 기다리는 동안 GET /api/docs/progress?ticket= 로 진행을 묻는다
+ * 동시에 읽는 사진이 많아 기다리는 줄이 넘치면 503 과 '잠시 뒤에 다시 올려 주세요'.
  * 남의 서류·중복·카드 전표·읽지 못한 사진은 오류가 아니라 doc.status "rejected" 와 사유로 돌아온다.
  */
 export const POST = handler(async (ctx, req: Request) => {
@@ -68,5 +70,8 @@ export const POST = handler(async (ctx, req: Request) => {
   if (source !== "photo" && source !== "app") throw new AppError("서류의 출처가 올바르지 않아요.");
   const caseId = form.get("caseId");
   if (caseId !== null && (typeof caseId !== "string" || !/^[\w-]{1,40}$/.test(caseId))) throw new AppError("진료 건 번호가 올바르지 않아요.");
-  return uploadDoc(ctx, image, source, caseId ? { caseId } : {});
+  // 판독 대기 표 (v3 2차 검토 R2-16): 화면이 이 표로 /api/docs/progress 에 '차례를 기다려요'를 묻는다. 모양이 틀리면 본체가 쓰지 않는다
+  const ticket = form.get("ticket");
+  if (ticket !== null && (typeof ticket !== "string" || ticket.length > 64)) throw new AppError("진행 표가 올바르지 않아요.");
+  return uploadDoc(ctx, image, source, { ...(caseId ? { caseId } : {}), ...(ticket ? { ticket } : {}) });
 });

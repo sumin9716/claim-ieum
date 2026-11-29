@@ -3,15 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocDetail, UploadResult } from "@/lib/claims";
-import { DocCard } from "./DocCard";
+import { DocCard, type PaidReasonOption } from "./DocCard";
 import { CaseDemo, type DemoType } from "./DemoBox";
-import { Reading, ResultNote, Uploader, useDocJob } from "./Uploader";
+import { Reading, ResultNote, Uploader, useDocJob, type DocJob } from "./Uploader";
 
 /**
  * 건 상세의 서류 구역: 올리기 → 판독 진행 → 결과, 서류마다 읽은 값과 확인, 시연 도우미.
  * 서류 목록은 서버가 그려 준 것(docs)을 쓰고, 올리거나 고친 뒤에는 화면을 새로 그린다.
  */
-export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true }: {
+export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true, paidReasons = [] }: {
   caseId: string;
   subjectName: string;
   docs: DocDetail[];
@@ -22,10 +22,12 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
   demo: { hasApp: boolean; types: DemoType[] } | null;
   /** 올리기 단추를 보여 줄지 (청구 대상이 아닌 건·이미 보낸 건은 올린 서류만 보여 준다) */
   upload?: boolean;
+  /** 영수증 금액이 찾을 때의 낸 돈과 다를 때 고를 까닭 (본체의 PAID_MISMATCH_REASONS — 서버 화면이 넘겨준다) */
+  paidReasons?: readonly PaidReasonOption[];
 }) {
   const router = useRouter();
   const refresh = useCallback(() => router.refresh(), [router]);
-  const { busy, result, err, run, clear } = useDocJob(refresh);
+  const { busy, ticket, result, err, run, clear } = useDocJob(refresh);
   // 확인·지우기의 결과도 같은 자리에 알린다
   const [changed, setChanged] = useState<UploadResult | null>(null);
   const shown = changed ?? result;
@@ -48,12 +50,12 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
     window.addEventListener("hashchange", go);
     return () => window.removeEventListener("hashchange", go);
   }, []);
-  const start = (label: string, job: () => Promise<UploadResult>) => { setChanged(null); run(label, job); };
+  const start = (label: string, job: DocJob) => { setChanged(null); run(label, job); };
   const onChanged = (r: UploadResult | null) => { clear(); setChanged(r); router.refresh(); };
 
   const card = (d: DocDetail) => (
     <li key={d.id}>
-      <DocCard doc={d} subjectName={subjectName} canEdit={canDraft} lockedWhy={lockedWhy} onChanged={onChanged} />
+      <DocCard doc={d} subjectName={subjectName} canEdit={canDraft} lockedWhy={lockedWhy} onChanged={onChanged} paidReasons={paidReasons} />
     </li>
   );
 
@@ -66,7 +68,7 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
         </div>
       )}
       {upload && <Uploader caseId={caseId} disabled={!canDraft || !!busy} disabledWhy={canDraft ? null : lockedWhy} run={start} />}
-      {busy && <Reading label={busy} />}
+      {busy && <Reading label={busy} ticket={ticket} />}
       {err && <p className="error" role="alert">{err}</p>}
       {shown && !busy && <ResultNote result={shown} onClose={() => { clear(); setChanged(null); }} />}
 

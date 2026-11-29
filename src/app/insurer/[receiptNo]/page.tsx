@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/consoles/AutoRefresh";
 import { CLAIM_KIND_LABEL, CLAIM_TAG, DOC_SOURCE_LABEL, REVIEW_STATUS, kst } from "@/components/consoles/labels";
 import { Crumbs } from "@/components/consoles/Shell";
+import { StaffCheckButton } from "@/components/consoles/StaffCheckButton";
 import { won } from "@/lib/format";
 import {
-  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAGE_LABELS, getClaim, getReview, payDueDate,
+  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, getClaim, getReview, payDueDate,
 } from "@/lib/insurer";
 import { maskName } from "@/lib/silson24";
 import { DOC_LABEL, type ClaimStatus, type DocType } from "@/lib/types";
@@ -13,6 +14,9 @@ import { DOC_LABEL, type ClaimStatus, type DocType } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const STAGES: ClaimStatus[] = ["received", "reviewing", "paid"];
+/** 청구인이 보낸 금액: 확정액, 어림 범위, 또는 없음 (어림의 작은 쪽을 청구 금액처럼 보이지 않게 — v3 2차 검토 R2-11) */
+const claimantAmount = (amount: number | null, range: { low: number; high: number } | null | undefined) =>
+  amount != null ? won(amount) : range ? `${won(range.low)} ~ ${won(range.high)} (어림)` : "청구인 어림 없음 — 서류로 산정";
 const docLabel = (t: string) => (Object.hasOwn(DOC_LABEL, t) ? DOC_LABEL[t as DocType] : t === "unknown" ? "알 수 없는 서류" : t);
 
 /** 접수 건 상세: 청구 건, 서류, 서류 검토 결과, 지급 계좌 */
@@ -34,7 +38,15 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
         </div>
         <AutoRefresh seconds={5} />
       </div>
-      {c.waitingForReview && c.status !== "received" && (
+      {c.staffCheck === "needed" ? (
+        <div className="notice" role="status">
+          <p><strong>담당자 확인 필요(모의)</strong> — 받은 서류를 읽지 못해 지급을 멈춰 두었습니다
+            {review ? " (서류 검토 결과에 읽지 못한 서류가 있음)" : ` (접수 뒤 ${STAFF_AFTER_SEC / 60}분이 지나도 서류 검토 결과가 없음)`}.
+            담당자가 원본 서류를 확인하면, 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다. 어림 금액으로는 지급하지 않습니다.</p>
+          <StaffCheckButton receiptNo={c.receiptNo} />
+          <p className="muted">시연용 단추입니다. 실제로는 보험사 담당자가 서류 원본을 보고 심사하며, 보통 며칠이 걸릴 수 있습니다(모의 안내).</p>
+        </div>
+      ) : c.waitingForReview && c.status !== "received" && (
         <p className="notice info" role="status">받은 서류를 읽는 중이라 지급을 미뤄 두었습니다. 서류 검토 결과가 붙으면 그 금액으로 지급합니다.</p>
       )}
 
@@ -46,14 +58,18 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       <p className="muted">
         시연용 진행: 접수 {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’, {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어갑니다(시간 경과로 흉내).
         실손24로 받은 서류가 있는 건은 서류를 다 읽은 검토 결과가 붙기 전에는 시간이 지나도 ‘심사 중’에 머뭅니다(어림 금액으로 지급하지 않음).
+        서류를 끝내 읽지 못하면 ‘담당자 확인 필요(모의)’가 되고, 담당자 확인을 마치면 받은 서류의 원본 기록으로 금액을 정해 지급합니다.
         실제라면 접수 후 {PAY_BUSINESS_DAYS}영업일인 <strong>{c.payDue ?? payDueDate(c.receivedAt)}</strong>까지, 조사가 필요하면 {PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일인{" "}
         {payDueDate(c.receivedAt, PAY_BUSINESS_DAYS_IF_INVESTIGATED)}까지 지급합니다(토·일만 쉬는 날로 친 모의 계산).
       </p>
 
       <div className="c-stats">
         <div className="c-stat"><span>청구 건</span><b>{c.cases.length}건</b><small>낸 돈 {won(paidSum)}</small></div>
-        <div className="c-stat"><span>청구서의 예상 보험금</span><b>{won(c.estAmount)}</b></div>
-        <div className="c-stat em"><span>서류로 확정한 금액</span><b>{review ? won(review.payable) : "읽는 중"}</b></div>
+        <div className="c-stat"><span>청구서의 예상 보험금</span><b>{claimantAmount(c.estAmount, c.estRange)}</b></div>
+        <div className="c-stat em">
+          <span>{c.staff ? "담당자가 원본으로 정한 금액" : "서류로 확정한 금액"}</span>
+          <b>{c.staff ? won(c.staff.payable) : review && c.staffCheck !== "needed" ? won(review.payable) : c.staffCheck === "needed" ? "담당자 확인 필요" : "읽는 중"}</b>
+        </div>
         <div className="c-stat"><span>지급</span><b>{c.paidAmount != null ? won(c.paidAmount) : "지급 전"}</b></div>
       </div>
 
@@ -97,7 +113,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
                 <td data-label="진료일" className="nowrap">{x.date}</td>
                 <td data-label="구분">{CLAIM_KIND_LABEL[x.kind] ?? x.kind}</td>
                 <td data-label="낸 돈" className="num">{won(x.paid)}</td>
-                <td data-label="예상 보험금" className="num">{won(x.estimate)}</td>
+                <td data-label="예상 보험금" className="num">{claimantAmount(x.estimate, x.estimateRange)}</td>
               </tr>
             ))}
           </tbody>
@@ -105,7 +121,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
             <tr>
               <td className="lead" colSpan={3}>합계</td>
               <td data-label="낸 돈" className="num">{won(paidSum)}</td>
-              <td data-label="예상 보험금" className="num">{won(c.cases.reduce((n, x) => n + x.estimate, 0))}</td>
+              <td data-label="예상 보험금" className="num">{claimantAmount(c.estAmount, c.estRange)}</td>
             </tr>
           </tfoot>
         </table>
@@ -132,6 +148,20 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       )}
       <p className="muted">접수 건에는 서류의 종류·출처·해시만 남깁니다. 실손24로 온 서류의 해시는 실손24 전송 이력의 해시와 같아 두 기록을 맞춰 볼 수 있습니다.</p>
 
+      {c.staff && (
+        <>
+          <h2>담당자 확인 (모의) <span className="tag ok">원본 기록으로 산정</span></h2>
+          <div className="card">
+            <h3>지급액 계산 <span className="muted">· {kst(c.staff.at)} 확인</span></h3>
+            <dl className="c-sum">
+              {c.staff.lines.map((l, i) => <FragmentRow key={i} label={l.label} amount={l.amount} />)}
+              <dt className="total">담당자가 정한 지급액</dt><dd className="total">{won(c.staff.payable)}</dd>
+            </dl>
+            <ul className="dots">{c.staff.flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
+          </div>
+        </>
+      )}
+
       <h2>서류 검토 결과</h2>
       {!review ? (
         <div className="c-empty" role="status">
@@ -148,9 +178,10 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
               ))}
               <dt className="total">서류로 확정한 지급 예정액</dt><dd className="total">{won(review.payable)}</dd>
             </dl>
-            {review.payable !== c.estAmount && (
+            {c.estAmount != null && review.payable !== c.estAmount && (
               <p className="muted">청구서의 예상 보험금 {won(c.estAmount)}과 {won(Math.abs(review.payable - c.estAmount))} 차이가 납니다 — 서류를 읽기 전에는 낸 돈만 알았기 때문입니다.</p>
             )}
+            {c.estAmount == null && <p className="muted">청구인이 보낸 금액은 서류를 읽기 전의 어림이라 청구 금액으로 쓰지 않았습니다 — 서류로 산정합니다.</p>}
             <h3>보상 제외 · 주의</h3>
             {review.flags.length === 0 ? <p className="muted">주의할 점이 없습니다.</p> : (
               <ul className="dots">{review.flags.map((f, i) => <li key={i}>{f}</li>)}</ul>
