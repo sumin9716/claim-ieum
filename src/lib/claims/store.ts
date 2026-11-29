@@ -346,6 +346,11 @@ export interface ClaimMeta {
   unreadable?: boolean;
   unreadableAt?: string | null;
   staffNotified?: boolean;
+  /**
+   * (R3-3) 청구서를 만들 때 같은 날 공제를 함께 나누는 짝 건이라 저절로 함께 넣은 건: { 넣은 건 id → 그 건을 부른 건 id }.
+   * 청구서 화면이 '같은 날 … 건도 함께 넣었어요'를 말할 때 쓴다
+   */
+  partnersAdded?: Record<string, string> | null;
 }
 
 export function claimMeta(id: string): ClaimMeta {

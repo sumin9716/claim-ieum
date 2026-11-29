@@ -6,7 +6,7 @@ import { Box, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
 import { Refresher } from "@/components/flow/Refresher";
 import { SendPanel } from "@/components/flow/SendPanel";
 import { roughWhy } from "@/components/cases/text";
-import { KIND, docNames, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
+import { KIND, UPTO_HINT, docNames, ieyo, isUpTo, josa, koDateTime, rangeText, whereText } from "@/components/flow/text";
 import { casesOf, claimView, type CaseView, type ClaimView } from "@/lib/claims";
 import { AppError, helpersOf, policiesOf } from "@/lib/core";
 import { koDate, won } from "@/lib/format";
@@ -15,9 +15,13 @@ import "../../../flow.css";
 
 type Search = { made?: string; agreed?: string; removed?: string };
 
+/** 짝 건을 빼려 할 때의 경고 — 본체(claims.partnerNotes 'separate')와 같은 말. 모의 규칙이라 약관 확인 필요를 단다 (R3-3) */
+const SEPARATE_WARN = "따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요).";
+
 /** 이 건의 서류가 어떻게 가는지 */
 function howSent(v: CaseView | undefined, c: ClaimView["cases"][number]): string {
-  const uploaded = v ? v.docs.filter((d) => d.status === "ok" && d.source !== "s24") : [];
+  // 담당자 확인으로 넘긴 영수증(held)도 함께 간다 (R3-1)
+  const uploaded = v ? v.docs.filter((d) => (d.status === "ok" || d.held) && d.source !== "s24") : [];
   if (c.route === "s24") {
     const docs = docNames(v?.s24DocTypes ?? []) || "영수증";
     const extra = uploaded.length ? ` 올리신 ${docNames(uploaded.map((d) => d.docType))} ${uploaded.length}장도 함께 가요.` : "";
@@ -69,13 +73,52 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   const speakText = [
     claim.draftedByOther ? `${drafter}이 준비한 청구서예요.` : "준비한 청구서예요.",
     `${where}의 보험금을 청구해요.`,
-    `예상 보험금은 ${sum}이에요. 심사 결과에 따라 달라질 수 있어요.`,
+    `예상 보험금은 ${sum}${ieyo(sum)}. 심사 결과에 따라 달라질 수 있어요.`,
     `보험금은 ${subject.name} 님 본인 이름의 계좌로 들어와요.`,
     isOwner ? "맞으면 아래 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
   ].join(" ");
 
+  // 같은 날 공제를 나누는 짝 건 (R3-3): 저절로 함께 넣었으면 알리고 뺄 수 있게, 빠져 있으면 경고
+  const nameOfCase = (id: string) => claim!.cases.find((c) => c.id === id)?.hospitalName ?? views.get(id)?.hospitalName ?? "같은 날 다른";
+  const canEditDraft = ctx.canDraft && !claim.sending && (isOwner || claim.draftedBy === ctx.me.id);
+  const partnerBoxes = claim.partnerNotes.map((n, i) => n.kind === "added" ? (
+    <Box key={`p${i}`} kind="info" icon="🔗" title={n.text}>
+      <p>같은 날 같은 병으로 받은 진료와 약값은 한 청구서로 보내면 &lsquo;내가 내는 몫&rsquo;(공제)을 한 번만 빼요.</p>
+      {canEditDraft && (
+        <ActionButton
+          path={`/api/claims/${claim!.id}/without`} data={{ exclude: n.partnerIds }} className="btn ghost small"
+          confirmText={`${[...new Set(n.partnerIds.map(nameOfCase))].join("·")} 건을 이 청구서에서 뺄까요? ${SEPARATE_WARN}`}
+          busyText="빼고 있어요…"
+        >
+          {[...new Set(n.partnerIds.map(nameOfCase))].join("·")} 건은 빼고 따로 보내기
+        </ActionButton>
+      )}
+      {canEditDraft && <p className="f-sub">{SEPARATE_WARN}</p>}
+    </Box>
+  ) : (
+    <Box key={`p${i}`} kind="warn" icon="⚠️" title={`${claim!.cases.find((c) => c.id === n.caseId)?.hospitalName ?? ""} 건 — 같은 날 다른 건과 따로 보내요`}>
+      <p>{n.text}</p>
+      <p className="f-sub">
+        {n.partnerIds.map((id) => <Link key={id} className="f-link" href={`/gaps/${id}`}>{nameOfCase(id)} 건 보기</Link>)}
+        {" "}— 그 건도 청구할 수 있으면 한 청구서에 함께 담는 게 좋아요.
+      </p>
+    </Box>
+  ));
+  // 보험사 담당자가 확인할 것 (R3-1): 고친 영수증 금액이 카드 결제액과 다르다 — 보내기 전에 알린다
+  const checksBox = claim.insurerChecks.length > 0 && (
+    <Box kind="warn" icon="🧑‍💼" title="보내면 보험사 담당자가 확인한 뒤 지급해요 (모의)">
+      <ul className="plain">{claim.insurerChecks.map((x, i) => <li key={i}>· {x.text}</li>)}</ul>
+      <p>이 청구는 저절로 지급되지 않아요. 담당자가 병원 기록과 금액을 맞춰 본 뒤 지급해요. 금액을 잘못 고쳤다면 진료 화면에서 서류에서 읽은 대로 되돌릴 수 있어요.</p>
+      <p className="f-sub">
+        {[...new Set(claim.insurerChecks.map((x) => x.caseId))].map((id) => <Link key={id} className="f-link" href={`/gaps/${id}#docs`}>{nameOfCase(id)} 서류 보기</Link>)}
+      </p>
+    </Box>
+  );
+
   const summary = (
     <>
+      {checksBox}
+      {partnerBoxes}
       <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
       <ul className="list">
         {claim.cases.map((c) => {
@@ -99,6 +142,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       <section className="card" aria-label="예상 보험금과 받는 계좌">
         <p className="f-strong">{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
         <p className="f-amount big">{sum}</p>
+        {isUpTo(claim.estLow, claim.estHigh) && <p className="f-sub">{UPTO_HINT} — 서류를 읽기 전에는 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요.</p>}
         <p className="f-sub">
           {claim.estExact ? "서류를 읽고 계산한 금액이에요." : "병원 서류는 보내는 순간에 가요. 보낸 뒤 서류를 읽으면 금액이 정확해져요."}
           {" "}실제 보험금은 심사 결과에 따라 달라질 수 있어요.

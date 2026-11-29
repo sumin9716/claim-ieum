@@ -34,6 +34,8 @@ const review: ClaimReview = {
   docs: [{ docType: "receipt", status: "ok", issues: [] }, { docType: "detail", status: "review", issues: ["세부내역 합계가 영수증과 달라요"] }],
   flags: ["영양주사 50,000원은 보상 제외"],
 };
+/** 같은 검토 결과에서 서류가 모두 통과한 것 (저절로 지급해도 되는 결과 — R3-2) */
+const settled: ClaimReview = { ...review, docs: review.docs.map((d) => ({ ...d, status: "ok", issues: [] })) };
 const catchApp = (fn: () => unknown): AppError => {
   try {
     fn();
@@ -153,15 +155,19 @@ describe("심사 진행 (시간 경과)", () => {
     const partial: ClaimReview = { ...review, docs: [...review.docs, { docType: "prescription", status: "failed", issues: ["읽지 못함"] }] };
     attachReview(receiptNo, partial, later(3601));
     expect(getClaim(receiptNo, later(3602))).toMatchObject({ status: "reviewing", paidAmount: null, waitingForReview: true });
-    // 다 읽은 결과가 붙으면 그때 지급된다 — 금액은 청구서의 어림(63,000)이 아니라 검토 결과(56,800)
+    // v3 3차 검토 R3-2: 다 읽었어도 확인이 필요한 서류(review)가 남은 결과로는 저절로 지급하지 않는다 — 담당자 확인으로 간다.
+    // (2차까지는 '확인은 심사의 몫'이라며 이 결과로 지급했다. 그래서 아래 지급 단계의 결과는 서류가 모두 통과한 settled 로 바꿨다)
     attachReview(receiptNo, review, later(3603));
+    expect(getClaim(receiptNo, later(3603))).toMatchObject({ status: "reviewing", paidAmount: null, waitingForReview: true, staffCheck: "needed" });
+    // 다 읽고 확인할 것이 없는 결과가 붙으면 그때 지급된다 — 금액은 청구서의 어림(63,000)이 아니라 검토 결과(56,800)
+    attachReview(receiptNo, settled, later(3603));
     expect(getClaim(receiptNo, later(3604))).toMatchObject({ status: "paid", paidAmount: 56800, waitingForReview: false });
     // 지급을 마친 뒤에는 금액을 바꾸지 않는다
     expect(catchApp(() => attachReview(receiptNo, { ...review, payable: 1 }, later(3605))).status).toBe(409);
     expect(getClaim(receiptNo, later(3606))!.paidAmount).toBe(56800);
     // 검토 결과가 60초 안에 붙으면 60초에 지급된다
     const quick = receiveClaim(submission("u_kim", "c_2"), T0).receiptNo;
-    attachReview(quick, review, later(30));
+    attachReview(quick, settled, later(30));
     expect(getClaim(quick, later(59))!.status).toBe("reviewing");
     expect(getClaim(quick, later(60))).toMatchObject({ status: "paid", paidAmount: 56800 });
   });

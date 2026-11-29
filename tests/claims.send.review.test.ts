@@ -151,7 +151,9 @@ describe("R2-11 어림 건은 보험사에 금액 대신 범위를 보낸다", (
     expect(getReview(s.receiptNo)!.payable).toBe(63300);
   });
 
-  it("사진 서류로 낸 건은 금액을 보낸다 — 같은 날 짝 건(약국)의 서류가 아직이라 어림이면 범위를 함께 보낸다 (금액 없는 사진 청구로 400 이 나지 않는다)", async () => {
+  // v3 3차 검토 R3-3: 2차에는 이 경우 어림의 작은 쪽을 금액으로 보냈고 보험사가 그 금액(또는 혼자 계산한 0원)을 지급했다.
+  // 어림 건은 경로와 상관없이 금액 없이(null) 범위만 보낸다 — 기대값을 그에 맞게 바꿨다 (400 은 여전히 나지 않는다)
+  it("사진 서류로 낸 건도 같은 날 짝 건(약국)의 서류가 아직이라 어림이면 금액 없이 범위만 보낸다 (금액 없는 사진 청구로 400 이 나지 않는다)", async () => {
     const lee = self("u_lee");
     findGaps(lee);
     const c = at("u_lee", "내당내과의원", "2024-03-11");
@@ -164,9 +166,9 @@ describe("R2-11 어림 건은 보험사에 금액 대신 범위를 보낸다", (
     if (!s.sent) throw new Error(s.reason);
     const got = getClaim(s.receiptNo)!;
     expect(got.transmissionNo).toBeNull();
-    expect(got.estAmount).toBe(d.estAmount);
+    expect(got.estAmount).toBeNull();
     expect(got.estRange).toEqual({ low: d.estLow, high: d.estHigh });
-    expect(got.cases[0]).toMatchObject({ estimate: d.cases[0].estimate.amount, estimateRange: { low: d.estLow, high: d.estHigh } });
+    expect(got.cases[0]).toMatchObject({ estimate: null, estimateRange: { low: d.estLow, high: d.estHigh } });
     expect(got.cases[0].visitId ?? null).toBeNull();
   });
 

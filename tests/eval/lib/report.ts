@@ -53,8 +53,28 @@ const fieldCounts = (m: Partial<Record<GradeKey, number>>): string => {
   return e.length ? e.sort((a, b) => b[1] - a[1]).map(([k, n]) => `${GRADE_LABEL[k]} ${n}건`).join(", ") : "없음";
 };
 
-/** 규칙을 맞출 때 본 사진 시드 — 이 밖의 시드로 잰 보고서는 '보류 집합' 보고서로 쓴다 */
+/** 규칙을 맞출 때 본 사진 시드 — 이 밖의 시드로 잰 보고서는 '다른 시드' 보고서로 쓴다 */
 const TUNING_SEEDS = "101,202";
+
+/**
+ * 조정 집합 밖의 시드로 잰 보고서의 머리말과 원자료 파일. 시드 짝마다 '그 집합이 언제의 보류 집합이었는가'가 다르다.
+ *  - 303·404: 2차 수정의 보류 집합. 3차 수정(R3-7)에서 이 집합의 오독 한 장(견본 1번 영수증 2단계·시드 303)을 보고 규칙을 바꿨으므로 이제는 보류가 아니다.
+ *  - 505·606: 3차 수정의 보류 집합(새로 정한 시드). 마지막에 한 번만 잰다.
+ */
+const OTHER_SEEDS: Record<string, { json: string; note: string }> = {
+  "303,404": {
+    json: "docs/ocr-eval-heldout.json",
+    note: "**2차 수정(R2-4) 때 쓴 보류 집합이다(시드 303·404). 그 뒤 3차 수정(R3-7)에서 이 집합에서 나온 오독(견본 1번 영수증 2단계·시드 303, 가상한빛병원 → 가상한빚병원)을 보고 "
+      + "규칙을 바꿨으므로 이제는 보류 집합이 아니다 — 조정에 쓴 집합처럼 읽어야 한다.** 3차 수정의 보류 집합은 시드 505·606 이다([ocr-eval-heldout2.md](ocr-eval-heldout2.md)). "
+      + "아래는 3차 수정 뒤의 코드로 다시 잰 값이다(보조).",
+  },
+  "505,606": {
+    json: "docs/ocr-eval-heldout2.json",
+    note: "**3차 수정(R3-7)의 보류 집합이다(시드 505·606, 이번에 새로 정한 시드).** 규칙은 조정 집합(시드 101·202, [ocr-eval.md](ocr-eval.md)), 2차 보류 집합(303·404)의 한 장, 조정용으로 더 찍은 시드 707·808 의 이름 칸 조각을 보며 정했고, "
+      + "이 집합은 규칙을 다 고친 뒤 마지막에 한 번만 쟀으며 그 결과를 보고 규칙을 다시 고치지 않았다. "
+      + "1.1 절의 '2차 후' 행은 그 뒤에 기준값을 보려고 판독 코드의 변형 읽기(src/lib/ocr/fields.ts)만 2차 판으로 바꿔 같은 집합을 잰 것이다(tests/eval/lib/history.ts).",
+  },
+};
 
 export function renderMarkdown(r: EvalReportX): string {
   const o = r.overall;
@@ -63,14 +83,15 @@ export function renderMarkdown(r: EvalReportX): string {
   const p = (...lines: string[]) => out.push(...lines, "");
   const seeds = (r.photoSeeds ?? []).join(",");
   const heldout = !!seeds && seeds !== TUNING_SEEDS;
-  const json = heldout ? "docs/ocr-eval-heldout.json" : "docs/ocr-eval.json";
+  const other = heldout ? OTHER_SEEDS[seeds] : undefined;
+  const json = heldout ? other?.json ?? "--out 폴더의 ocr-eval.json" : "docs/ocr-eval.json";
 
   p(heldout ? `# 서류 판독(OCR) 평가 보고서 — 다른 사진 시드(${(r.photoSeeds ?? []).join("·")})` : "# 서류 판독(OCR) 평가 보고서");
   if (heldout) {
     p(
-      `> **규칙을 맞출 때 본 사진(시드 101·202, [ocr-eval.md](ocr-eval.md))과 다른 시드로 같은 서류를 찍어 잰 결과다 (보류 집합).** `
-      + `\`npm run eval:ocr -- --photo-seeds ${seeds} --out DIR\` 의 출력을 그대로 옮겼다. 깨끗한 이미지(0단계)·넘겨야 하는 경우·알려진 문제는 시드와 상관이 없어 ocr-eval.md 와 같은 그림이다. `
-      + "2차 수정(R2-4)에서는 이 집합을 마지막에 한 번만 쟀고, 그 결과를 보고 규칙을 다시 고치지 않았다.",
+      `> 규칙을 맞출 때 본 사진(시드 101·202, [ocr-eval.md](ocr-eval.md))과 다른 시드로 같은 서류를 찍어 잰 결과다. `
+      + `\`npm run eval:ocr -- --photo-seeds ${seeds} --out DIR\` 의 출력을 그대로 옮겼다. 깨끗한 이미지(0단계)·넘겨야 하는 경우·알려진 문제는 시드와 상관이 없어 ocr-eval.md 와 같은 그림이다.`,
+      ...(other ? [">", `> ${other.note}`] : []),
     );
   }
   p(
@@ -113,9 +134,10 @@ export function renderMarkdown(r: EvalReportX): string {
     p("### 1.1 판 비교 — 같은 평가 집합을 판마다 잰 것");
     p(
       "1차 전: 검토 1차 수정 전의 코드(커밋 6ae80ee). 1차 후: 1차 수정 뒤(커밋 fa59c10) — 식별 항목을 지키는 장치를 더해 오인식은 줄었지만 맞는 값까지 사람 확인으로 넘기는 일이 늘었다. "
-      + "2차 후: 지금 — 그 오경보를 줄인 판(무엇을 바꿨는지는 4.6.1 절과 6 절). 지난 판의 수치는 tests/eval/lib/history.ts 에 옮겨 적은 것이다.",
+      + "2차 후: 그 오경보를 줄인 판(커밋 65fee96). 3차 후: 지금 — 기관 이름 칸에 1.5배 변형 한 쌍과 1.75배 받침 확인 변형을 더해, 2차 규칙에서 다시 통과하던 받침 하나 오독(가상한빛병원 → 가상한빚병원)을 잡는 판"
+      + "(무엇을 바꿨는지는 4.6.1 절과 6 절). 지난 판의 수치는 tests/eval/lib/history.ts 에 옮겨 적은 것이다.",
     );
-    const cur = { label: "**2차 후 (지금)**", passByLevel: L.map((s) => autoPass(s)), pass: autoPass(o), idWrong: o.wrongAccept.id, money: o.wrongAccept.money,
+    const cur = { label: "**3차 후 (지금)**", passByLevel: L.map((s) => autoPass(s)), pass: autoPass(o), idWrong: o.wrongAccept.id, money: o.wrongAccept.money,
       afterClaim: [o.afterClaim.wrongAny, o.afterClaim.ok] as Ratio, mustRefer: [r.mustRefer.reduce((s, x) => s + x.okWrong, 0), r.mustRefer.reduce((s, x) => s + x.n, 0)] as Ratio,
       byField: o.wrongAcceptByField as Record<string, number> };
     p(table(
@@ -255,7 +277,7 @@ export function renderMarkdown(r: EvalReportX): string {
         ["판", ...keys.map((k) => GRADE_LABEL[k as GradeKey] ?? k), "오경보만으로 넘긴 장 (0·1·2·3단계)"],
         [
           ...before.map((h) => [h.label, ...keys.map((k) => String(h.falseAlarms![k] ?? 0)), (h.onlyFalseAlarm ?? []).map((x) => `${x[0]}/${x[1]}`).join(" · ")]),
-          ["**2차 후 (지금)**", ...keys.map((k) => String(now[k] ?? 0)), rc.onlyFalseAlarm.map((n, i) => `${n}/${rc.notOk[i]}`).join(" · ")],
+          ["**3차 후 (지금)**", ...keys.map((k) => String(now[k] ?? 0)), rc.onlyFalseAlarm.map((n, i) => `${n}/${rc.notOk[i]}`).join(" · ")],
         ],
       ));
     }
@@ -333,7 +355,9 @@ export function renderMarkdown(r: EvalReportX): string {
   // 식별 항목을 지키는 장치 (판독 규칙이 바뀌면 이 글도 함께 고친다)
   const idGuard = "번호·기호·이름에는 검산식이 없어 같은 칸을 다시 읽어 맞춰 본다: 두 번 같을 때만 문턱 이상의 확신도를 주고(다르면 사람 확인), "
     + "환자 성명·기관 이름은 값 자리를 다른 전처리로 더 읽어(2배로 선명하게 한 것 하나와 이진화 문턱 130·150·170 셋) 선명하게 한 것이 다르거나 이진화 둘 이상이 다르면 사람에게 넘긴다 "
-    + "(기관 이름의 '종합병원'·'○○과의원' 같은 종별 꼬리 낱말이 깨진 읽기는 세지 않는다). 환자 성명은 글자 칸의 잉크 비율로 뭉개진 글자도 잡는다. "
+    + "(기관 이름의 '종합병원'·'○○과의원' 같은 종별 꼬리 낱말이 깨진 읽기는 세지 않는다). "
+    + "기관 이름은 1.5배로 읽은 한 쌍(선명하게·이진화)이 둘 다 다르거나 1.75배로 선명하게 읽은 것이 받침 하나만 다를 때(빛 ↔ 빚)도 넘긴다(3차 수정). "
+    + "환자 성명은 글자 칸의 잉크 비율로 뭉개진 글자도 잡는다. "
     + "질병분류기호는 형식을 엄격히 보고(숫자만 읽힌 것에서 영문자를 만들지 않는다) 영문 단독 모델로 한 번 더 읽어 두 모델이 같은 값을 낼 때 믿고, 확인서에서는 병명과 장(첫 글자)을 대조한다. "
     + "이 장치의 문턱은 이 평가 집합을 보고 정했으므로, 같은 집합의 숫자는 낙관적이다 — 다른 사진 시드로 잰 결과(`--photo-seeds`)를 함께 봐야 한다.";
   lines.push(o.wrongAccept.id[0] === 0
@@ -379,6 +403,7 @@ export function renderMarkdown(r: EvalReportX): string {
     "npm run eval:ocr -- --sample 60  # 병원 이력에서 뽑는 장수",
     "npm run eval:ocr -- --cases DIR  # 틀린 값이 통과한 사례의 이미지·읽은 값을 DIR 에 남긴다",
     "npm run eval:ocr -- --report-only  # 다시 읽지 않고 지난 실행의 낱장 기록으로 이 보고서만 다시 쓴다",
+    "npm run eval:ocr -- --photo-seeds 505,606 --out DIR  # 3차 수정의 보류 집합 (docs/ocr-eval-heldout2.md). 303,404 는 2차 때의 보류 집합",
     "```",
   );
   return out.join("\n");

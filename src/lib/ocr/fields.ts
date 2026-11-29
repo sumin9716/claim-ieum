@@ -260,18 +260,69 @@ const SCALE_UNREAD = 2;
  * 우연한 흔들림은 걸러지고, 실제로 틀린 이름(이순놀, 서미, 수성튼톤)은 둘 이상의 문턱에서 다르게 읽혀 그대로 잡혔다.
  * 고른 근거: 평가 집합(사진 시드 101·202)의 이름 칸 570개를 변형 15가지로 읽어 견줬다 — 지금 잡는 틀린 이름 7개를 모두 잡으면서
  * 맞는 이름을 넘기는 수가 27 → 11 로 가장 적은 조합. 같은 집합으로 고른 것이라 그 집합의 숫자는 낙관적이다(다른 시드로 따로 잰다: docs/ocr-eval-heldout.md).
+ * 기관 이름 칸은 이 넷에 더해 ORG_EXTRA_VARIANTS(3차 수정 R3-7)도 읽는다.
  */
-const VARIANTS: { scale: number; op: "thr" | "sharp"; pad: number; thr?: number }[] = [
+type VariantSpec = { scale: number; op: "thr" | "sharp"; pad: number; thr?: number; role?: "pair" | "jong" };
+const VARIANTS: VariantSpec[] = [
   { scale: 2, op: "sharp", pad: 4 },
   { scale: 2, op: "thr", pad: 8, thr: 130 }, { scale: 2, op: "thr", pad: 8, thr: 150 }, { scale: 2, op: "thr", pad: 8, thr: 170 },
 ];
+
+/**
+ * 기관 이름 칸에만 더 읽는 변형 셋 (3차 수정 R3-7). 2배 변형과 따로 센다.
+ *  - pair: 1.5배 선명하게(여백 8)와 1.5배 이진화(문턱 150) 한 쌍. **둘 다** 처음 값과 다르게 읽을 때만 '다름'.
+ *  - jong: 1.75배 선명하게(여백 8). 처음 값과 **받침 하나만** 다른 값(빛 ↔ 빚)을 읽을 때만 '다름'(jongOnlyDiff). 다른 종류의 차이는 세지 않는다.
+ * 왜: 받침 하나 차이(가상한빛병원 → 가상한빚병원)는 2배 변형 넷이 모두 처음 값처럼 틀리게 읽는 사진이 있었다 — 2차 보류 집합의 견본 1번 영수증 2단계·시드 303 이
+ * 2차 규칙에서 확신도 99로 통과했다. 그 사진에서 바르게 '빛'으로 읽은 것은 1.5배로 읽은 변형뿐이었다(선명하게·이진화 둘 다).
+ * 확대 배율이 바뀌면 글자를 다시 표본화하는 격자가 바뀌어, 같은 배율에서 되풀이되던 받침의 오독이 풀리는 일이 있다.
+ * 1차 규칙처럼 1.5배 선명하게 **하나**로 세면 깨끗한 견본(0단계)의 맞는 '빛'도 '빚'으로 읽어 넘겼다(평가 집합 101·202 에서 맞는 기관 이름 3개).
+ * 고른 근거: 기관 이름 칸 조각(조정 집합 101·202 의 287칸, 2차 보류 집합 303·404 의 288칸, 조정용으로 더 찍은 시드 707·808 의 288칸)을 변형 20가지로 다시 읽어 견줬다.
+ * 이 둘을 더하면 2배 변형이 놓친 틀린 기관 이름 가운데 판정이 통과(ok)였던 2장(303 의 fx01 2단계, 707 의 fx07 2단계)을 모두 잡고,
+ * 맞는 기관 이름을 새로 넘기는 것은 2칸(101 의 fx07 2단계, 404 의 fx07 1단계 — 둘 다 이미 다른 까닭으로 사람 확인이던 서류)이었다.
+ * 하나씩만으로 세면 깨끗한 견본까지 넘겼다(1.5배 선명하게 하나: 세 집합에서 3·5·4칸, 1.75배 하나를 받침 아닌 차이까지 세면: 세 집합 합 9칸). 같은 자료로 고른 것이라 이 숫자는 낙관적이다 — 보류 집합(시드 505·606, docs/ocr-eval-heldout2.md)으로 따로 잰다.
+ * 환자 성명에는 쓰지 않는다 — 2차에서 줄인 이름 오경보를 되살리지 않으려고, 그리고 환자 성명은 청구이음의 본인 대조(이름 한 글자까지)가 한 번 더 지켜서다.
+ * 기관 이름은 견본 기관처럼 등록되지 않은 곳이면 요양기관 찾기로도 바로잡히지 않아, OCR 이 받침 하나를 놓치면 그대로 청구서에 들어간다.
+ */
+const ORG_EXTRA_VARIANTS: VariantSpec[] = [
+  { scale: 1.5, op: "sharp", pad: 8, role: "pair" }, { scale: 1.5, op: "thr", pad: 8, thr: 150, role: "pair" },
+  { scale: 1.75, op: "sharp", pad: 8, role: "jong" },
+];
+
+/** 한글 음절의 [초성, 중성, 종성] 번호. 한글 음절이 아니면 null */
+function jamo(ch: string): [number, number, number] | null {
+  const o = ch.charCodeAt(0) - 0xac00;
+  return o < 0 || o > 11171 ? null : [Math.floor(o / 588), Math.floor((o % 588) / 28), o % 28];
+}
+
+/**
+ * 두 글이 한 음절의 받침(종성)만 다른가 — 가상한빛병원 ↔ 가상한빚병원(ㅊ ↔ ㅈ), 빛 ↔ 비(받침 있음 ↔ 없음).
+ * 공백은 무시한다. 글자 수가 같고 다른 음절이 하나이며, 그 음절의 초성·중성이 같고 종성만 달라야 한다.
+ */
+export function jongOnlyDiff(a: string, b: string): boolean {
+  const x = a.replace(/\s+/g, ""), y = b.replace(/\s+/g, "");
+  if (x.length !== y.length) return false;
+  let at = -1;
+  for (let i = 0; i < x.length; i++) {
+    if (x[i] === y[i]) continue;
+    if (at >= 0) return false;
+    at = i;
+  }
+  if (at < 0) return false;
+  const p = jamo(x[at]), q = jamo(y[at]);
+  return !!p && !!q && p[0] === q[0] && p[1] === q[1] && p[2] !== q[2];
+}
+
 /** 변형 읽기에서 이보다 흐린 결과는 견주지 않는다 (확신도가 낮은 잡음 'Moi', 'YN' 같은 것) */
 const VARIANT_MIN_CONF = 70;
 /** 이진화 변형 가운데 이만큼이 다른 값을 내야 '다르다'로 본다 */
 const THR_DISSENT = 2;
 
 /** 변형 읽기 하나의 결과 */
-export interface VariantRead { op: "thr" | "sharp"; text: string; conf: number }
+export interface VariantRead {
+  op: "thr" | "sharp"; text: string; conf: number;
+  /** 기관 이름 칸에만 더 읽는 변형(ORG_EXTRA_VARIANTS). pair: 한 쌍이 모두 다를 때만 센다. jong: 받침 하나만 다를 때만 센다 */
+  role?: "pair" | "jong";
+}
 
 /**
  * 변형 읽기들의 판정 (순수 함수 — 시험에서 직접 부른다).
@@ -288,13 +339,20 @@ export function variantVerdict<T>(
   for (const r of reads) {
     if (!r || !r.text.trim() || r.conf < VARIANT_MIN_CONF) continue;
     const got = parse(r.text.trim());
-    const differs = got !== null ? !same(got, value) && !(minor && minor(value, got)) : want > 0 && hangulOf(r.text) >= want;
+    let differs = got !== null ? !same(got, value) && !(minor && minor(value, got)) : want > 0 && hangulOf(r.text) >= want;
+    // 받침 확인 변형은 받침 하나만 다른 값일 때만 센다 (다른 종류의 흔들림은 2배 변형이 맡는다)
+    if (r.role === "jong") differs = differs && got !== null && jongOnlyDiff(String(value), String(got));
     if (differs) dissent.push(r);
   }
-  const sharpOther = dissent.find((r) => r.op === "sharp");
+  const sharpOther = dissent.find((r) => r.op === "sharp" && !r.role);
   if (sharpOther) return { result: "other", alt: sharpOther.text };
-  const thrOther = dissent.filter((r) => r.op === "thr");
+  const thrOther = dissent.filter((r) => r.op === "thr" && !r.role);
   if (thrOther.length >= THR_DISSENT) return { result: "other", alt: thrOther[0].text };
+  // 1.5배 한 쌍: 쌍을 이루는 두 읽기가 모두 다를 때만 (하나가 비거나 흐리면 — 70 미만 — 세지 않는다)
+  const pairOther = dissent.filter((r) => r.role === "pair");
+  if (pairOther.length >= 2) return { result: "other", alt: pairOther[0].text };
+  const jongOther = dissent.find((r) => r.role === "jong");
+  if (jongOther) return { result: "other", alt: jongOther.text };
   return { result: "same", alt: null };
 }
 
@@ -303,12 +361,12 @@ export function variantVerdict<T>(
  */
 export async function variantCheck<T>(
   ctx: Ctx, box: BBox, value: T, parse: (text: string) => T | null, same: (a: T, b: T) => boolean = (a, b) => a === b,
-  minor?: (value: T, other: T) => boolean,
+  minor?: (value: T, other: T) => boolean, orgExtra = false,
 ): Promise<{ result: "same" | "other"; alt: string | null }> {
   const tall = box.y1 - box.y0 > ctx.charH * 2.4;
   // 자르는 여백도 바꿔 가며 읽는다 — 몇 화소의 차이로 같은 글자가 달리 읽혔다(실측)
   const around = (p: number) => ({ x0: box.x0 - p, y0: box.y0 - p, x1: box.x1 + p, y1: box.y1 + p });
-  const reads = await Promise.all(VARIANTS.map(async (v): Promise<VariantRead | null> => {
+  const reads = await Promise.all((orgExtra ? [...VARIANTS, ...ORG_EXTRA_VARIANTS] : VARIANTS).map(async (v): Promise<VariantRead | null> => {
     const crop = await cropPng(ctx.clean, around(v.pad), { scale: v.scale });
     if (!crop) return null;
     const img = sharp(crop.png);
@@ -320,7 +378,9 @@ export async function variantCheck<T>(
       return x1 > x0 && overlap >= (x1 - x0) * 0.5;
     };
     const ws = r.words.filter(inside);
-    return ws.length ? { op: v.op, text: ws.map((w) => w.text).join(" "), conf: Math.min(...ws.map((w) => w.confidence)) } : null;
+    if (!ws.length) return null;
+    const read: VariantRead = { op: v.op, text: ws.map((w) => w.text).join(" "), conf: Math.min(...ws.map((w) => w.confidence)) };
+    return v.role ? { ...read, role: v.role } : read;
   }));
   return variantVerdict(reads, value, parse, same, minor);
 }
@@ -384,6 +444,8 @@ export interface ConfirmOpts {
   blob?: boolean;
   /** 변형 읽기에서 이 차이는 다름으로 세지 않는다 (글자 값만. variantVerdict 의 minor) */
   minor?: (value: string, other: string) => boolean;
+  /** 기관 이름 칸에만 더 읽는 변형(ORG_EXTRA_VARIANTS — 1.5배 한 쌍, 1.75배 받침 확인)도 읽는다 (3차 수정 R3-7) */
+  orgExtra?: boolean;
 }
 
 /**
@@ -468,7 +530,7 @@ export async function confirm<T>(
       const box = f.where === "right" || f.where === "under" ? f.cell.ink : f.bbox ?? f.cell.ink;
       const minor = opts.minor;
       const v = await variantCheck(ctx, box, f.value, parse, same,
-        minor ? (a: T, b: T) => typeof a === "string" && typeof b === "string" && minor(a, b) : undefined);
+        minor ? (a: T, b: T) => typeof a === "string" && typeof b === "string" && minor(a, b) : undefined, !!opts.orgExtra);
       if (v.result === "other") return { value: f.value, confidence: Math.min(conf, 55), alt: null };
       if (opts.blob && blobby(ctx, box, f.value)) return { value: f.value, confidence: Math.min(conf, 55), alt: null };
     }

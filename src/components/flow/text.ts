@@ -2,11 +2,25 @@
  * 화면 글에 쓰는 작은 도우미. 서버·브라우저 어디서나 쓸 수 있게 서버 전용 모듈을 끌어오지 않는다
  * (본체의 rangeText 와 같은 말투를 브라우저에서도 쓰려고 여기에 한 벌 둔다).
  */
-import { won } from "@/lib/format";
+import { josa as josa2, won } from "@/lib/format";
 import type { DocType, VisitKind } from "@/lib/types";
 
-/** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "8,000원~12,000원" */
-export const rangeText = (low: number, high: number) => (low === high ? `약 ${won(low)}` : `${won(low)}~${won(high)}`);
+/**
+ * 어림의 작은 쪽이 0원일 때(R3-8): '0원~57,520원'은 0원을 받을 것처럼 읽힌다. 작은 쪽이 0원인 것은 서류를 읽기 전에는
+ * 공제·특약 항목을 몰라서이니, 큰 쪽만 '많게는 57,520원까지'로 말하고 덧말(UPTO_HINT)로 서류를 읽으면 정확해진다고 알린다.
+ */
+export const upToText = (high: number) => `많게는 ${won(high)}까지`;
+export const UPTO_HINT = "서류를 읽으면 정확해져요";
+/** 금액이 '많게는 …까지'로 나오는 범위인가 (덧말을 붙일 자리에서 쓴다) */
+export const isUpTo = (low: number, high: number) => low === 0 && high > 0;
+
+/** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "8,000원~12,000원", 작은 쪽이 0원이면 "많게는 12,000원까지" */
+export const rangeText = (low: number, high: number) =>
+  (low === high ? `약 ${won(low)}` : isUpTo(low, high) ? upToText(high) : `${won(low)}~${won(high)}`);
+/** 말 뒤에 붙는 '이에요' 또는 '예요' ('…원' 뒤에는 이에요, '…까지' 뒤에는 예요) */
+export const ieyo = (word: string) => josa2(word, "이에요/예요").slice(word.length);
+/** 범위 + '이에요/예요' — '많게는 …까지'에는 '예요'가 붙는다 */
+export const rangeIs = (low: number, high: number) => `${rangeText(low, high)}${ieyo(rangeText(low, high))}`;
 
 export const KIND: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
 
@@ -119,6 +133,8 @@ export const WAIT_TITLE = {
   unreadable: "서류를 읽지 못해 지급을 기다려요",
   failed: "서류 검토를 마치지 못해 지급을 기다려요",
   staff: "보험사 담당자가 원본 서류를 확인해요 (모의)",
+  // 받은 서류에 확인할 곳이 있다 — 본인(또는 가족)이 확인하면 심사가 이어진다. 화면은 '서류 확인하러 가기'를 함께 둔다 (R3-2)
+  confirm: "보험사가 서류 확인을 기다려요",
 } as const;
 
 /** 검토 결과의 맨 끝 일반 안내 — 모든 검토에 붙으므로 '걸리는 것'으로 세지 않는다 */

@@ -73,9 +73,10 @@ describe("R2-11 어림 금액 없이 받는 청구", () => {
     expect(c.cases[0]).toMatchObject({ estimate: null, estimateRange: { low: 1_000, high: 30_000 } });
   });
 
-  it("사진 서류만 낸 청구는 금액이 있어야 한다. 범위가 거꾸로거나 1,000만원을 넘을 수 있으면 받지 않는다", async () => {
+  it("사진 서류만 낸 청구는 금액이나 (어림이면) 범위가 있어야 한다. 범위가 거꾸로거나 1,000만원을 넘을 수 있으면 받지 않는다", async () => {
     const { s } = await sentClaim("c_bad");
-    const photoOnly = { ...s, transmissionNo: null, docs: [{ docType: "receipt" as const, source: "photo", sha256: "a".repeat(64) }] };
+    // v3 3차 검토 R3-3: 사진 청구도 어림이면 금액 없이 범위로 보낸다 — 금액도 범위도 없을 때만 받지 않는다
+    const photoOnly = { ...s, transmissionNo: null, estRange: null, docs: [{ docType: "receipt" as const, source: "photo", sha256: "a".repeat(64) }] };
     expect(catchApp(() => receiveClaim(photoOnly, T0)).message).toContain("청구 금액이 있어야");
     expect(catchApp(() => receiveClaim({ ...s, estRange: { low: 5, high: 1 } }, T0)).status).toBe(400);
     expect(catchApp(() => receiveClaim({ ...s, estRange: { low: 0, high: 10_000_001 } }, T0)).message).toContain("창구");

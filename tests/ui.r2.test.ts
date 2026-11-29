@@ -484,9 +484,12 @@ describe("R2-16 판독 대기 '차례를 기다려요'", () => {
     findGaps(self("u_kim"));
     ocr.mode = "hold";
     const imgs = await Promise.all([1, 2, 3].map(photo));
-    const reqs = imgs.map((img, i) => postDoc(img, ticketOf(i + 1)));
+    // 셋을 한꺼번에 보내면 어느 장이 먼저 판독 자리를 잡는지(본문 읽기·그림 머리말 읽기 순서) 정해지지 않아 가끔 첫째 장이 기다렸다.
+    // 앞의 두 장이 자리를 잡은 것을 본 뒤에 셋째 장을 보낸다 (v3 3차 — 테스트 순서만 정했고 기대는 그대로다)
+    const reqs = imgs.slice(0, 2).map((img, i) => postDoc(img, ticketOf(i + 1)));
     for (let i = 0; i < 400 && ocr.held.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
     expect(ocr.held.length).toBe(2);
+    reqs.push(postDoc(imgs[2], ticketOf(3)));
     for (let i = 0; i < 400 && (await progress(ticketOf(3))).progress?.phase !== "waiting"; i++) await new Promise((r) => setTimeout(r, 5));
     expect((await progress(ticketOf(3))).progress).toMatchObject({ phase: "waiting", label: expect.stringContaining("차례를 기다려요") });
     expect((await progress(ticketOf(1))).progress).toMatchObject({ phase: "reading" });

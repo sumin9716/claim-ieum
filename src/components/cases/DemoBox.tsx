@@ -5,7 +5,17 @@ import type { UploadResult } from "@/lib/claims";
 import { api } from "@/components/client";
 import type { DocType } from "@/lib/types";
 
-export type Run = (label: string, job: () => Promise<UploadResult>) => void;
+/** job 은 판독 대기표(ticket)를 받는다 — 요청에 함께 보내면 진행('차례를 기다려요')을 물을 수 있다 (Uploader 의 DocJob) */
+export type Run = (label: string, job: (ticket: string) => Promise<UploadResult>) => void;
+
+/**
+ * 시연 단추의 올리기 요청. 실제 사진 올리기(/api/docs)처럼 판독 대기표를 본문에 넣는다 — 전에는 표가 없어
+ * 앞 사진을 기다리는 동안 '차례를 기다려요'가 나오지 않았다 (v3 3차 검토 R3-4)
+ */
+export const demoPhotoJob = (target: { caseId: string } | { visitId: string }, docType: DocType, level: Level) =>
+  (ticket: string) => api<UploadResult>("/api/demo/photo", "POST", { ...target, docType, level, ticket });
+export const hospitalAppJob = (caseId: string, docType: DocType) =>
+  (ticket: string) => api<UploadResult>("/api/demo/hospital-app", "POST", { caseId, docType, ticket });
 
 const LEVELS = [
   { v: 0, label: "깨끗함", hint: "스캔한 것처럼 반듯해요" },
@@ -68,14 +78,14 @@ export function CaseDemo({ caseId, hasApp, types, busy, run }: {
             <div className="demo-btns">
               <button
                 type="button" className="btn ghost small" disabled={busy}
-                onClick={() => run(`${t.label} — 종이 사진을 읽고 있어요`, () => api<UploadResult>("/api/demo/photo", "POST", { caseId, docType: t.type, level }))}
+                onClick={() => run(`${t.label} — 종이 사진을 읽고 있어요`, demoPhotoJob({ caseId }, t.type, level))}
               >
                 📷 종이 사진 흉내(시연)<span className="sr"> — {t.label}</span>
               </button>
               {hasApp && (
                 <button
                   type="button" className="btn ghost small" disabled={busy}
-                  onClick={() => run(`${t.label} — 병원 앱에서 받은 서류를 읽고 있어요`, () => api<UploadResult>("/api/demo/hospital-app", "POST", { caseId, docType: t.type }))}
+                  onClick={() => run(`${t.label} — 병원 앱에서 받은 서류를 읽고 있어요`, hospitalAppJob(caseId, t.type))}
                 >
                   📱 병원 앱에서 받기(시연)<span className="sr"> — {t.label}</span>
                 </button>

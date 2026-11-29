@@ -3,7 +3,8 @@
  * 서버·클라이언트 양쪽에서 쓰므로 서버 전용 모듈은 타입으로만 가져온다.
  */
 import type { CaseView } from "@/lib/claims";
-import { daysLeftText, koDate, won } from "@/lib/format";
+import { isUpTo, upToText } from "@/components/flow/text";
+import { daysLeftText, josa, koDate, won } from "@/lib/format";
 import type { DocType, FieldKey, S24Block, SkipReason, VisitKind } from "@/lib/types";
 
 export const KIND_LABEL: Record<VisitKind, string> = { outpatient: "외래", inpatient: "입원", pharmacy: "약국" };
@@ -12,11 +13,18 @@ export const KIND_ICON: Record<VisitKind, string> = { outpatient: "🏥", inpati
 /** 좁은 칸에서 범위가 숫자 가운데가 아니라 물결표 뒤에서 줄이 바뀌게 하는, 보이지 않는 줄바꿈 자리 */
 const BREAK = "\u200b";
 
-/** 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "약 8,000~12,000원" */
+/**
+ * 금액 범위를 말로: 같으면 "약 12,000원", 다르면 "약 8,000~12,000원".
+ * 작은 쪽이 0원이면 "많게는 12,000원까지" — '약 0~12,000원'은 0원을 받을 것처럼 읽힌다 (v3 3차 검토 R3-8, flow/text 의 upToText)
+ */
 export function rangeWon(low: number, high: number): string {
   if (high === 0) return "0원";
+  if (isUpTo(low, high)) return upToText(high);
   return low === high ? `약 ${won(low)}` : `약 ${low.toLocaleString("ko-KR")}~${BREAK}${won(high)}`;
 }
+/** 범위 + '이에요/예요' (문장 끝에 쓴다) */
+export const rangeWonIs = (low: number, high: number) => josa(rangeWon(low, high), "이에요/예요");
+export { UPTO_HINT, ieyo, isUpTo } from "@/components/flow/text";
 
 /**
  * 큰 글씨로 보여 줄 때의 짧은 범위: "약 57만~66만원". 1만원이 안 되거나 확정된 금액은 그대로 쓴다.
@@ -30,6 +38,8 @@ export function rangeShort(low: number, high: number): string {
 
 /** 예상 보험금을 말로. 서류로 확정된 금액도 심사 전이라 '약'을 붙인다 */
 export const estimateText = (e: { low: number; high: number }) => rangeWon(e.low, e.high);
+/** 예상 보험금 + '이에요/예요' */
+export const estimateIs = (e: { low: number; high: number }) => rangeWonIs(e.low, e.high);
 
 /** 내가 내는 몫(낸 돈 − 예상 보험금)을 말로 — 계산식 한 줄에 쓴다 */
 export function selfShareText(paid: number, e: { low: number; high: number }): string {

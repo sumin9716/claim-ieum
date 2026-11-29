@@ -6,7 +6,7 @@ import type { UnlistedVisit, UploadResult } from "@/lib/claims";
 import { api } from "@/components/client";
 import { koDate, won } from "@/lib/format";
 import { DOC_LABEL, type DocType } from "@/lib/types";
-import { DemoFrame, LevelPicker, type Level } from "./DemoBox";
+import { DemoFrame, LevelPicker, demoPhotoJob, type Level } from "./DemoBox";
 import { Reading, ResultNote, Uploader, useDocJob } from "./Uploader";
 import { KIND_LABEL, periodText } from "./text";
 
@@ -68,7 +68,7 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted }: {
                       {ORDER.filter((t) => v.docTypes.includes(t)).map((t) => (
                         <button
                           key={t} type="button" className="btn ghost small" disabled={off}
-                          onClick={() => run(`${DOC_LABEL[t]} — 종이 사진을 읽고 있어요`, () => api<UploadResult>("/api/demo/photo", "POST", { visitId: v.visitId, docType: t, level }))}
+                          onClick={() => run(`${DOC_LABEL[t]} — 종이 사진을 읽고 있어요`, demoPhotoJob({ visitId: v.visitId }, t, level))}
                         >
                           📷 {DOC_LABEL[t]} 사진 흉내(시연)
                         </button>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
-import { KIND_LABEL, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, rangeWon, toCard } from "@/components/cases/text";
+import { KIND_LABEL, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
 import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -53,7 +53,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
 
   const title = third ? `${s.name} 님이 받을 돈` : "받을 돈";
   const say = sum.open
-    ? `${third ? `${s.name} 님이 ` : ""}청구할 수 있는 진료는 ${sum.open}건이고, 모두 받으면 ${rangeWon(sum.low, sum.high)}이에요.`
+    ? `${third ? `${s.name} 님이 ` : ""}청구할 수 있는 진료는 ${sum.open}건이고, 모두 받으면 ${rangeWonIs(sum.low, sum.high)}.`
       // 기한 임박 건수에는 보내기를 기다리는 청구서의 건도 들어 있어 따로 말한다 (v3 검토 flow-5)
       + urgentText(sum)
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${sum.needDocs + sum.review}건이에요.`

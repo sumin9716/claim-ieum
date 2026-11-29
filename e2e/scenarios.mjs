@@ -1,5 +1,5 @@
 /**
- * 전 구간 시나리오 A~J (I 는 폭 360px·글씨 130% 의 사용성, J 는 2차 검토의 새 항목). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
+ * 전 구간 시나리오 A~J (I 는 폭 360px·글씨 130% 의 사용성, J 는 2차·3차 검토의 새 항목). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
  * 선택자는 역할·이름(접근성 트리) 기준이다 — 어르신이 화면에서 읽는 말이 바뀌면 시험도 같이 알게 된다.
  *
  * 닻 진료(가상 데이터에 일부러 심어 둔 건 — docs/DATA.md):
@@ -1292,8 +1292,32 @@ async function ageInsurerClaim(receiptNo, sec) {
   }
 }
 
-scenario("J", "2차 검토 — 금액이 다른 까닭 고르기 · 읽지 못한 서류는 보험사 담당자 확인 뒤 지급 · 보내는 중에는 지울 수 없음", (s) => {
-  s.step("영수증 금액이 카드 결제와 다르면 까닭을 큰 단추로 고르고, 고른 까닭이 서류 확인 기록에 남는다 (R2-3)", async (c) => {
+/**
+ * 건의 모자란 서류를 시연 단추(깨끗한 종이 사진)로 채운다 — 청구서에 담을 수 있게. 다 채우지 못하면 실패로 남긴다.
+ * 판독이 '확인 필요'로 두면 읽은 값 그대로 확정한다(시연 서류라 값은 병원 기록과 같다)
+ */
+async function fillMissing(c, caseId) {
+  for (let i = 0; i < 5; i++) {
+    const v = (await c.api("GET", `/api/cases/${caseId}`)).json.case;
+    if (v.nextAction === "send") return v;
+    const anyOf = v.missing[0]?.anyOf ?? [];
+    ok(anyOf.length, `${v.hospitalName} ${v.date}: 모자란 서류를 알 수 없음 (다음 할 일 ${v.nextAction})`);
+    // 여러 서류 가운데 하나면 되는 요건(처방전 또는 통원확인서)은 그 병원이 뗄 수 있는 것을 올린다
+    let r = null;
+    for (const need of anyOf) {
+      r = await c.api("POST", "/api/demo/photo", { caseId, docType: need, level: 0 });
+      if (r.status === 200) break;
+    }
+    eq(r.status, 200, `${anyOf.join("/")} 시연 사진 올리기`);
+    if (r.json.doc.status === "review") eq((await c.api("PATCH", `/api/docs/${r.json.doc.id}`, { corrections: {} })).status, 200, `${r.json.doc.docType} 읽은 값 확정`);
+  }
+  const v = (await c.api("GET", `/api/cases/${caseId}`)).json.case;
+  eq(v.nextAction, "send", `${v.hospitalName} ${v.date} 를 청구서에 담을 수 있어야 한다`);
+  return v;
+}
+
+scenario("J", "2차·3차 검토 — 금액이 다른 까닭 · 고친 금액은 담당자 확인 · 읽지 못한 서류는 담당자 확인 뒤 지급 · 같은 날 짝 건 · 보내는 중에는 지울 수 없음", (s) => {
+  s.step("영수증 금액이 카드 결제와 다르면 까닭을 큰 단추로 고른다 — 사람이 고친 금액이면 골라도 통과하지 않고 '보험사 담당자가 확인 (모의)' (R2-3 · R3-1)", async (c) => {
     const p = c.page;
     // 준비: 사진이 흐려 '확인 필요'가 된 영수증을 하나 만든다 (어두운 곳에서 급히 찍은 사진 — 같은 사진은 늘 같게 읽힌다)
     let found = null;
@@ -1338,12 +1362,23 @@ scenario("J", "2차 검토 — 금액이 다른 까닭 고르기 · 읽지 못�
     await c.shot("금액이 다른 까닭 묻기");
     await box.getByRole("radio", { name: "일부를 현금·다른 카드로 냈어요" }).check();
     await p.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).first().click();
-    await c.see("금액이 다른 까닭: 일부를 현금·다른 카드로 냈어요");
-    await c.see(`${found.who} 님이 골랐어요`);
+    // 3차 검토 R3-1: 판독한 그대로가 아니라 사람이 고친 금액이라, 까닭을 골라도 통과(ok)하지 않는다 — 담당자 확인으로 넘긴다.
+    // (2차까지는 여기서 ok 가 됐다. 판독한 그대로의 금액에 까닭을 고르면 통과하는 경우는 tests/claims.r3.test.ts 가 본다 — 시연 서류는 늘 카드 금액대로 읽혀 화면으로는 만들 수 없다)
+    await p.getByRole("article", { name: /— 보험사 담당자가 확인 \(모의\)$/ }).first().waitFor({ timeout: 30_000 });
+    await c.see("보험사 담당자가 확인해요(모의)");
+    await c.see("이대로 청구서에 담아 보낼 수 있어요");
+    await c.notSee("금액이 다른 까닭: 일부를 현금·다른 카드로 냈어요");
+    await p.getByText("금액을 다시 고치기 (서류에서 읽은 대로 되돌리기)").waitFor();
     const d = await c.api("GET", `/api/docs/${found.docId}`);
-    eq(d.json.status, "ok", "까닭을 고른 영수증은 통과");
-    eq(d.json.paidReason?.reason, "split_payment", "고른 까닭의 기록");
-    await c.shot("고른 까닭이 남음");
+    eq(d.json.status, "review", "고친 금액은 통과하지 않는다");
+    eq(d.json.held, true, "담당자 확인으로 넘김(held)");
+    eq(d.json.paidReason, null, "통과 기록(paidReason)은 남기지 않는다");
+    eq(d.json.amountHold?.reason, "split_payment", "고른 까닭은 담당자 확인 기록에 남는다");
+    eq(d.json.amountHold?.receipt, self, "고친 영수증 금액");
+    eq(d.json.amountHold?.found, found.paid, "카드 결제액");
+    const v = (await c.api("GET", `/api/cases/${found.caseId}`)).json.case;
+    ok(v.nextAction !== "review", `'읽은 값 확인'으로 막지 않는다 (다음 할 일 ${v.nextAction})`);
+    await c.shot("고친 금액은 담당자 확인");
   });
 
   s.step("실손24 서류를 다 읽기 전에 오래 걸리면 '보험사 담당자 확인 중(모의)', 담당자 확인 완료 뒤 원본 기록 금액으로 지급된다 (R2-2)", async (c) => {
@@ -1393,6 +1428,7 @@ scenario("J", "2차 검토 — 금액이 다른 까닭 고르기 · 읽지 못�
   s.step("보내는 중인 청구서는 지울 수 없다(409) — 보내기는 끝까지 가서 접수 1건 = 청구 내역 1건 (R2-1)", async (c) => {
     const p = c.page;
     await enterQuick(c, "정만복");
+    await ensureFound(c);
     const ready = (await casesOf(c)).filter((x) => x.open && x.route === "s24" && x.nextAction === "send");
     ok(ready.length >= 5, `정만복의 바로 보낼 수 있는 건이 여럿 있어야 한다(보내는 데 몇 초 걸리게) — ${ready.length}건`);
     const made = await c.api("POST", "/api/claims", { caseIds: ready.map((x) => x.id) });
@@ -1436,5 +1472,82 @@ scenario("J", "2차 검토 — 금액이 다른 까닭 고르기 · 읽지 못�
       eq(k?.stage, "claimed", `${x.hospitalName} ${x.date} 의 단계`);
       eq(k?.claimId, id, `${x.hospitalName} ${x.date} 의 청구서`);
     }
+  });
+  s.step("그 영수증으로 청구서를 만들면 보내기 전에 담당자 확인을 알리고, 보낸 뒤 지급 시간이 지나도 저절로 지급되지 않는다 — 담당자는 병원 기록으로 지급 (R3-1)", async (c) => {
+    const p = c.page;
+    const found = c.state.mm;
+    ok(found, "앞 단계의 영수증");
+    // 앞 단계들이 다른 인물로 들어가 있을 수 있다 — 그 영수증의 주인으로 다시 들어간다
+    await enterQuick(c, found.who);
+    await fillMissing(c, found.caseId);
+    const made = await c.api("POST", "/api/claims", { caseIds: [found.caseId] });
+    eq(made.json?.ok, true, "청구서 준비");
+    const claimId = made.json.claim.id;
+    const draft = (await c.api("GET", `/api/claims/${claimId}`)).json.claim;
+    eq(draft.insurerChecks.length, 1, "담당자가 확인할 진료 수");
+    await c.go(`/claim/${claimId}`);
+    await c.see("보내면 보험사 담당자가 확인한 뒤 지급해요 (모의)");
+    await c.see("이 청구는 저절로 지급되지 않아요");
+    await c.shot("보내기 전 담당자 확인 안내");
+    const sent = await c.api("POST", `/api/claims/${claimId}/send`);
+    eq(sent.status, 200, "보내기");
+    const receiptNo = sent.json.receiptNo;
+    ok(receiptNo, "접수번호");
+    // 서류 검토 결과가 붙기를 기다린 뒤, '접수하고 1시간 지났다'로 만든다 — 전에는 그 사이에 부풀린 금액이 저절로 지급됐다
+    for (let i = 0; i < 60; i++) {
+      const r = (await c.api("GET", `/api/claims/${claimId}`)).json.claim;
+      if (r.review.result) break;
+      await p.waitForTimeout(500);
+    }
+    await ageInsurerClaim(receiptNo, 3600);
+    const late = (await c.api("GET", `/api/claims/${claimId}`)).json.claim;
+    ok(late.status !== "paid", `저절로 지급되지 않아야 한다 (지금 ${late.status}, 지급액 ${late.paidAmount})`);
+    eq(late.paidAmount, null, "지급액");
+    eq(late.staffCheck, "needed", "담당자 확인 필요");
+    eq(late.waitingForReview?.what, "staff", "지급이 기다리는 것");
+    match(late.waitingForReview?.text, /고친 금액이 카드 결제액과 달라/, "기다리는 까닭");
+    await c.go(`/claims/${claimId}`);
+    await c.see("보험사 담당자 확인 중");
+    await c.see("담당자 확인(모의)");
+    await c.notSee("보험금이 들어왔어요");
+    await c.shot("자동 지급 없음");
+    // 우체국보험(가상) 담당자 확인: 청구인이 고친 금액이 아니라 병원 진료비 기록으로 산정한다
+    await c.go(`/insurer/${receiptNo}`);
+    await c.see("담당자 확인 필요(모의)");
+    await p.getByRole("button", { name: "담당자 확인 완료(모의)" }).click();
+    await c.see("담당자가 원본으로 정한 금액", { timeout: 30_000 });
+    const paid = (await c.api("GET", `/api/claims/${claimId}`)).json.claim;
+    eq(paid.status, "paid", "담당자 확인 뒤 지급");
+    ok(paid.paidAmount < draft.estHigh || draft.estHigh === 0, `지급액 ${paid.paidAmount} 은 부풀린 금액으로 본 예상(${draft.estLow}~${draft.estHigh})보다 적어야 한다`);
+  });
+
+  s.step("같은 날 공제를 나누는 짝 건은 청구서에 저절로 함께 넣고 알린다 — '빼고 따로 보내기'를 누르면 따로 보낼 때의 경고 (R3-3)", async (c) => {
+    const p = c.page;
+    // 한옥분 범어한마음약국 2026-05-26(종이) — 같은 날 수성튼튼정형외과의원(실손24, 바로 보낼 수 있음)과 공제를 나눈다
+    await enterQuick(c, "한옥분");
+    await ensureFound(c);
+    const all = await casesOf(c);
+    const rx = all.find((x) => x.open && x.route === "paper" && x.hospitalName === "범어한마음약국" && x.date === "2026-05-26");
+    ok(rx, "한옥분 범어한마음약국 2026-05-26 건");
+    const mate = all.find((x) => rx.groupMates.includes(x.id) && x.open && x.nextAction === "send");
+    ok(mate, "같은 날 바로 보낼 수 있는 짝 건");
+    const v = await fillMissing(c, rx.id);
+    eq(v.estimate.roughReason, "group_partner", "약값 영수증을 읽어도 짝 건 때문에 어림");
+    const made = await c.api("POST", "/api/claims", { caseIds: [rx.id] });
+    eq(made.json?.ok, true, "청구서 준비");
+    const claimId = made.json.claim.id;
+    const view = (await c.api("GET", `/api/claims/${claimId}`)).json.claim;
+    eq(view.cases.map((x) => x.id).sort().join(","), [rx.id, mate.id].sort().join(","), "짝 건이 함께 담김");
+    await c.go(`/claim/${claimId}`);
+    await c.see(`같은 날 ${mate.hospitalName} 건도 함께 넣었어요 — 공제를 한 번만 빼요.`);
+    await c.see("청구할 진료 2건");
+    await c.shot("짝 건을 함께 넣음");
+    await p.getByRole("button", { name: `${mate.hospitalName} 건은 빼고 따로 보내기` }).click();
+    await c.see(`${rx.hospitalName} 건 — 같은 날 다른 건과 따로 보내요`, { timeout: 30_000 });
+    await c.see("따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요)");
+    await c.see("청구할 진료 1건");
+    await c.shot("빼면 경고");
+    // 뒷정리: 이 청구서는 보내지 않는다
+    eq((await c.api("DELETE", `/api/claims/${claimId}`)).status, 200, "청구서 지우기");
   });
 });

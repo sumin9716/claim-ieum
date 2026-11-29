@@ -4,6 +4,11 @@
  * 그때는 이 표를 지우거나 그 판의 코드로 다시 재야 한다.
  *  - 1차 전: 검토 1차 수정 전의 코드(커밋 6ae80ee 의 src/lib/ocr). 1차 수정 담당이 같은 데이터로 옛 코드를 다시 돌려 잰 것(2026-11-29).
  *  - 1차 후: 1차 수정 뒤(커밋 fa59c10). docs/ocr-eval*.json 의 그때 값.
+ *  - 2차 후: 2차 수정 뒤(커밋 65fee96). docs/ocr-eval.json·docs/ocr-eval-heldout.json 의 그때 값(오경보 수는 그 파일의 reviewCauses).
+ *    2차 재검증자가 같은 코드로 조정 집합을 다시 돌려 판정이 한 장도 다르지 않음을 확인했다.
+ * 시드 505·606(3차 수정의 보류 집합)은 3차에서 처음 정한 시드다. '2차 후' 행은 3차 담당이 규칙을 다 고치고 3차 코드로 한 번 잰 **뒤에**,
+ * src/lib/ocr/fields.ts 만 2차 판(커밋 65fee96)으로 바꿔 끼워 같은 집합을 잰 것이다(3차의 다른 OCR 변경은 그 파일의 기관 이름 변형뿐이라 2차 판정과 같다).
+ * 기준값을 보려는 것이고, 이 결과를 보고 규칙을 고치지 않았다. 1차 전·1차 후는 재지 않았다.
  */
 import type { Ratio } from "@/app/lab/_lib/eval-report";
 
@@ -45,6 +50,14 @@ export const HISTORY: Record<string, HistoryRow[]> = {
       },
       onlyFalseAlarm: [[7, 9], [2, 5], [8, 16], [23, 33]],
     },
+    {
+      label: "2차 후", passByLevel: [[67, 70], [66, 70], [63, 70], [45, 70]], pass: [241, 280], idWrong: [1, 241], money: [0, 160],
+      afterClaim: [0, 240], mustRefer: [0, 38], byField: { patientName: 1 },
+      falseAlarms: {
+        hospitalName: 9, patientName: 8, totalAmount: 2, patientTotal: 2, fullSelf: 1, noncovered: 1, kcd: 1, receiptNo: 1, periodStart: 1,
+      },
+      onlyFalseAlarm: [[3, 3], [1, 4], [1, 7], [14, 25]],
+    },
   ],
   "303,404": [
     {
@@ -54,6 +67,23 @@ export const HISTORY: Record<string, HistoryRow[]> = {
     {
       label: "1차 후", passByLevel: [[61, 70], [61, 70], [62, 70], [33, 70]], pass: [217, 280], idWrong: [2, 217], money: [0, 152],
       afterClaim: [0, 215], mustRefer: [0, 38], byField: { patientName: 2 },
+    },
+    {
+      // 2차 수정의 보류 집합으로 한 번 잰 값. 3차 수정은 이 결과의 오독(가상한빚병원 fx01_receipt_L2_s303)을 보고 규칙을 바꿨다
+      label: "2차 후", passByLevel: [[67, 70], [67, 70], [65, 70], [38, 70]], pass: [237, 280], idWrong: [2, 237], money: [0, 153],
+      afterClaim: [1, 236], mustRefer: [0, 38], byField: { hospitalName: 1, patientName: 1 },
+      falseAlarms: {
+        hospitalName: 11, patientName: 9, bizNo: 3, coveredInsurer: 3, kcd: 2, coveredSelf: 2, fullSelf: 2, noncovered: 2, patientTotal: 2, receiptNo: 1,
+      },
+      onlyFalseAlarm: [[3, 3], [3, 3], [3, 5], [11, 32]],
+    },
+  ],
+  "505,606": [
+    {
+      label: "2차 후", passByLevel: [[67, 70], [65, 70], [64, 70], [46, 70]], pass: [242, 280], idWrong: [5, 242], money: [0, 160],
+      afterClaim: [4, 241], mustRefer: [0, 38], byField: { hospitalName: 4, patientName: 1 },
+      falseAlarms: { patientName: 14, hospitalName: 10, kcd: 2, bizNo: 1, receiptNo: 1 },
+      onlyFalseAlarm: [[3, 3], [5, 5], [3, 6], [13, 24]],
     },
   ],
 };

@@ -62,7 +62,8 @@ const checkOk = (p: StoredParsed | null, id: string) => p?.checks.find((c) => c.
  */
 function moneyUsable(d: DocRow, c: CaseRow): boolean {
   if (!isLive(d) || !d.parsed) return false;
-  if (d.status === "ok") return true;
+  // 고친 금액이 카드 결제액과 달라 보험사 담당자에게 넘기는 영수증(R3-1)은 청구인이 주장하는 금액으로 청구서에 담는다 — 지급은 담당자가 정한다
+  if (d.status === "ok" || isHeld(d)) return true;
   if (d.source !== "s24") return false;
   const p = d.parsed;
   const s = numField(p, "coveredSelf"), f = numField(p, "fullSelf"), n = numField(p, "noncovered"), t = numField(p, "patientTotal");
@@ -123,6 +124,47 @@ export const receiptPaid = (p: StoredParsed | null): number | null => {
 export const reasonFits = (reason: PaidMismatchReason, receipt: number, found: number) =>
   (reason === "split_payment" && receipt > found) || (reason === "combined_payment" && receipt < found);
 
+/** 영수증의 판독한 그대로의 금액 (사람이 처음 고치기 전에 남겨 둔 값). 남겨 둔 것이 없으면 null */
+export interface OcrMoney { coveredSelf: number | null; fullSelf: number | null; noncovered: number | null }
+export const ocrMoneyOf = (p: StoredParsed | null): OcrMoney | null => ((p as (StoredParsed & { ocrMoney?: OcrMoney }) | null)?.ocrMoney ?? null);
+
+/**
+ * 담당자 확인으로 넘기는 영수증의 기록 (v3 3차 검토 R3-1).
+ * 사람이 판독한 금액을 고쳤고 그 고친 금액이 찾을 때의 낸 돈(카드 결제 등)과 다를 때 '금액이 다른 까닭'을 골라도 통과(ok)시키지 않는다 —
+ * 까닭 고르기 하나로 부풀린 금액이 통과하던 길(1차 access-1 우회)을 막는다. 대신 이 기록을 남기고 서류는 '확인 필요'에 두되,
+ * 본인 확인은 끝난 것으로 보아(isHeld) 청구서에 담아 보낼 수 있게 한다. 보험사는 이 청구를 자동 지급하지 않고 담당자 확인으로 보낸다.
+ * receipt: 고친 영수증 금액 · found: 찾을 때의 낸 돈 · ocrReceipt: 판독한 그대로의 금액(세 칸 중 읽지 못한 칸이 있으면 null)
+ */
+export interface AmountHoldRecord {
+  reason: Exclude<PaidMismatchReason, "unsure">;
+  receipt: number;
+  found: number;
+  ocrReceipt: number | null;
+  by: string;
+  at: string;
+}
+export const amountHoldOf = (p: StoredParsed | null): AmountHoldRecord | null =>
+  ((p as (StoredParsed & { amountHold?: AmountHoldRecord }) | null)?.amountHold ?? null);
+/** 담당자 확인으로 넘기는 영수증의 사유 글의 머리 (이 글만 남은 '확인 필요' 영수증이 isHeld 다) */
+export const AMOUNT_HOLD = "고친 금액";
+/** 찾을 때의 낸 돈을 부르는 짧은 말 (카드 결제액 / 실손24 진료내역의 낸 돈) */
+export const foundShort = (c: Pick<CaseRow, "cardPaymentId">) => (c.cardPaymentId ? "카드 결제액" : "실손24 진료내역의 낸 돈");
+export const amountHoldText = (c: Pick<CaseRow, "cardPaymentId">, h: Pick<AmountHoldRecord, "receipt" | "found" | "ocrReceipt">) =>
+  `${AMOUNT_HOLD}(${won(h.receipt)})이 ${josa(`${foundShort(c)}(${won(h.found)})`, "과/와")} 달라요 — 보험사 담당자가 확인해요(모의). `
+  + `이대로 청구서에 담아 보낼 수 있지만 저절로 지급되지 않아요${h.ocrReceipt !== null ? `. 서류에서 읽은 금액은 ${won(h.ocrReceipt)}이에요` : ""}`;
+
+/**
+ * 본인 확인은 끝났고 남은 것은 보험사 담당자 확인뿐인 영수증인가 (R3-1): '확인 필요'이지만 사유가 고친 금액 표시 하나뿐이고,
+ * 기록의 금액이 지금 영수증 금액과 같다. 단계(refreshStages)·서류 요건·보내는 서류에서는 통과한 서류처럼 센다
+ */
+export function isHeld(d: Pick<DocRow, "status" | "docType" | "parsed" | "issues">): boolean {
+  if (d.status !== "review" || !isReceiptType(d.docType) || !d.parsed) return false;
+  const h = amountHoldOf(d.parsed);
+  return !!h && receiptPaid(d.parsed) === h.receipt && d.issues.length > 0 && d.issues.every((x) => x.startsWith(AMOUNT_HOLD));
+}
+/** 청구서에 담을 수 있는(통과했거나 담당자 확인으로 넘기는) 서류 */
+export const usableDoc = (d: Pick<DocRow, "status" | "docType" | "parsed" | "issues">) => d.status === "ok" || isHeld(d);
+
 /**
  * 건에 붙은 서류에서 금액·종류·질병분류기호·꼬리표를 다시 뽑아 건에 적는다.
  * 서류가 바뀔 때(올림 · 사람이 고침 · 전송받은 서류를 읽음)마다 부른다. 단계는 바꾸지 않는다(refreshStages 의 일).
@@ -144,7 +186,10 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
     const total = numField(p, "coveredSelf")! + numField(p, "fullSelf")! + numField(p, "noncovered")!;
     // 사람이 서류를 보고 '금액이 다른 까닭'을 골라 확인했으면(R2-3) 영수증 금액을 쓴다 — 고를 때의 두 금액이 지금과 같을 때만
     const why = paidReasonOf(p);
-    const explained = !!why && why.receipt === total && why.found === foundPaid && reasonFits(why.reason, total, foundPaid);
+    const hold = amountHoldOf(p);
+    // 담당자 확인으로 넘긴 영수증(R3-1)은 금액 차이를 이미 표시했다 — 같은 두 금액이면 다시 묻지 않는다
+    const explained = (!!why && why.receipt === total && why.found === foundPaid && reasonFits(why.reason, total, foundPaid))
+      || (!!hold && hold.receipt === total && hold.found === foundPaid);
     if (total !== foundPaid && !explained) {
       out.paidMismatch = true;
       const how = c.cardPaymentId ? "카드로 결제한 금액" : "실손24 진료내역의 낸 돈";
@@ -278,6 +323,13 @@ export function applyDocs(c: CaseRow, docs: readonly DocRow[]): ApplyResult {
 
 // ───────────────────────── 예상 보험금 ─────────────────────────
 
+/** 두 건이 공제를 함께 나누는가: 외래끼리는 어느 판이든, 약국은 외래와 합쳐 공제하는 판(merged)에서만 */
+export function sharesDeductible(a: Pick<CaseRow, "kind" | "date">, b: Pick<CaseRow, "kind">, policies: readonly Policy[]): boolean {
+  if (a.kind !== "pharmacy" && b.kind !== "pharmacy") return true;
+  const policy = policyOn(policies, a.date);
+  return !!policy && planSpec(policy).pharmacy.mode === "merged";
+}
+
 export interface CaseEst {
   estimate: Estimate;
   /** 예상 보험금이 0 일 때의 사유 */
@@ -361,12 +413,7 @@ const NOTE_OTHER_CHANNEL = "다른 경로로 이미 청구한 진료는 통원 �
 export function estimateAll(cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[] = []): Map<string, CaseEst> {
   const out = new Map<string, CaseEst>();
   const groupOf = (c: CaseRow) => c.groupKey || c.id;
-  /** 두 건이 공제를 함께 나누는가: 외래끼리는 어느 판이든, 약국은 외래와 합쳐 공제하는 판(merged)에서만 */
-  const shares = (a: CaseRow, b: CaseRow) => {
-    if (a.kind !== "pharmacy" && b.kind !== "pharmacy") return true;
-    const policy = policyOn(policies, a.date);
-    return !!policy && planSpec(policy).pharmacy.mode === "merged";
-  };
+  const shares = (a: CaseRow, b: CaseRow) => sharesDeductible(a, b, policies);
   // 함께 청구될 수 있는 건끼리만 본다: 둘 다 아직 청구서에 없거나 같은 청구서에 담긴 건. 이미 따로 보낸 건은 그 청구대로 계산한다
   /** 공제를 함께 나누는데 아직 확정되지 않은 묶음 상대 건 */
   const partnersOf = (c: CaseRow) => (!c.groupKey ? [] : cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && !m.confirmed
@@ -487,7 +534,7 @@ export function docNeeds(c: CaseRow, cases: readonly CaseRow[], docs: readonly D
   const req = requiredDocs({ kind: c.kind, paid: c.paid, noncovered: c.coveredSelf != null ? c.noncovered : null, dept: c.dept });
   const typesOf = (ids: Set<string>) => {
     const set = new Set<DocType>();
-    for (const d of docs) if (d.caseId && ids.has(d.caseId) && isLive(d) && d.status === "ok" && d.docType !== "unknown") set.add(d.docType);
+    for (const d of docs) if (d.caseId && ids.has(d.caseId) && isLive(d) && usableDoc(d) && d.docType !== "unknown") set.add(d.docType);
     return set;
   };
   const own = typesOf(new Set([c.id]));
@@ -605,7 +652,8 @@ export function refreshStages(user: User): void {
     let stage = c.stage;
     let skip: SkipReason | null = null;
     if (mine.some((d) => d.readState === "pending")) stage = "reading";
-    else if (mine.some((d) => d.status === "review")) stage = "review";
+    // 담당자 확인으로 넘기는 영수증(isHeld)은 본인 확인이 끝났다 — 청구서에 담을 수 있다 (R3-1)
+    else if (mine.some((d) => d.status === "review" && !isHeld(d))) stage = "review";
     else if (c.confirmed && e.estimate.exact) {
       if (e.estimate.amount > 0) stage = "ready";
       else { stage = "skipped"; skip = e.zeroReason ?? "below_deductible"; }

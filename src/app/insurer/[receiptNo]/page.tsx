@@ -40,9 +40,19 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       </div>
       {c.staffCheck === "needed" ? (
         <div className="notice" role="status">
-          <p><strong>담당자 확인 필요(모의)</strong> — 받은 서류를 읽지 못해 지급을 멈춰 두었습니다
-            {review ? " (서류 검토 결과에 읽지 못한 서류가 있음)" : ` (접수 뒤 ${STAFF_AFTER_SEC / 60}분이 지나도 서류 검토 결과가 없음)`}.
-            담당자가 원본 서류를 확인하면, 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다. 어림 금액으로는 지급하지 않습니다.</p>
+          {review?.holds?.length && !review.docs.some((d) => d.status === "failed") && review.state !== "unreadable" ? (
+            <>
+              {/* v3 3차 검토 R3-1·R3-2: 다 읽었지만 사람이 확인할 것이 남은 검토 결과 */}
+              <p><strong>담당자 확인 필요(모의)</strong> — 서류 검토 결과에 사람이 확인할 것이 있어 지급을 멈춰 두었습니다.
+                청구인이 청구이음에서 서류를 확인하면 검토 결과가 다시 붙고, 모두 확정되면 그 금액으로 지급합니다.
+                담당자가 확인하면 병원 진료비 내역(원본 기록)으로 금액을 정해 지급합니다. 어림 금액이나 청구인이 고친 금액으로는 지급하지 않습니다.</p>
+              <ul className="dots">{review.holds.map((h, i) => <li key={i}>{h.text}</li>)}</ul>
+            </>
+          ) : (
+            <p><strong>담당자 확인 필요(모의)</strong> — 받은 서류를 읽지 못해 지급을 멈춰 두었습니다
+              {review ? " (서류 검토 결과에 읽지 못한 서류가 있음)" : ` (접수 뒤 ${STAFF_AFTER_SEC / 60}분이 지나도 서류 검토 결과가 없음)`}.
+              담당자가 원본 서류를 확인하면, 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다. 어림 금액으로는 지급하지 않습니다.</p>
+          )}
           <StaffCheckButton receiptNo={c.receiptNo} />
           <p className="muted">시연용 단추입니다. 실제로는 보험사 담당자가 서류 원본을 보고 심사하며, 보통 며칠이 걸릴 수 있습니다(모의 안내).</p>
         </div>
@@ -58,7 +68,8 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       <p className="muted">
         시연용 진행: 접수 {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’, {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어갑니다(시간 경과로 흉내).
         실손24로 받은 서류가 있는 건은 서류를 다 읽은 검토 결과가 붙기 전에는 시간이 지나도 ‘심사 중’에 머뭅니다(어림 금액으로 지급하지 않음).
-        서류를 끝내 읽지 못하면 ‘담당자 확인 필요(모의)’가 되고, 담당자 확인을 마치면 받은 서류의 원본 기록으로 금액을 정해 지급합니다.
+        서류를 끝내 읽지 못하거나, 검토 결과에 사람이 확인할 것(확인이 필요한 서류·금액을 정하지 못한 진료·청구인이 고친 금액이 카드 결제액과 다름)이 있으면
+        ‘담당자 확인 필요(모의)’가 되고, 담당자 확인을 마치면 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다.
         실제라면 접수 후 {PAY_BUSINESS_DAYS}영업일인 <strong>{c.payDue ?? payDueDate(c.receivedAt)}</strong>까지, 조사가 필요하면 {PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일인{" "}
         {payDueDate(c.receivedAt, PAY_BUSINESS_DAYS_IF_INVESTIGATED)}까지 지급합니다(토·일만 쉬는 날로 친 모의 계산).
       </p>

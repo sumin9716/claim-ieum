@@ -4,7 +4,7 @@ import { Speak } from "@/components/Speak";
 import { Finder } from "@/components/cases/Finder";
 import { Dday } from "@/components/cases/parts";
 import {
-  BLOCK_SHORT, KIND_LABEL, estimateCaveat, RIDER_MISSING, deadlineHint, estimateNote, estimateText, rangeShort, rangeWon,
+  BLOCK_SHORT, KIND_LABEL, UPTO_HINT, estimateCaveat, RIDER_MISSING, deadlineHint, estimateNote, estimateText, isUpTo, rangeShort, rangeWon,
 } from "@/components/cases/text";
 import { casesOf, claimsOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -142,7 +142,8 @@ export default async function Home() {
         <section className="card hero" aria-label="받을 수 있는 돈">
           <p>{third ? `${s.name} 님이 받을 수 있는 돈` : "받을 수 있는 돈"}</p>
           <p className="amount">{rangeShort(sum.low, sum.high)}</p>
-          {sum.low !== sum.high && <p>{amount}</p>}
+          {/* 작은 쪽이 0원이면 위의 큰 글씨가 이미 '많게는 …까지'다 — 같은 말을 두 번 쓰지 않고 덧말을 단다 (R3-8) */}
+          {isUpTo(sum.low, sum.high) ? <p>{UPTO_HINT}</p> : sum.low !== sum.high && <p>{amount}</p>}
           <p>청구하지 않은 진료 <strong>{sum.open}건</strong></p>
           {note && <p className="hero-note">{note}</p>}
         </section>

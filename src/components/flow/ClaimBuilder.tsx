@@ -8,7 +8,7 @@ import { Speak } from "@/components/Speak";
 import { daysLeftText, koDate, won } from "@/lib/format";
 import type { VisitKind } from "@/lib/types";
 import { Box, FlowSteps, NoBreak } from "./Parts";
-import { KIND, josa, rangeText } from "./text";
+import { KIND, UPTO_HINT, isUpTo, josa, rangeText } from "./text";
 
 /** 고르기 목록의 한 건 — 서버가 본체의 CaseView 에서 화면에 필요한 것만 추려 준다 */
 export interface PickCase {
@@ -340,6 +340,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
       <section className="card" aria-label="예상 보험금">
         <p className="f-strong">{exact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
         <p className="f-amount big">{sumText}</p>
+        {chosen.length > 0 && isUpTo(low, high) && <p className="f-sub">{UPTO_HINT} — 적게는 0원일 수도 있어요.</p>}
         <p className="f-sub">
           {exact
             ? "서류를 읽고 계산한 금액이에요."

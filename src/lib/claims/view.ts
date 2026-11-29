@@ -12,7 +12,7 @@ import {
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
-import { docNeeds, isClaimable, isDead, isOpen, loadBoard, zeroText, type Board, type DocNeeds } from "./board";
+import { docNeeds, isClaimable, isDead, isHeld, isOpen, loadBoard, zeroText, type Board, type DocNeeds } from "./board";
 import { UNREACHABLE_TABLE } from "./schema";
 import { claimMeta, type CaseRow, type DocRow, type ExcludedWhy } from "./store";
 
@@ -34,6 +34,11 @@ export interface CaseDocView extends CaseDoc {
   hospitalName: string | null;
   periodStart: string | null;
   periodEnd: string | null;
+  /**
+   * (R3-1) '확인 필요'이지만 본인 확인은 끝났고 보험사 담당자 확인만 남은 영수증(고친 금액이 카드 결제액과 다름) — 청구서에 담을 수 있다.
+   * 화면은 '읽은 값 확인하기' 대신 issues[0] 을 보여 주면 된다 (금액을 되돌려 다시 확인할 수도 있다)
+   */
+  held: boolean;
 }
 
 export interface CaseView extends GapCase {
@@ -267,6 +272,7 @@ function docView(d: DocRow): CaseDocView {
     issues: d.issues, confidence: d.confidence, createdAt: d.createdAt,
     label: d.docType === "unknown" ? "알 수 없는 서류" : DOC_LABEL[d.docType],
     readState: d.readState, reviewFields: d.reviewFields, hospitalName: d.hospitalName, periodStart: d.periodStart, periodEnd: d.periodEnd,
+    held: isHeld(d),
   };
 }
 export const caseDocView = docView;
@@ -360,7 +366,11 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     docs: b.docs.filter((d) => d.caseId === c.id).map(docView),
     nextAction,
     // 조사는 받침에 맞게 서버에서 끝낸다 — 알림·도우미가 이 문장을 그대로 옮긴다
-    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, deadline, expired, nothing })),
+    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, deadline, expired, nothing })
+      // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1)
+      + (b.docs.some((d) => d.caseId === c.id && isHeld(d)) && c.stage !== "claimed"
+        ? ` 고친 영수증 금액이 ${c.cardPaymentId ? "카드 결제액" : "실손24 진료내역의 낸 돈"}과 달라, 보내면 보험사 담당자가 확인한 뒤 지급해요(모의).`
+        : "")),
     groupMates: c.groupKey ? b.cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m)).map((m) => m.id) : [],
     open,
     hospital: hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null,

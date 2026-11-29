@@ -21,7 +21,7 @@ export {
 export {
   uploadDoc, uploadProgress, confirmDoc, removeDoc, docDetail, docImage,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
-  type UploadSource, type UploadOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
+  type UploadSource, type UploadOptions, type DemoOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
 } from "./upload";
 export {
   draftClaim, sendClaim, discardDraft, removeFromDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,

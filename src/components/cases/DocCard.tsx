@@ -21,6 +21,12 @@ const STATUS = {
   rejected: { icon: "✕", label: "쓸 수 없음", cls: "bad" },
 } as const;
 
+/**
+ * (R3-1) 본인 확인은 끝났고 보험사 담당자 확인만 남은 영수증 — 고친 금액이 카드 결제액과 달라서. '확인 필요'로 막지 않는다:
+ * 청구서에 담아 보낼 수 있고, 보험사가 저절로 지급하지 않을 뿐이다 (가상 우체국보험 규칙이라 '모의')
+ */
+const HELD = { icon: "🧑‍💼", label: "보험사 담당자가 확인 (모의)", cls: "review" } as const;
+
 const ORIGIN_NOTE: Record<string, string> = {
   repaired: "합계로 바로잡은 값",
   derived: "다른 값에서 계산한 값",
@@ -34,6 +40,25 @@ const UNSURE = "unsure";
 
 function inputValue(key: FieldKey, v: string | number | null | undefined): string {
   return v === null || v === undefined ? "" : String(v);
+}
+
+/**
+ * (R3-1) 사람이 고치기 전에 서류에서 읽은 금액. 본인부담금·전액본인부담·비급여는 본체가 남긴 parsed.ocrMoney 에서,
+ * 나머지 금액 칸은 판독 때의 글자(raw — 고쳐도 본체가 그대로 둔다)에서 숫자를 꺼낸다. 알 수 없는 칸은 빼고 돌려준다.
+ */
+export function ocrMoneyValues(p: NonNullable<DocDetail["parsed"]>): Partial<Record<FieldKey, number>> {
+  const out: Partial<Record<FieldKey, number>> = {};
+  const kept = (p as { ocrMoney?: Partial<Record<"coveredSelf" | "fullSelf" | "noncovered", number | null>> }).ocrMoney ?? {};
+  for (const k of MONEY_FIELDS) {
+    const f = p.fields[k];
+    if (!f) continue;
+    const fromKept = (kept as Record<string, number | null | undefined>)[k];
+    if (typeof fromKept === "number") { out[k] = fromKept; continue; }
+    if (f.origin !== "user") { if (typeof f.value === "number") out[k] = f.value; continue; }
+    const digits = (f.raw ?? "").replace(/[^\d]/g, "");
+    if (digits) out[k] = Number(digits);
+  }
+  return out;
 }
 
 /** '확인 필요'인 서류의 값을 사람이 확인하고 고치는 폼 */
@@ -67,6 +92,13 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
   const reasons = mismatch ? paidReasons : [];
   const [reason, setReason] = useState("");
   const set = (k: FieldKey, v: string) => setValues((s) => ({ ...s, [k]: v }));
+  // 고친 금액 때문에 담당자 확인으로 넘긴 영수증: 서류에서 읽은 금액으로 되돌려 다시 확정할 수 있다 (R3-1)
+  const asRead = doc.amountHold ? ocrMoneyValues(p) : null;
+  const restore = () => {
+    if (!asRead) return;
+    setValues((s) => ({ ...s, ...Object.fromEntries(Object.entries(asRead).map(([k, v]) => [k, String(v)])) }));
+    setReason("");
+  };
   const nameOff = ask.includes("patientName") && values.patientName !== subjectName;
 
   async function submit(e: React.FormEvent) {
@@ -131,6 +163,16 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
     <form className="confirm" onSubmit={submit} aria-label={`${doc.label} 읽은 값 확인`}>
       <h4>읽은 값을 확인해 주세요</h4>
       <p className="muted">서류를 보면서 아래 값이 맞는지 봐 주세요. 틀린 곳은 고쳐 적고, 맞으면 그대로 두고 확정을 누르면 돼요.</p>
+      {asRead && Object.keys(asRead).length > 0 && (
+        <div className="notice" role="note">
+          <p>
+            고친 금액이 {doc.amountHold!.how}({won(doc.amountHold!.found)})과 달라 보험사 담당자가 확인하게 돼요(모의).
+            {doc.amountHold!.ocrReceipt !== null && <> 서류에서 읽은 금액은 <strong>{won(doc.amountHold!.ocrReceipt)}</strong>이에요.</>}
+          </p>
+          <button type="button" className="btn secondary small" onClick={restore}>금액을 서류에서 읽은 대로 되돌리기</button>
+          <p className="muted">되돌린 뒤 &lsquo;확정&rsquo;을 누르면 담당자 확인 표시가 풀려요.</p>
+        </div>
+      )}
       {ask.map((k) => field(k, true))}
       {askKind && (
         <div className="fix flagged">
@@ -191,7 +233,8 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
   const [err, setErr] = useState("");
   // 실손24 로 받은 서류는 접수 뒤에 읽는다 — 아직 읽는 중이거나 읽지 못한 서류는 판정 대신 그 상태를 보여 준다
   const st = doc.readState === "pending" ? { icon: "⏳", label: "읽는 중", cls: "review" }
-    : doc.readState === "failed" ? { icon: "⚠", label: "읽지 못함", cls: "bad" } : STATUS[doc.status];
+    : doc.readState === "failed" ? { icon: "⚠", label: "읽지 못함", cls: "bad" }
+      : doc.held ? HELD : STATUS[doc.status];
   const p = doc.parsed;
   const rejected = doc.status === "rejected";
   const show = (k: FieldKey | null) => { setFocus(k); setView(true); };
@@ -299,10 +342,22 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
         </>
       )}
 
+      {doc.held && (
+        <p className="notice" role="note">
+          <strong>이대로 청구서에 담아 보낼 수 있어요.</strong> 다만 고친 금액은 보험사 담당자가 병원 기록과 맞춰 본 뒤 지급해요(모의) — 저절로 지급되지 않아요.
+        </p>
+      )}
       {doc.status === "review" && doc.readState === "done" && p && (
         canEdit
-          ? <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
-          : <p className="notice" role="note">{lockedWhy ?? "읽은 값을 확인할 수 없어요."}</p>
+          ? doc.held
+            ? (
+              <details className="held-fix">
+                <summary>금액을 다시 고치기 (서류에서 읽은 대로 되돌리기)</summary>
+                <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
+              </details>
+            )
+            : <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
+          : doc.held ? null : <p className="notice" role="note">{lockedWhy ?? "읽은 값을 확인할 수 없어요."}</p>
       )}
 
       {err && <p className="error" role="alert">{err}</p>}

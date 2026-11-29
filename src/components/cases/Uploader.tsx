@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UploadResult } from "@/lib/claims";
 import { apiForm } from "@/components/client";
-import { fixJosa, nextStepFor } from "./text";
+import { fixJosa, ieyo, nextStepFor } from "./text";
 
 /** 화면에서 먼저 걸러 주는 한도 — 서버(/api/docs)도 같은 값으로 다시 확인한다 */
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -111,6 +111,11 @@ const STATUS = {
   rejected: { icon: "✕", label: "쓸 수 없는 서류", cls: "bad" },
 } as const;
 
+/** 고친 금액 때문에 보험사 담당자 확인으로 넘긴 영수증 (R3-1) — '확인 필요'로 보이지 않게 */
+const HELD = { icon: "🧑‍💼", label: "보험사 담당자가 확인 (모의)", cls: "review" } as const;
+/** 본체 message 앞의 '등록된 이름은 …이에요. 서류에 적힌 번호(…)로 찾은 기관이라 이 이름으로 정리했어요.' (R3-6) */
+const REGISTERED_LEAD = /^등록된 이름은 [^.]*\. 서류에 적힌 번호[^.]*정리했어요\.\s*/;
+
 /** 올린 결과를 알리는 상자: 판정, 사유, 다음에 할 일 */
 export function ResultNote({ result, caseLink, thumb, onClose }: {
   result: UploadResult;
@@ -120,8 +125,13 @@ export function ResultNote({ result, caseLink, thumb, onClose }: {
   caseLink?: boolean;
   onClose?: () => void;
 }) {
-  const st = STATUS[result.doc.status];
+  const st = result.doc.held ? HELD : STATUS[result.doc.status];
   const issue = result.doc.issues[0] ?? "";
+  // (R3-6) 사람이 확인한 기관 이름이 등록 이름과 달라, 서류의 번호로 찾은 등록 이름으로 정리했다 — 본체 message 의 첫 두 문장이다.
+  // 그대로 두면 긴 문단 속에 묻혀 지나치기 쉬워, 따로 눈에 띄게 보이고 나머지 말만 아래에 쓴다
+  const reg = result.registeredName;
+  const lead = reg ? REGISTERED_LEAD.exec(result.message) : null;
+  const message = lead ? result.message.slice(lead[0].length).trim() : result.message;
   const next = result.doc.status === "rejected" ? nextStepFor(issue) : "";
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.focus(); }, [result]);
@@ -132,9 +142,15 @@ export function ResultNote({ result, caseLink, thumb, onClose }: {
         // eslint-disable-next-line @next/next/no-img-element
         <img className="result-thumb" src={`/api/docs/${result.doc.id}/image?w=240`} alt={`올린 사진 (${result.doc.label})`} />
       )}
-      <p>{fixJosa(result.message)}</p>
+      {reg && (
+        <p className="reg-name">
+          <span aria-hidden>🏥 </span><strong>등록된 이름은 {reg}{ieyo(reg)}</strong>
+          <br /><span className="muted">서류에 적힌 번호(사업자등록번호·요양기관기호)로 찾은 기관이라, 진료 건과 서류의 병원 이름을 이 이름으로 정리했어요. 서류에서 읽은 이름이 한두 글자 달랐을 수 있어요.</span>
+        </p>
+      )}
+      {message && <p>{fixJosa(message)}</p>}
       {next && <p><strong>이렇게 하세요:</strong> {next}</p>}
-      {result.doc.status === "review" && <p><strong>이렇게 하세요:</strong> 아래 서류에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>}
+      {result.doc.status === "review" && !result.doc.held && <p><strong>이렇게 하세요:</strong> 아래 서류에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>}
       {caseLink && result.case && (
         <Link className="btn primary" href={`/gaps/${result.case.id}`}>
           {result.createdCase ? "새로 찾은 진료 보러 가기" : "이 진료 보러 가기"}

@@ -11,7 +11,7 @@ import { Reading, ResultNote, Uploader, useDocJob, type DocJob } from "./Uploade
  * 건 상세의 서류 구역: 올리기 → 판독 진행 → 결과, 서류마다 읽은 값과 확인, 시연 도우미.
  * 서류 목록은 서버가 그려 준 것(docs)을 쓰고, 올리거나 고친 뒤에는 화면을 새로 그린다.
  */
-export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true, paidReasons = [] }: {
+export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true, paidReasons = [], confirmable = [] }: {
   caseId: string;
   subjectName: string;
   docs: DocDetail[];
@@ -24,6 +24,11 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
   upload?: boolean;
   /** 영수증 금액이 찾을 때의 낸 돈과 다를 때 고를 까닭 (본체의 PAID_MISMATCH_REASONS — 서버 화면이 넘겨준다) */
   paidReasons?: readonly PaidReasonOption[];
+  /**
+   * 건은 고칠 수 없어도(보낸 청구) 읽은 값을 확인할 수 있는 서류 — 보험사가 확인을 기다리는 실손24 서류 (R3-2).
+   * 서버 화면이 본체(claimView.waitingForReview.confirmDocs)를 보고 넘겨준다
+   */
+  confirmable?: readonly string[];
 }) {
   const router = useRouter();
   const refresh = useCallback(() => router.refresh(), [router]);
@@ -36,7 +41,8 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
   const rejected = docs.filter((d) => d.status === "rejected");
   // 읽은 값을 확인해야 하는 서류는 올리기 단추와 시연 도우미보다 앞에 둔다 — '읽은 값 확인하러 가기'(#review)가
   // 필요한 서류 목록이 아니라 확인할 서류에 바로 닿게 (v3 검토 ux-3)
-  const toCheck = live.filter((d) => d.status === "review" && d.readState === "done");
+  // 고친 금액 때문에 보험사 담당자에게 넘긴 영수증(held)은 본인이 더 확인할 것이 없다 — '확인할 서류'로 세지 않는다 (R3-1)
+  const toCheck = live.filter((d) => d.status === "review" && d.readState === "done" && !d.held);
   const others = live.filter((d) => !toCheck.includes(d));
   const reviewRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -55,7 +61,7 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
 
   const card = (d: DocDetail) => (
     <li key={d.id}>
-      <DocCard doc={d} subjectName={subjectName} canEdit={canDraft} lockedWhy={lockedWhy} onChanged={onChanged} paidReasons={paidReasons} />
+      <DocCard doc={d} subjectName={subjectName} canEdit={canDraft || confirmable.includes(d.id)} lockedWhy={lockedWhy} onChanged={onChanged} paidReasons={paidReasons} />
     </li>
   );
 

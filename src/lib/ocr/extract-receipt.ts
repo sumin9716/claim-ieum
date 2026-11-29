@@ -58,7 +58,7 @@ export async function idField<T extends string | number>(
     if (again && opts.variants && again.confidence >= 60) {
       const minor = opts.minor;
       const v = await variantCheck(ctx, again.cell.ink, again.value, parse, undefined,
-        minor ? (a: T, b: T) => typeof a === "string" && typeof b === "string" && minor(a, b) : undefined);
+        minor ? (a: T, b: T) => typeof a === "string" && typeof b === "string" && minor(a, b) : undefined, !!opts.orgExtra);
       if (v.result === "other" || (opts.blob && blobby(ctx, again.cell.ink, again.value))) again.confidence = Math.min(again.confidence, 55);
     }
     if (again && opts.cross && again.confidence >= 60) {
@@ -97,8 +97,12 @@ export function orgTailOnly(value: string, other: string): boolean {
   return o.startsWith(stem) && !ORG_TAIL_WORD.test(o.slice(stem.length));
 }
 
-/** 기관 이름 칸의 확인: 이름 칸처럼 변형으로 더 읽되, 종별 꼬리 낱말이 깨진 읽기는 다름으로 세지 않는다 */
-export const ORG_CHECK: ConfirmOpts = { variants: true, minor: orgTailOnly };
+/**
+ * 기관 이름 칸의 확인: 이름 칸처럼 변형으로 더 읽되, 종별 꼬리 낱말이 깨진 읽기는 다름으로 세지 않는다.
+ * 기관 이름에만 더 읽는 변형(1.5배 한 쌍, 1.75배 받침 확인)도 읽는다 — 2배 변형이 모두 같게 틀린 받침 하나 오독(가상한빛병원 → 가상한빚병원)을 잡는다
+ * (3차 수정 R3-7, fields.ts ORG_EXTRA_VARIANTS).
+ */
+export const ORG_CHECK: ConfirmOpts = { variants: true, minor: orgTailOnly, orgExtra: true };
 
 /** 기간(시작·종료)을 두 항목으로 */
 export async function periodFields(
