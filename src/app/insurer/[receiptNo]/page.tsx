@@ -55,7 +55,8 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
           ) : (
             <p><strong>담당자 확인 필요(모의)</strong> — 받은 서류를 읽지 못해 지급을 멈춰 두었습니다
               {review ? " (서류 검토 결과에 읽지 못한 서류가 있음)" : ` (접수 뒤 ${STAFF_AFTER_SEC / 60}분이 지나도 서류 검토 결과가 없음)`}.
-              담당자가 원본 서류를 확인하면, 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다. 어림 금액으로는 지급하지 않습니다.</p>
+              {/* 사진 서류만 낸 청구에는 실손24로 받은 서류가 없다 (v3 5차 검토 L5-7) */}
+              담당자가 원본 서류를 확인하면, {c.transmissionNo ? "실손24로 받은 서류의 원본 기록(병원 진료비 내역)" : "병원 진료비 내역(원본 기록)"}으로 금액을 정해 지급합니다. 어림 금액으로는 지급하지 않습니다.</p>
           )}
           <StaffCheckButton receiptNo={c.receiptNo} />
           <p className="muted">시연용 단추입니다. 실제로는 보험사 담당자가 서류 원본을 보고 심사하며, 보통 며칠이 걸릴 수 있습니다(모의 안내).</p>
@@ -72,7 +73,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       <p className="muted">
         시연용 진행: 접수 {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’, {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어갑니다(시간 경과로 흉내).
         실손24로 받은 서류가 있는 건은 서류를 다 읽은 검토 결과가 붙기 전에는 시간이 지나도 ‘심사 중’에 머뭅니다(어림 금액으로 지급하지 않음).
-        서류를 끝내 읽지 못하거나, 검토 결과에 사람이 확인할 것(확인이 필요한 서류·금액을 정하지 못한 진료·청구인이 고친 금액이 카드 결제액과 다름)이 있으면
+        서류를 끝내 읽지 못하거나, 검토 결과에 사람이 확인할 것(확인이 필요한 서류·금액을 정하지 못한 진료·청구인이 고친 금액 — 카드 결제액과 다르거나 견줄 결제 기록이 없음)이 있으면
         ‘담당자 확인 필요(모의)’가 되고, 담당자 확인을 마치면 원본 기록(병원 진료비 내역)으로 금액을 정해 지급합니다.
         실제라면 접수 후 {PAY_BUSINESS_DAYS}영업일인 <strong>{c.payDue ?? payDueDate(c.receivedAt)}</strong>까지, 조사가 필요하면 {PAY_BUSINESS_DAYS_IF_INVESTIGATED}영업일인{" "}
         {payDueDate(c.receivedAt, PAY_BUSINESS_DAYS_IF_INVESTIGATED)}까지 지급합니다(토·일만 쉬는 날로 친 모의 계산).
@@ -186,7 +187,8 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
       ) : (
         <div className="c-cols2">
           <div className="card">
-            <h3>확정 금액 계산 {c.reviewedAt && <span className="muted">· {kst(c.reviewedAt)} 검토</span>}</h3>
+            {/* 지급해도 되는 결과가 아니면 '확정'이라고 하지 않는다 (v3 5차 검토 D5-2) */}
+            <h3>{!c.staff && c.status !== "paid" && c.waitingForReview ? "금액 계산 (확정 전)" : "확정 금액 계산"} {c.reviewedAt && <span className="muted">· {kst(c.reviewedAt)} 검토</span>}</h3>
             <dl className="c-sum">
               {review.lines.map((l, i) => (
                 <FragmentRow key={i} label={l.label} amount={l.amount} />

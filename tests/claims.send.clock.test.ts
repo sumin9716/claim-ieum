@@ -95,8 +95,9 @@ describe("R2-12 청구이음이 남기는 시각은 모두 시연 시계의 날�
     expect(delegation).toBeDefined();
     const family: Ctx = { me: choi, subject: lee, delegation, canDraft: true, canSend: false };
     findGaps(family);
-    // 서류 사진을 올려 확정한 종이 건
-    const c = casesOf(lee.id).find((x) => x.hospitalName === "내당내과의원" && x.date === "2024-03-11")!;
+    // 서류 사진을 올려 확정한 종이 건 — 혼자 보내도 받을 돈이 있는 건으로 (v3 5차 K1: 2024-03-11 건은 같은 날 약국 건 없이
+    // 이 건만 보내면 0원이라 청구서를 만들지 않는다. 이 시험이 보는 것은 날짜뿐이라 건만 바꿨다)
+    const c = casesOf(lee.id).find((x) => x.hospitalName === "내당내과의원" && x.date === "2024-09-09")!;
     await uploadPaper(family, c, ["simple_receipt", "receipt", "detail", "prescription"]);
     const d = draftClaim(family, [c.id]);
     expect(day(d.createdAt)).toBe(DEMO_DAY);

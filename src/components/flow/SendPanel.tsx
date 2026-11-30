@@ -7,7 +7,7 @@ import { api } from "@/components/client";
 import { koDate, won } from "@/lib/format";
 import type { ClaimView, SendResult } from "@/lib/claims";
 import { Box, FlowSteps, NoBreak, ReadMeter } from "./Parts";
-import { koDateTime, rangeText } from "./text";
+import { koDateTime, rangeText, sentHold, sentHoldNote } from "./text";
 
 interface Props {
   claimId: string;
@@ -145,12 +145,16 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     const c = live ?? done.claim;
     const total = c.review.total;
     const settled = !reading(c);
+    // 사람이 확인할 것이 남아 저절로 지급되지 않는 청구 — 고친 금액(보낸 뒤에도 insurerChecks 가 남는다)이거나 담당자·본인 확인을 기다린다.
+    // 이런 청구에 '1분쯤 뒤 지급 완료'라고 하지 않는다. 청구 진행 화면과 같은 말 (R3-1·R3-2, v3 5차 검토 D5-3)
+    const hold = sentHold(c);
     return (
       <div ref={result} tabIndex={-1} className="f-result" aria-live="polite">
         <FlowSteps now={4} />
         <h1>보냈어요</h1>
         <Box kind="good" role="status" title="우체국보험에 접수됐어요.">
-          <p>이제 기다리시면 돼요. 더 하실 일은 없어요.</p>
+          <p>{hold === "confirm" ? "받은 서류에 확인할 곳이 있어요. 청구 내역에서 서류를 확인하면 심사가 이어져요."
+            : hold === "staff" ? "이제 기다리시면 돼요. 보험사 담당자가 확인한 뒤 지급해요(모의)." : "이제 기다리시면 돼요. 더 하실 일은 없어요."}</p>
         </Box>
         <section className="card" aria-label="접수 내용">
           <dl className="f-kv">
@@ -193,10 +197,17 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
           </section>
         )}
 
-        <Box kind="info" icon="📅" title={c.payDue ? `실제라면 ${koDate(c.payDue)}까지 지급돼요` : "접수 후 3영업일 안에 지급돼요"}>
-          <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
-          <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요{total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}.</p>
-        </Box>
+        {hold ? (
+          <Box kind="info" icon="🧑‍💼" title="확인이 끝난 뒤 지급돼요 (모의)">
+            <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
+            <p className="f-sub">{sentHoldNote(hold)}</p>
+          </Box>
+        ) : (
+          <Box kind="info" icon="📅" title={c.payDue ? `실제라면 ${koDate(c.payDue)}까지 지급돼요` : "접수 후 3영업일 안에 지급돼요"}>
+            <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
+            <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요{total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}.</p>
+          </Box>
+        )}
         <div className="f-actions">
           <Link className="btn primary" href={`/claims/${claimId}`}>청구 내역에서 진행 보기</Link>
           <Link className="btn ghost" href="/home">처음 화면으로</Link>

@@ -225,7 +225,8 @@ export interface ClaimReview {
    * 사람이 확인해야 할 것 (v3 3차 검토 R3-1·R3-2). 하나라도 있으면 보험사는 저절로 지급하지 않고 담당자 확인(모의)으로 넘긴다.
    *   doc_review: 확인이 필요한 서류가 있음(본인이 청구이음에서 확인하면 검토 결과가 다시 붙는다)
    *   unconfirmed: 서류로 금액을 정하지 못해 어림으로 남은 진료
-   *   amount_changed: 청구인이 판독한 금액을 고쳤고, 고친 금액이 찾을 때의 낸 돈(카드 결제액 등)과 다름
+   *   amount_changed: 청구인이 판독한 금액을 고쳤고, 고친 금액이 찾을 때의 낸 돈(카드 결제액 등)과 다르거나
+   *     견줄 결제 기록이 없거나 급여·비급여 나눔만 옮겼음 (v3 5차 검토 L5-1)
    * text: 접수 화면에 그대로 보일 한 줄. hospitalName·date: 어느 진료인지 (담당자 확인이 원본 기록을 찾을 때 쓴다)
    */
   holds?: ReviewHold[];
@@ -357,6 +358,11 @@ export interface StaffCheck {
   payable: number;
   lines: { label: string; amount: number }[];
   flags: string[];
+  /**
+   * (선택, v3 5차 검토 L5-8) 청구서의 진료마다 담당자가 정한 금액 — ClaimSubmission.cases 와 같은 순서. 지급에서 뺀 진료는 0.
+   * 청구이음이 지급 뒤의 건별 금액을 지급 전의 어림 대신 이 값으로 보인다. 예전 기록에는 없다
+   */
+  caseAmounts?: number[];
 }
 
 interface ClaimRow {
@@ -428,9 +434,24 @@ function paidWording(review: ClaimReview | null, byStaff = false): ClaimReview |
  * 접수 건 화면의 '서류로 확정한 …' 합계 이름 (R4-2) — InboxRow.review 의 합계 줄과 같은 규칙:
  * 지급 전 '서류로 확정한 지급 예정액', 검토 결과로 지급한 뒤 '서류로 확정한 지급액', 담당자가 정해 지급했으면 지급에 쓰지 않았다고 밝힌다
  */
-export function reviewTotalLabel(row: Pick<InboxRow, "status" | "staff">): string {
+export function reviewTotalLabel(row: Pick<InboxRow, "status" | "staff"> & Pick<Partial<InboxRow>, "waitingForReview">): string {
   if (row.staff) return "서류 검토 결과의 금액 (지급에 쓰지 않음 — 담당자가 원본으로 정한 금액을 지급)";
+  // 지급해도 되는 결과(reviewSettled)가 아니면 그 금액은 확정이 아니다 — 어림의 작은 쪽일 수 있다 (v3 5차 검토 D5-2:
+  // 위 칸은 '담당자 확인 필요'인데 아래 합계는 '서류로 확정한 지급 예정액 21,500원'이라 한 화면 안에서 말이 엇갈렸다)
+  if (row.status !== "paid" && row.waitingForReview) return "서류 검토 결과의 어림 (확정 아님 — 담당자 확인 뒤 지급)";
   return row.status === "paid" ? "서류로 확정한 지급액" : "서류로 확정한 지급 예정액";
+}
+/**
+ * 접수함·상세가 검토 결과의 금액을 무엇이라고 부를지 (D5-2) — 행에 이미 있는 값으로 가른다.
+ *   staff: 담당자가 원본으로 정해 지급함(검토 결과 금액은 지급에 쓰지 않음) / settled: 그 금액으로 지급해도 되는 결과('확정') /
+ *   staff_needed: 담당자 확인 필요 / waiting: 사람이 확인할 것이 남았지만 아직 심사 단계 전(접수 직후) / reading: 아직 읽는 중이거나 읽지 못한 서류가 있음
+ */
+export function reviewAmountKind(row: Pick<InboxRow, "staff" | "staffCheck" | "waitingForReview" | "review">): "staff" | "settled" | "staff_needed" | "waiting" | "reading" | null {
+  if (row.staff) return "staff";
+  if (!row.review) return null;
+  if (!row.waitingForReview) return "settled";
+  if (row.staffCheck === "needed") return "staff_needed";
+  return reviewComplete(row.review) ? "waiting" : "reading";
 }
 
 const clampLimit = (limit: number | undefined) => Math.min(500, Math.max(1, Math.floor(Number(limit)) || 50));
@@ -534,13 +555,20 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
   const results = new Map(estimateCases(ruleCases, [policy]).map((r) => [r.id, r]));
 
   const lines: StaffCheck["lines"] = [];
-  const flags: string[] = ["담당자가 원본 서류로 확인(모의): 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정했어요."];
+  // 실손24 전송이 없는(사진 서류만 낸) 청구에 '실손24로 받은 서류'라고 하면 같은 화면의 '실손24 전송번호 없음'과 어긋난다 (v3 5차 검토 L5-7)
+  const flags: string[] = [t
+    ? "담당자가 원본 서류로 확인(모의): 실손24로 받은 서류의 원본 기록(병원 진료비 내역)으로 금액을 정했어요."
+    : "담당자가 원본 서류로 확인(모의): 병원에 진료비 내역을 확인해 금액을 정했어요."];
   if ([...looked.values()].some(Boolean)) {
-    flags.push("사진으로 낸 진료 가운데 금액을 그대로 믿을 수 없는 진료(고친 금액이 카드 결제액과 다름·어림)는 담당자가 병원에 진료비 내역을 확인해 정했어요(모의).");
+    flags.push(t
+      ? "사진으로 낸 진료 가운데 금액을 그대로 믿을 수 없는 진료(고친 금액·어림)는 담당자가 병원에 진료비 내역을 확인해 정했어요(모의)."
+      // 첫 줄이 이미 '병원에 확인했다'고 했다 — 여기서는 왜 사진 서류의 금액을 쓰지 않았는지만 말한다
+      : "사진으로 낸 서류뿐인 청구예요. 청구서의 금액을 그대로 믿을 수 없는 진료(고친 금액·어림)라, 사진 서류의 금액 대신 병원 기록으로 정했어요(모의).");
   }
   // 검토 결과에 남은 '사람이 확인할 것'을 담당자가 본 것으로 남긴다
   for (const h of review?.holds ?? []) flags.push(`확인한 것: ${h.text}`);
   let payable = 0;
+  const caseAmounts = cases.map(() => 0);
   const used = new Set<number>();
   for (const m of models) {
     const v = m.visit;
@@ -551,7 +579,10 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
     for (const x of tags.get(v.id)!.reasons) flags.push(`${head}: 보상 제외로 본 항목 — ${x.label} ${won(x.amount)}`);
     // 청구서의 건 가운데 이 진료에 해당하는 것 (진료 번호가 있으면 그것으로, 없으면 병원 이름·진료일로)
     const i = cases.findIndex((c, k) => !used.has(k) && (c.visitId ? c.visitId === v.id : c.hospitalName === m.hospital.name && c.date === v.date));
-    if (i >= 0) used.add(i);
+    if (i >= 0) {
+      used.add(i);
+      caseAmounts[i] = r.estimate.amount;
+    }
   }
   // 사진 서류로 낸 진료: 보내기 전에 서류를 읽어 정한 청구서의 금액 (믿을 수 없는 것은 위에서 병원 기록으로 산정했다)
   cases.forEach((c, k) => {
@@ -569,9 +600,10 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
     }
     lines.push({ label: `${head} — 사진 서류로 낸 진료 (보내기 전에 읽어 정한 금액)`, amount: c.estimate });
     payable += c.estimate;
+    caseAmounts[k] = c.estimate;
   });
   lines.push({ label: PAID_TOTAL_LABEL, amount: payable });
   flags.push("연간 한도 누계는 이 청구 안의 진료만 보고 셌어요(모의 규칙).");
   flags.push("모의 산식으로 계산한 금액이에요. 실제 지급액은 약관과 심사 결과에 따라 달라질 수 있어요.");
-  return { payable, lines, flags };
+  return { payable, lines, flags, caseAmounts };
 }

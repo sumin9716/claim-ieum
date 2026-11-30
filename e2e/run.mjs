@@ -8,7 +8,8 @@
  *
  * 환경변수 (모두 선택)
  *   E2E_WEBPACK=1     next dev 에 --webpack 을 붙인다 (node_modules 가 심볼릭 링크인 작업 폴더에서는 Turbopack 이 실패한다)
- *   E2E_SERVER=start  개발 서버 대신 빌드된 서버(next start)를 쓴다 — 먼저 같은 E2E_DIST_DIR 로 next build 를 해 둔다
+ *   E2E_SERVER=start  개발 서버 대신 빌드된 서버(next start)를 쓴다 — 먼저 `NEXT_DIST_DIR=.next-e2e npx next build` 로 같은 폴더에
+ *                     빌드해 둔다 (빌드는 NEXT_DIST_DIR 만 읽는다. E2E_DIST_DIR 를 바꿨다면 NEXT_DIST_DIR 에도 그 값을 준다)
  *   E2E_PORT          포트 (기본 3217)
  *   E2E_DIST_DIR      산출물 폴더 (기본 .next-e2e — 개발 중인 .next 와 겹치지 않게)
  *   E2E_DB_PATH       시험용 DB 파일 (기본: 임시 폴더에 새로 만들고 끝나면 지운다)

@@ -80,8 +80,18 @@ export default async function SendPage({ params, searchParams }: { params: Promi
     `${where}의 보험금을 청구해요.`,
     `예상 보험금은 ${sum}${ieyo(sum)}. 심사 결과에 따라 달라질 수 있어요.`,
     `보험금은 ${subject.name} 님 본인 이름의 계좌로 들어와요.`,
-    isOwner ? "맞으면 아래 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
+    // 보낼 수 없는 청구서(K1)에 '보내기 단추를 눌러 주세요'라고 읽어 주지 않는다
+    claim.sendBlock ? `이 청구서는 지금 보낼 수 없어요. ${claim.sendBlock}`
+      : isOwner ? "맞으면 아래 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
   ].join(" ");
+
+  // 담긴 건이 모두 '짝 건 없이 이 건만 보내면 공제를 따로 빼서 0원'인 청구서는 보낼 수 없다 (v3 5차 K1 — 본체 sendClaim 도 같은 글로 409).
+  // 보내기 단추 대신 그 금액과 까닭, 할 일(지우고 짝 건과 함께 담기)을 보여 준다. 글은 본체가 준 그대로
+  const blockBox = claim.sendBlock && (
+    <Box kind="bad" icon="✋" role="alert" title="이 청구서는 지금 보낼 수 없어요">
+      <p>{claim.sendBlock}</p>
+    </Box>
+  );
 
   // 같은 날 공제를 나누는 짝 건 (R3-3): 저절로 함께 넣었으면 알리고 뺄 수 있게, 빠져 있으면 경고
   const nameOfCase = (id: string) => claim!.cases.find((c) => c.id === id)?.hospitalName ?? views.get(id)?.hospitalName ?? "같은 날 다른";
@@ -193,7 +203,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       <>
         <FlowSteps now={3} />
         <div className="f-head">
-          <h1>{subject.name} 님의 보내기를 기다리고 있어요</h1>
+          <h1>{claim.sendBlock ? `${subject.name} 님의 청구서 — 지금은 보낼 수 없어요` : `${subject.name} 님의 보내기를 기다리고 있어요`}</h1>
           <Speak text={speakText} label="소리로 듣기" />
         </div>
         {sp.made === "1" && (
@@ -206,8 +216,10 @@ export default async function SendPage({ params, searchParams }: { params: Promi
             <p>{claim.lastError}</p>
           </Box>
         )}
+        {blockBox}
 
-        <section className="card" aria-label={`${subject.name} 님이 하실 일`}>
+        {/* 보낼 수 없는 청구서에는 '보내기를 눌러요' 안내를 보이지 않는다 (K1) */}
+        {!claim.sendBlock && <section className="card" aria-label={`${subject.name} 님이 하실 일`}>
           <p className="f-strong">{subject.name} 님이 본인 휴대전화에서 하실 일</p>
           <ol className="f-how">
             <li><span className="pic" aria-hidden>{claim.draftedByOther ? "🔔" : "📋"}</span><span className="n">1</span><br />{claim.draftedByOther ? "알림을 눌러요" : "‘청구 내역’을 눌러요"}</li>
@@ -220,11 +232,11 @@ export default async function SendPage({ params, searchParams }: { params: Promi
               ? `“청구이음 맨 위 종 모양을 누르고, ${mine ? "제가" : `${claim.draftedByName} 님이`} 준비한 청구서를 열어서, 초록색 ‘보내기’ 단추를 눌러 주세요.”`
               : "“청구이음 맨 아래 ‘청구 내역’을 누르고, ‘확인하고 보내기’를 누른 다음, 초록색 ‘보내기’ 단추를 눌러 주세요.”"}
           </p>
-        </section>
+        </section>}
 
         <Box kind="plain" icon="🔒" title={`마지막 보내기는 ${subject.name} 님 본인만 할 수 있어요`}>
           <p>가족은 청구서를 준비해 두는 데까지 할 수 있어요. 그래서 이 화면에는 ‘보내기’ 단추가 없어요.</p>
-          <p><strong>지금 상태:</strong> 보내기를 기다리는 중 · {koDateTime(claim.createdAt)}에 {claim.draftedByName} 님이 준비</p>
+          <p><strong>지금 상태:</strong> {claim.sendBlock ? "보낼 수 없음 (위의 안내)" : "보내기를 기다리는 중"} · {koDateTime(claim.createdAt)}에 {claim.draftedByName} 님이 준비</p>
         </Box>
 
         {summary}
@@ -243,6 +255,31 @@ export default async function SendPage({ params, searchParams }: { params: Promi
         </div>
         {!mine && <p className="f-sub">이 청구서는 {claim.draftedByName} 님이 준비했어요. 지우기는 준비한 사람과 {subject.name} 님 본인만 할 수 있어요.</p>}
         {!ctx.canDraft && <p className="f-sub">‘보기만’ 허락받은 상태라 청구서를 고치거나 지울 수 없어요.</p>}
+      </>
+    );
+  }
+
+  // ───────────────────────── 본인 — 보낼 수 없는 청구서 (K1) ─────────────────────────
+  if (claim.sendBlock) {
+    return (
+      <>
+        <FlowSteps now={3} />
+        <div className="f-head">
+          <h1>이 청구서는 보낼 수 없어요</h1>
+          <Speak text={speakText} label="소리로 듣기" />
+        </div>
+        {blockBox}
+        <div className="f-actions">
+          <ActionButton
+            path={`/api/claims/${claim.id}`} method="DELETE" goto="/claim" className="btn primary"
+            confirmText="이 청구서를 지울까요? 담았던 진료는 ‘받을 돈’으로 돌아가요." busyText="지우고 있어요…"
+          >
+            이 청구서 지우고 다시 준비하기
+          </ActionButton>
+          <Link className="btn ghost" href="/claims">청구 내역 보기</Link>
+        </div>
+        <p className="f-sub">지워도 진료는 ‘받을 돈’에 그대로 남아요.{claim.draftedByOther ? ` 지우면 ${claim.draftedByName} 님께 알림이 가요.` : ""}</p>
+        {summary}
       </>
     );
   }

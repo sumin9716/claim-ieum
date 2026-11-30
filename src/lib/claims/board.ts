@@ -136,24 +136,44 @@ export const ocrMoneyOf = (p: StoredParsed | null): OcrMoney | null => ((p as (S
  * 까닭 고르기 하나로 부풀린 금액이 통과하던 길(1차 access-1 우회)을 막는다. 대신 이 기록을 남기고 서류는 '확인 필요'에 두되,
  * 본인 확인은 끝난 것으로 보아(isHeld) 청구서에 담아 보낼 수 있게 한다. 보험사는 이 청구를 자동 지급하지 않고 담당자 확인으로 보낸다.
  * receipt: 고친 영수증 금액 · found: 찾을 때의 낸 돈 · ocrReceipt: 판독한 그대로의 금액(세 칸 중 읽지 못한 칸이 있으면 null)
+ *
+ * (v3 5차 검토 L5-1) 고친 금액을 견줄 독립된 값이 없는 두 경우도 같은 길로 보낸다 — 전에는 그대로 확정돼 자동 지급됐다:
+ *  - no_record: 견줄 결제 기록이 없는 건(/upload 로 만든 현금 건 — 찾을 때의 낸 돈이 없다)의 금액을 고쳤다. found 는 null
+ *  - split_moved: 합계는 서류에서 읽은 것·찾을 때의 낸 돈과 같은데 급여·비급여 나눔만 다르게 고쳤다 (비급여를 급여로 옮기면 보험금이 늘어난다)
+ * 이 둘은 까닭을 고르는 길이 아니라서 reason 이 null 이다. kind 가 없는 예전 기록은 mismatch 로 읽는다(holdKindOf)
  */
+export type AmountHoldKind = "mismatch" | "no_record" | "split_moved";
 export interface AmountHoldRecord {
-  reason: Exclude<PaidMismatchReason, "unsure">;
+  reason: Exclude<PaidMismatchReason, "unsure"> | null;
   receipt: number;
-  found: number;
+  found: number | null;
   ocrReceipt: number | null;
   by: string;
   at: string;
+  kind?: AmountHoldKind;
 }
 export const amountHoldOf = (p: StoredParsed | null): AmountHoldRecord | null =>
   ((p as (StoredParsed & { amountHold?: AmountHoldRecord }) | null)?.amountHold ?? null);
+export const holdKindOf = (h: Pick<AmountHoldRecord, "kind">): AmountHoldKind => h.kind ?? "mismatch";
 /** 담당자 확인으로 넘기는 영수증의 사유 글의 머리 (이 글만 남은 '확인 필요' 영수증이 isHeld 다) */
 export const AMOUNT_HOLD = "고친 금액";
 /** 찾을 때의 낸 돈을 부르는 짧은 말 (카드 결제액 / 실손24 진료내역의 낸 돈) */
 export const foundShort = (c: Pick<CaseRow, "cardPaymentId">) => (c.cardPaymentId ? "카드 결제액" : "실손24 진료내역의 낸 돈");
-export const amountHoldText = (c: Pick<CaseRow, "cardPaymentId">, h: Pick<AmountHoldRecord, "receipt" | "found" | "ocrReceipt">) =>
-  `${AMOUNT_HOLD}(${won(h.receipt)})이 ${josa(`${foundShort(c)}(${won(h.found)})`, "과/와")} 달라요 — 보험사 담당자가 확인해요(모의). `
-  + `이대로 청구서에 담아 보낼 수 있지만 저절로 지급되지 않아요${h.ocrReceipt !== null ? `. 서류에서 읽은 금액은 ${won(h.ocrReceipt)}이에요` : ""}`;
+/** 왜 담당자에게 넘기는지의 짧은 말 — 글은 언제나 '고친 금액'으로 시작한다(isHeld 가 이 머리로 알아본다) */
+export const holdWhy = (c: Pick<CaseRow, "cardPaymentId"> | null, h: Pick<AmountHoldRecord, "kind">): string => {
+  const kind = holdKindOf(h);
+  if (kind === "no_record") return `${AMOUNT_HOLD}을 견줄 결제 기록이 없어요`;
+  if (kind === "split_moved") return `${AMOUNT_HOLD}의 급여·비급여 나눔이 서류에서 읽은 것과 달라요`;
+  return `${AMOUNT_HOLD}이 ${josa(c ? foundShort(c) : "찾을 때의 낸 돈", "과/와")} 달라요`;
+};
+const HOLD_TAIL = "보험사 담당자가 확인해요(모의). 이대로 청구서에 담아 보낼 수 있지만 저절로 지급되지 않아요";
+export const amountHoldText = (c: Pick<CaseRow, "cardPaymentId"> | null, h: Pick<AmountHoldRecord, "receipt" | "found" | "ocrReceipt" | "kind">) => {
+  const kind = holdKindOf(h);
+  const read = h.ocrReceipt !== null ? `. 서류에서 읽은 금액은 ${won(h.ocrReceipt)}이에요` : "";
+  if (kind === "no_record") return `${AMOUNT_HOLD}(${won(h.receipt)})을 견줄 결제 기록이 없어요 — ${HOLD_TAIL}${read}`;
+  if (kind === "split_moved") return `${AMOUNT_HOLD}의 급여·비급여 나눔이 서류에서 읽은 것과 달라요 — ${HOLD_TAIL}. 합계(${won(h.receipt)})는 같아요`;
+  return `${AMOUNT_HOLD}(${won(h.receipt)})이 ${josa(`${c ? foundShort(c) : "찾을 때의 낸 돈"}(${won(h.found ?? 0)})`, "과/와")} 달라요 — ${HOLD_TAIL}${read}`;
+};
 
 /**
  * 본인 확인은 끝났고 남은 것은 보험사 담당자 확인뿐인 영수증인가 (R3-1): '확인 필요'이지만 사유가 고친 금액 표시 하나뿐이고,
@@ -164,9 +184,11 @@ export function isHeld(d: Pick<DocRow, "status" | "docType" | "parsed" | "issues
   const h = amountHoldOf(d.parsed);
   return !!h && receiptPaid(d.parsed) === h.receipt && d.issues.length > 0 && d.issues.every((x) => x.startsWith(AMOUNT_HOLD));
 }
-/** 담당자 확인으로 넘기는 영수증(isHeld)이 붙은 건 — 그 건의 금액은 확정이 아니다 (R4-6) */
-export const heldCases = (docs: readonly DocRow[]): Set<string> =>
-  new Set(docs.filter((d) => d.caseId && isLive(d) && isHeld(d)).map((d) => d.caseId!));
+/** 담당자 확인으로 넘기는 영수증(isHeld)이 붙은 건과 그 기록 — 그 건의 금액은 확정이 아니다 (R4-6) */
+export const heldCases = (docs: readonly DocRow[]): Map<string, AmountHoldRecord> =>
+  new Map(docs.filter((d) => d.caseId && isLive(d) && isHeld(d)).map((d) => [d.caseId!, amountHoldOf(d.parsed)!]));
+/** estimateAll 에 넘기는 '담당자 확인으로 넘긴 건' — 기록까지 주면 견줄 결제 기록이 없는 건을 서류에서 읽은 금액으로 어림한다 (L5-1) */
+export type HeldCases = ReadonlySet<string> | ReadonlyMap<string, AmountHoldRecord>;
 /** 청구서에 담을 수 있는(통과했거나 담당자 확인으로 넘기는) 서류 */
 export const usableDoc = (d: Pick<DocRow, "status" | "docType" | "parsed" | "issues">) => d.status === "ok" || isHeld(d);
 
@@ -362,6 +384,18 @@ export interface CaseEst {
   reason: "own_docs" | "group_partner" | "held" | null;
   /** reason 이 group_partner 일 때 그 묶음 상대 건 id (아직 확정되지 않은 건). 그 밖에는 빈 배열 */
   partnerIds: string[];
+  /**
+   * (v3 5차 K1) 이 건과 공제를 함께 나누는 같은 날 짝 건 가운데
+   *  - togetherIds: 이 계산에 함께 넣은 건 — 같은 청구서에 담겼거나, 둘 다 아직 보내지 않아 한 청구서로 함께 보낼 수 있는 건
+   *  - apartIds: 이 계산에 넣지 않은 건 — 이 건이 담긴 청구서 밖에 있거나, 이미 따로 보낸 건. 이 건의 공제는 따로 뺐다
+   */
+  togetherIds: string[];
+  apartIds: string[];
+  /**
+   * (K1) 아직 청구서에 없고 함께 계산한 짝(togetherIds)이 있는 건: 짝 없이 **이 건만** 한 청구서로 보낼 때의 금액 범위.
+   * high 가 0 이면 이 건만으로는 받을 돈이 없다(청구서를 만들 수 없다 — draftClaim 409). 그 밖의 건은 null
+   */
+  alone: { low: number; high: number } | null;
 }
 
 const ZERO_TEXT: Record<SkipReason, string> = {
@@ -375,6 +409,8 @@ const ZERO_TEXT: Record<SkipReason, string> = {
   pharmacy_not_covered: "이 보험은 약국에서 낸 약값을 보장하지 않아요.",
 };
 export const zeroText = (reason: SkipReason) => ZERO_TEXT[reason];
+/** 0원 사유의 글 전부 — 검토 결과의 줄에서 0원 사유를 알아볼 때 쓴다 */
+export const ZERO_TEXTS: readonly string[] = Object.values(ZERO_TEXT);
 
 const zeroEstimate = (paid: number, reason: SkipReason): Estimate => ({
   amount: 0, low: 0, high: 0, exact: true,
@@ -412,6 +448,19 @@ function historyUsage(cases: readonly CaseRow[], policies: readonly Policy[], hi
 const NOTE_OTHER_CHANNEL = "다른 경로로 이미 청구한 진료는 통원 횟수와 입원 지급액만 셌어요. "
   + "그 진료에 든 특약 항목(도수치료·비급여 주사·MRI)의 연간 한도 사용분은 알 수 없어 빼지 않았어요. 실제 지급액은 더 적을 수 있어요.";
 
+/** 따로 보내면 공제를 따로 뺀다는 말 — 지어낸 규칙이라 '모의 규칙·약관 확인 필요'를 단다 (R3-3, K1) */
+export const SEPARATE_RULE = "모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요";
+export const SEPARATE_TEXT = `따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(${SEPARATE_RULE}).`;
+const namesOf = (list: readonly CaseRow[]) => [...new Set(list.map((m) => m.hospitalName))].join("·");
+/** 아직 보내지 않은 건의 금액이 '짝 건과 한 청구서로 함께 보낼 때'의 금액임을 알리는 말 (K1) */
+export const ALONE_ZERO_TEXT = `이 건만 보내면 공제를 따로 빼서 0원이에요(${SEPARATE_RULE}).`;
+export const togetherNote = (mates: readonly CaseRow[], aloneZero = false) =>
+  `같은 날 ${namesOf(mates)} 건과 한 청구서로 함께 보낼 때의 금액이에요. ${aloneZero ? ALONE_ZERO_TEXT : SEPARATE_TEXT}`;
+/** 짝 건을 함께 계산하지 않았음을 알리는 말 (K1). inClaim: 이 건이 청구서에 담겨 있다(짝은 그 청구서에 없다) / 아니면 짝을 이미 따로 보냈다 */
+export const apartNote = (mates: readonly CaseRow[], inClaim: boolean) =>
+  `같은 날 ${namesOf(mates)} 건과 공제를 함께 나누는데 ${inClaim ? "이 청구서에 함께 담지 않아" : "그 건을 이미 따로 청구해"}, `
+  + `이 건에서 공제를 따로 뺐어요(${SEPARATE_RULE}).`;
+
 /**
  * 건마다의 예상 보험금.
  *  - 서류로 금액이 확정된 건(confirmed): rules.estimateCases 로 날짜순으로 연간 한도를 쌓아 가며 계산한다.
@@ -419,24 +468,90 @@ const NOTE_OTHER_CHANNEL = "다른 경로로 이미 청구한 진료는 통원 �
  *    다만 같은 묶음에 공제를 함께 나누는 건(같은 날의 다른 외래, 4세대·노후실손의 외래 + 약국)이 아직 확정되지 않았으면
  *    그 건은 묶음과 함께 어림으로 낸다 — 확정된 건만 따로 계산하면 공제를 혼자 다 떠안아 '받을 돈 없음'으로 잘못 나올 수 있다.
  *  - 아직 낸 돈만 아는 건: 같은 묶음의 건들과 함께 rules.roughEstimateGroup 으로 범위를 낸다.
+ *
+ * 누구와 함께 계산하나 (v3 5차 K1 · L5-2 — 보험사가 계산하는 방식과 같게, 모의 규칙):
+ *  - 청구서에 담긴 건(작성 중이든 보냈든)은 **그 청구서에 담긴 건끼리만** 묶는다. 짝 건이 청구서 밖에 있으면 공제를 따로 뺀다.
+ *    전에는 청구서의 예상액이 묶음 전체 기준(1,150~1,320원)인데 보험사는 그 청구서만으로 계산해 0원을 지급했고,
+ *    확정된 건은 청구서와 상관없이 묶여, 따로 보낸 두 건의 지급액이 보내는 순서에 따라 달랐다(8,870원 / 11,130원).
+ *  - 아직 청구서에 없는 건은 함께 보낼 수 있는 건끼리 묶는다: 청구서에 없는 건 + '작성 중'인 청구서에 담긴 짝
+ *    (그 청구서를 고쳐 함께 보낼 수 있다). 이미 보낸 짝과는 묶지 않는다. 이때의 금액은 '함께 보낼 때'의 금액이다(togetherIds).
  */
 export function estimateAll(
-  cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[] = [], held: ReadonlySet<string> = new Set(),
+  cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[] = [], held: HeldCases = new Set<string>(),
 ): Map<string, CaseEst> {
+  const inDraft = (m: CaseRow) => m.stage === "drafted" && !!m.claimId;
+  // 짝이 있는 건을 저마다 혼자 보낸다고 치고 한 번 더 계산한다 — '이 건만 보내면 얼마'를 건 화면과 청구서 경고가 말할 수 있게 (K1)
+  const mated = cases.filter((c) => !c.claimId && !!c.groupKey && !isDead(c) && c.stage !== "claimed"
+    && cases.some((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && (!m.claimId || inDraft(m)) && sharesDeductible(c, m, policies)));
+  const alone = new Map<string, { low: number; high: number }>();
+  if (mated.length) {
+    const ids = new Set(mated.map((c) => c.id));
+    const solo = estimateScoped(cases.map((c) => (ids.has(c.id) ? { ...c, claimId: `(alone:${c.id})` } : c)), policies, history, held);
+    for (const c of mated) {
+      const e = solo.get(c.id)!.estimate;
+      alone.set(c.id, { low: e.low, high: e.high });
+    }
+  }
+  const out = estimateScoped(cases, policies, history, held, alone);
+  // 아직 청구서에 없는 건인데 짝이 '작성 중'인 청구서에 담겨 있다 → 그 짝을 청구서에서 꺼낸 셈 치고 함께 계산한다
+  const lift = new Set<string>();
+  for (const c of cases) {
+    if (c.claimId || !c.groupKey || isDead(c) || lift.has(c.groupKey)) continue;
+    if (cases.some((m) => m.groupKey === c.groupKey && inDraft(m) && sharesDeductible(c, m, policies))) lift.add(c.groupKey);
+  }
+  if (lift.size) {
+    const whatIf = estimateScoped(cases.map((m) => (inDraft(m) && lift.has(m.groupKey) ? { ...m, claimId: null } : m)), policies, history, held, alone);
+    for (const c of cases) if (!c.claimId && lift.has(c.groupKey) && !isDead(c)) out.set(c.id, whatIf.get(c.id)!);
+  }
+  return out;
+}
+
+/**
+ * ids 의 건을 한 청구서(claimId)에 담았다고 치고 계산한 예상 보험금 — 청구서를 만들기 전·고칠 때 '그 청구서만으로' 계산한 금액을 본다 (K1).
+ * 다른 건의 금액은 쓰지 않는다(ids 의 건만 읽는다)
+ */
+export function estimateIfClaimed(b: Pick<Board, "cases" | "policies" | "history" | "docs">, ids: ReadonlySet<string>, claimId: string): Map<string, CaseEst> {
+  return estimateScoped(
+    b.cases.map((c) => (ids.has(c.id) ? { ...c, claimId, stage: c.stage === "claimed" ? c.stage : "drafted" as const } : c)),
+    b.policies, b.history, heldCases(b.docs),
+  );
+}
+
+function estimateScoped(
+  cases: readonly CaseRow[], policies: readonly Policy[], history: readonly ClaimHistoryRow[], held: HeldCases,
+  /** 건마다 '이 건만 보낼 때'의 금액 (estimateAll 이 먼저 계산해 넘긴다). 없으면 덧말에 넣지 않는다 */
+  alone: ReadonlyMap<string, { low: number; high: number }> = new Map(),
+): Map<string, CaseEst> {
+  const holdOf = (id: string) => (held instanceof Map ? (held as ReadonlyMap<string, AmountHoldRecord>).get(id) ?? null : null);
   const out = new Map<string, CaseEst>();
   /** 금액이 서류로 정해진 건 — 담당자 확인으로 넘기는 영수증(held)의 건은 고친 금액이라 정해지지 않았다 (R4-6) */
   const settled = (m: CaseRow) => m.confirmed && !held.has(m.id);
   const groupOf = (c: CaseRow) => c.groupKey || c.id;
+  /** 함께 계산하는 범위: 청구서에 담긴 건은 그 청구서, 아니면 '아직 청구서에 없는 건' */
+  const scopeOf = (c: CaseRow) => c.claimId ?? "";
   const shares = (a: CaseRow, b: CaseRow) => sharesDeductible(a, b, policies);
-  // 함께 청구될 수 있는 건끼리만 본다: 둘 다 아직 청구서에 없거나 같은 청구서에 담긴 건. 이미 따로 보낸 건은 그 청구대로 계산한다
-  /** 공제를 함께 나누는데 아직 확정되지 않은 묶음 상대 건 */
-  const partnersOf = (c: CaseRow) => (!c.groupKey ? [] : cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && !settled(m)
-    && (m.claimId ?? null) === (c.claimId ?? null) && shares(c, m)));
+  /** 공제를 함께 나누는 같은 날 짝 건 (끝난 건 빼고) */
+  const matesOf = (c: CaseRow) => (!c.groupKey ? [] : cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m) && shares(c, m)));
+  const together = (c: CaseRow) => matesOf(c).filter((m) => scopeOf(m) === scopeOf(c));
+  const apart = (c: CaseRow) => matesOf(c).filter((m) => scopeOf(m) !== scopeOf(c));
+  /** 함께 계산하는 짝 가운데 아직 확정되지 않은 건 */
+  const partnersOf = (c: CaseRow) => together(c).filter((m) => !settled(m));
   const waiting = (c: CaseRow) => partnersOf(c).length > 0;
+  /** 짝 건에 대한 덧말: 아직 보내지 않은 건은 '함께 보낼 때'의 금액임을, 짝을 함께 계산하지 않았으면 공제를 따로 뺐음을 말한다 */
+  /** 아직 청구서에 없고 함께 계산한 짝이 있는 건의 '이 건만 보낼 때' 금액 */
+  const aloneOf = (c: CaseRow) => (!c.claimId && c.stage !== "claimed" && together(c).length ? alone.get(c.id) ?? null : null);
+  const mateNotes = (c: CaseRow): string[] => {
+    const tg = together(c), ap = apart(c);
+    return [
+      ...(tg.length && c.stage !== "claimed" && !c.claimId ? [togetherNote(tg, (aloneOf(c)?.high ?? 1) <= 0)] : []),
+      ...(ap.length ? [apartNote(ap, !!c.claimId)] : []),
+    ];
+  };
   const exact = cases.filter((c) => settled(c) && !isDead(c) && !waiting(c));
   const ruleCases = exact.flatMap((c) => {
     const r = ruleCaseOf(c, c.rxNo);
-    return r ? [r] : [];
+    // 묶음은 같은 범위(청구서) 안에서만 — 따로 보낸 짝과는 공제를 함께 나누지 않는다. 연간 한도 누계는 한 번에 넣어 그대로 쌓인다
+    return r ? [{ ...r, groupKey: r.groupKey ? `${r.groupKey}|${scopeOf(c)}` : r.groupKey }] : [];
   });
   const initial = historyUsage(cases, policies, history);
   const byId = new Map(cases.map((c) => [c.id, c]));
@@ -447,27 +562,33 @@ export function estimateAll(
     if (c && policy && initial[usageKey(policy, c.date)] && c.manual + c.injection + c.mri > 0) {
       estimate = { ...estimate, notes: [...estimate.notes, NOTE_OTHER_CHANNEL] };
     }
-    out.set(r.id, { estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, noncoveredPayMax: r.noncoveredPay, policyId: r.policyId, reason: null, partnerIds: [] });
+    const extra = c ? mateNotes(c) : [];
+    if (extra.length) estimate = { ...estimate, notes: [...estimate.notes, ...extra] };
+    out.set(r.id, {
+      estimate, zeroReason: r.skipReason, noncoveredPay: r.noncoveredPay, noncoveredPayMax: r.noncoveredPay, policyId: r.policyId, reason: null, partnerIds: [],
+      togetherIds: c ? together(c).map((m) => m.id) : [], apartIds: c ? apart(c).map((m) => m.id) : [], alone: c ? aloneOf(c) : null,
+    });
   }
 
+  const none = { togetherIds: [] as string[], apartIds: [] as string[], alone: null };
   const roughByGroup = new Map<string, Map<string, RoughEstimate>>();
   for (const c of cases) {
     if (out.has(c.id)) continue;
     if (isDead(c)) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [] });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, c.skipReason!), zeroReason: c.skipReason, noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [], ...none });
       continue;
     }
     const policy = policyOn(policies, c.date);
     if (!policy) {
-      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [] });
+      out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [], ...none });
       continue;
     }
-    const key = `${policy.id}|${groupOf(c)}`;
+    const key = `${policy.id}|${groupOf(c)}|${scopeOf(c)}`;
     let group = roughByGroup.get(key);
     if (!group) {
-      // 묶음의 건을 모두 넣어야 4세대·노후실손의 '외래+약국 합산 공제'가 반영된다
-      const members = cases.filter((m) => groupOf(m) === groupOf(c) && !isDead(m));
-      const rough = roughEstimateGroup(members.map((m) => roughInputOf(m, held.has(m.id))), policy);
+      // 묶음의 건을 모두 넣어야 4세대·노후실손의 '외래+약국 합산 공제'가 반영된다 — 같은 범위(청구서)의 건만
+      const members = cases.filter((m) => groupOf(m) === groupOf(c) && !isDead(m) && scopeOf(m) === scopeOf(c));
+      const rough = roughEstimateGroup(members.map((m) => roughInputOf(m, held.has(m.id), holdOf(m.id))), policy);
       group = new Map(rough.cases.map((x) => [x.id, x.estimate]));
       roughByGroup.set(key, group);
     }
@@ -475,21 +596,23 @@ export function estimateAll(
     // 어림인 이유: 이 건의 서류를 다 확인했는데 어림이면, 공제를 함께 나누는 묶음 상대 건이 아직이기 때문이다 (R2-13)
     const partners = settled(c) ? partnersOf(c) : [];
     const reason = held.has(c.id) ? "held" as const : partners.length ? "group_partner" as const : "own_docs" as const;
+    const extra = mateNotes(c);
     const estimate: RoughEstimate = reason === "group_partner"
       ? {
         ...est, roughReason: reason,
         waitingFor: partners.map((m) => ({ caseId: m.id, hospitalName: m.hospitalName, date: m.date })),
         // '서류를 읽기 전이라 …' 대신 무엇을 기다리는지 말한다
-        notes: [partnerNote(c, partners), ...est.notes.filter((x) => !BEFORE_READ.test(x))],
+        notes: [partnerNote(c, partners), ...extra, ...est.notes.filter((x) => !BEFORE_READ.test(x))],
       }
       : reason === "held"
         // '서류를 읽기 전이라 …' 대신 왜 어림인지 말한다
-        ? { ...est, roughReason: reason, notes: [HELD_NOTE, ...est.notes.filter((x) => !BEFORE_READ.test(x))] }
-        : { ...est, roughReason: reason };
+        ? { ...est, roughReason: reason, notes: [c.foundPaid != null ? HELD_NOTE : HELD_NOTE_NO_RECORD, ...extra, ...est.notes.filter((x) => !BEFORE_READ.test(x))] }
+        : { ...est, roughReason: reason, notes: [...est.notes, ...extra] };
     // 급여·비급여 구분을 모르니 비급여 보험금은 0 부터 '받을 수 있는 큰 쪽'까지다 (범위의 큰 쪽은 어느 구성보다도 크다)
     out.set(c.id, {
       estimate, zeroReason: est.skipReason, noncoveredPay: 0, noncoveredPayMax: Math.max(0, est.high), policyId: policy.id,
       reason, partnerIds: partners.map((m) => m.id),
+      togetherIds: together(c).map((m) => m.id), apartIds: apart(c).map((m) => m.id), alone: aloneOf(c),
     });
   }
   return out;
@@ -499,6 +622,11 @@ export function estimateAll(
 const BEFORE_READ = /읽기 전이라/;
 /** 고친 금액 때문에 담당자 확인으로 넘기는 건의 첫 문구 (R4-6) */
 const HELD_NOTE = "고친 영수증 금액은 보험사 담당자가 병원 기록으로 확인해 정해요(모의). 그 전까지는 찾을 때의 낸 돈으로 어림한 금액이에요.";
+/** 견줄 결제 기록이 없는 건(찾을 때의 낸 돈이 없음 — L5-1): 서류에서 읽은 금액으로 어림한다 */
+const HELD_NOTE_NO_RECORD = "고친 영수증 금액은 보험사 담당자가 병원 기록으로 확인해 정해요(모의). 그 전까지는 서류에서 읽은 금액으로 어림한 금액이에요.";
+
+/** 담당자가 원본으로 정해 지급한 청구의 건에 붙는 말 — 지급 전의 어림 문구(HELD_NOTE·짝 건 안내) 대신 (v3 5차 검토 L5-8) */
+export const STAFF_PAID_NOTE = "보험사 담당자가 병원 기록으로 금액을 정해 지급했어요(모의).";
 
 /** 묶음 상대 건 때문에 어림일 때의 첫 문구: '같은 날 내당약국 건의 서류를 읽으면 금액이 정해져요 (공제를 함께 나눠요).' */
 function partnerNote(c: CaseRow, partners: readonly CaseRow[]): string {
@@ -512,12 +640,13 @@ function partnerNote(c: CaseRow, partners: readonly CaseRow[]): string {
  *  - source: 실손24 조회로 찾았거나(병원이 진료 종류를 알려 줌) 실손24 경로면 "s24", 카드 결제만이면 "card"
  *  - split: 영수증을 읽어 급여(본인부담금 + 전액본인부담)·비급여 금액을 알면 넣는다
  */
-function roughInputOf(m: CaseRow, held = false): RoughInput & { id: string } {
+function roughInputOf(m: CaseRow, held = false, hold: AmountHoldRecord | null = null): RoughInput & { id: string } {
   const fromS24 = m.route === "s24" || m.foundBy.split(",").map((s) => s.trim()).includes("s24");
-  // 담당자 확인으로 넘기는 건(R4-6): 영수증의 금액·급여/비급여 나눔은 사람이 고친 값이라 쓰지 않고, 찾을 때의 낸 돈으로만 어림한다
+  // 담당자 확인으로 넘기는 건(R4-6): 영수증의 금액·급여/비급여 나눔은 사람이 고친 값이라 쓰지 않고, 찾을 때의 낸 돈으로만 어림한다.
+  // 찾을 때의 낸 돈이 없는 건(/upload 로 만든 건 — L5-1)은 고친 금액 대신 서류에서 읽은 금액으로 어림한다 (그것도 없으면 고친 금액뿐이다)
   const known = !held && m.coveredSelf != null && m.fullSelf != null && m.noncovered != null;
   return {
-    id: m.id, paid: held ? m.foundPaid ?? m.paid : m.paid, kind: m.kind, hospitalType: m.hospitalType, source: fromS24 ? "s24" : "card",
+    id: m.id, paid: held ? m.foundPaid ?? hold?.ocrReceipt ?? m.paid : m.paid, kind: m.kind, hospitalType: m.hospitalType, source: fromS24 ? "s24" : "card",
     split: known ? { covered: m.coveredSelf! + m.fullSelf!, noncovered: m.noncovered! } : null,
   };
 }
@@ -595,6 +724,8 @@ export interface Board {
   cases: CaseRow[];
   docs: DocRow[];
   claims: ClaimRow[];
+  /** 다른 경로로 청구한 이력 (연간 한도 누계의 처음 값 — estimateIfClaimed 가 다시 쓴다) */
+  history: ClaimHistoryRow[];
   est: Map<string, CaseEst>;
   age: number;
   hasFamily: boolean;
@@ -615,7 +746,7 @@ export function loadBoard(user: User): Board {
   const history = claimHistory(user);
   const docs = docsOfUser(user.id);
   return {
-    user, today: now, policies, cases, docs, claims,
+    user, today: now, policies, cases, docs, claims, history,
     est: estimateAll(cases, policies, history, heldCases(docs)),
     age: ageOf(user), hasFamily: helpersOf(user.id).length > 0,
     // 위험도 사유 '아직 청구해 본 적이 없어요'가 창구 등 다른 경로로 청구한 이력과 어긋나지 않게 이력도 본다

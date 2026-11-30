@@ -9,7 +9,7 @@ import { daysLeftText, koDate, won } from "@/lib/format";
 import type { VisitKind } from "@/lib/types";
 import { Box, FlowSteps, NoBreak } from "./Parts";
 import { roughShort, roughTotalNote, type RoughInfo } from "@/components/cases/text";
-import { KIND, isUpTo, josa, rangeText } from "./text";
+import { KIND, isUpTo, josa, rangeIs, rangeText } from "./text";
 
 /** 고르기 목록의 한 건 — 서버가 본체의 CaseView 에서 화면에 필요한 것만 추려 준다 */
 export interface PickCase {
@@ -40,6 +40,11 @@ export interface PickCase {
   offline: boolean;
   /** 같은 날 묶음(진료 + 약국)의 다른 건 */
   mates: string[];
+  /**
+   * (v3 5차 K1) low·high 가 짝 건과 '한 청구서로 함께 보낼 때'의 금액인 건: 짝 없이 이 건만 보낼 때의 금액 (본체 CaseView.aloneEstimate).
+   * 청구서의 예상액은 담긴 건만으로 계산하므로, 짝이 함께 담기지 않으면 이 금액으로 센다. 해당 없으면 null
+   */
+  alone: { low: number; high: number } | null;
   /** 어림의 까닭과 범위의 근거 (R2-11 · R2-13 · R4-6). 공통 안내는 합계 아래 한 번, 건 카드에는 짝 건 이름만 (R4-9) */
   rough: RoughInfo;
 }
@@ -57,6 +62,9 @@ interface DraftAnswer {
   error?: string;
   missing?: { caseId: string; hospitalName: string; date: string; docs: { label: string }[] }[];
 }
+
+/** 따로 보낼 때의 계산이 모의 규칙임을 밝히는 말 — 본체(claims/board 의 SEPARATE_RULE)와 같다 */
+const SEPARATE_RULE = "모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요";
 
 const period = (c: Pick<PickCase, "date" | "endDate">) => (c.endDate && c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date));
 
@@ -131,11 +139,23 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     u.searchParams.delete("step");
     window.history.replaceState(null, "", `${u.pathname}${u.search}`);
   };
-  const low = chosen.reduce((s, c) => s + c.low, 0);
-  const high = chosen.reduce((s, c) => s + c.high, 0);
-  const exact = chosen.length > 0 && chosen.every((c) => c.exact);
+  // (v3 5차 K1) 청구서의 예상액은 그 청구서에 담긴 건만으로 계산한다. 같은 날 짝 건이 함께 담기지 않으면 — 고르지도 않았고,
+  // 서류가 모자라 청구서를 만들 때 저절로 담기지도 못하면 — 그 건은 '이 건만 보낼 때'의 금액으로 세고 까닭을 말한다.
+  // (전에는 함께 보낼 때의 금액을 그대로 보였는데, 보험사는 그 건만으로 계산해 0원을 지급했다)
+  const apart = (c: PickCase) => !!c.alone && !c.mates.some((id) => picked.has(id) || ready.some((m) => m.id === id));
+  const amt = (c: PickCase) => (apart(c) ? { low: c.alone!.low, high: c.alone!.high, exact: c.exact || c.alone!.high === 0 } : { low: c.low, high: c.high, exact: c.exact });
+  const apartNote = (c: PickCase): string | null => {
+    if (!apart(c)) return null;
+    const names = [...new Set(cases.filter((m) => c.mates.includes(m.id)).map((m) => m.hospitalName))].join("·");
+    const alone = c.alone!.high === 0 ? "공제를 따로 빼서 0원이에요" : rangeIs(c.alone!.low, c.alone!.high);
+    return `같은 날 ${names || "다른"} 건과 공제를 함께 나눠요. 함께 보내면 이 건은 ${rangeText(c.low, c.high)}, 이 건만 보내면 ${alone}(${SEPARATE_RULE}). `
+      + (names ? `${names} 건은 서류가 더 있어야 함께 담을 수 있어요.` : "그 건은 지금 함께 담을 수 없어요.");
+  };
+  const low = chosen.reduce((s, c) => s + amt(c).low, 0);
+  const high = chosen.reduce((s, c) => s + amt(c).high, 0);
+  const exact = chosen.length > 0 && chosen.every((c) => amt(c).exact);
   // 어림의 까닭을 모아 한 문단으로 — 서류를 읽기 전 / 같은 날 짝 건 (R2-13) / 고친 금액 (R4-6). 작은 쪽 0원의 덧말도 여기서 한 번 (R4-9)
-  const roughNote = roughTotalNote(chosen.map((c) => ({ estimate: { ...c.rough, exact: c.exact }, route: c.route })), { stage: "draft", upTo: isUpTo(low, high) }) ?? "";
+  const roughNote = roughTotalNote(chosen.map((c) => ({ estimate: { ...c.rough, exact: amt(c).exact }, route: c.route })), { stage: "draft", upTo: isUpTo(low, high) }) ?? "";
   const hasS24 = chosen.some((c) => c.route === "s24");
   const anyOffline = chosen.some((c) => c.offline);
   // 같은 날 다녀온 약국·병원이 있는데 하나만 골랐을 때 알려 준다 — 함께 내면 내가 내는 몫을 한 번만 뺀다
@@ -228,7 +248,8 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
                     <span className="tag f-grey">{KIND[c.kind]}</span>
                   </div>
                   <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
-                  <p>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+                  <p>{amt(c).exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(amt(c).low, amt(c).high)}</strong></p>
+                  {apartNote(c) && <p className="notice">⚠️ {apartNote(c)}</p>}
                   <div className="f-tags">
                     {c.route === "s24"
                       ? <span className="tag">🏥 병원이 서류를 바로 보내요</span>
@@ -245,6 +266,8 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         {mateHint && (
           <Box kind="info" icon="💡" title="같은 날 다녀온 곳을 함께 고르면 더 받아요">
             <p>{mateHint.hospitalName}({koDate(mateHint.date)})도 함께 청구하면 ‘내가 내는 몫’을 한 번만 빼요.</p>
+            {/* 본체는 청구할 수 있는 짝 건을 청구서에 저절로 함께 담는다 (R3-3 · v3 5차 L5-2) — 다음 화면에서 놀라지 않게 미리 말한다 */}
+            <p className="f-sub">고르지 않아도 청구서를 만들 때 저절로 함께 담기고, 그 청구서에서 뺄 수 있어요.</p>
             <button type="button" className="btn secondary small" onClick={() => toggle(mateHint.id)}>함께 고르기</button>
           </Box>
         )}
@@ -324,9 +347,10 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
               <span className="tag f-grey">{KIND[c.kind]}</span>
             </div>
             <p className="f-sub">{period(c)} · 낸 돈 {won(c.paid)}</p>
-            <p>{c.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.low, c.high)}</strong></p>
+            <p>{amt(c).exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(amt(c).low, amt(c).high)}</strong></p>
             {/* 건 카드에는 이 건만의 까닭(짝 건)만 — 공통 안내와 범위의 근거는 합계 아래에 한 번 (R4-9) */}
-            {roughShort(c.rough) && <p className="f-sub">{roughShort(c.rough)!.text}</p>}
+            {apartNote(c) ? <p className="notice">⚠️ {apartNote(c)}</p>
+              : roughShort(c.rough) && <p className="f-sub">{roughShort(c.rough)!.text}</p>}
             <Box kind={c.route === "s24" ? "info" : "plain"} icon={c.route === "s24" ? "🏥" : "📷"} title="서류는 이렇게 가요">
               <p>{howSent(c)}</p>
             </Box>

@@ -403,28 +403,46 @@ describe("R3-2 — 확인이 필요한 서류가 있는 실손24 청구는 어�
 // ───────────────────────── R3-3 ─────────────────────────
 
 describe("R3-3 — 같은 날 공제를 나누는 짝 건: 기본으로 함께, 따로 보내면 경고, 어림 건은 금액 없이 범위로", () => {
-  it("짝 건(내당약국)을 청구할 수 없으면 혼자 담기고 경고가 남는다. 어림이라 금액 없이(null) 범위로 접수된다", async () => {
+  // (v3 5차 K1 로 기대를 바꿨다) 전에는 내당내과의원 2024-03-11 한 건만 담은 청구서가 묶음 기준 범위(1,150~1,320원)로 접수된다고 기대했다.
+  // 그런데 보험사는 그 건만으로 계산해 0원을 지급했다 — 청구서의 예상액과 지급액이 달랐다(3차의 남은 것). 이제 청구서는 담긴 건만으로
+  // 계산하고, 이 건만 보내면 0원인 청구서는 만들지 않고 까닭을 말한다. 혼자서도 받을 돈이 있는 건(2024-09-09)은 지금처럼 혼자 담기고
+  // 경고가 남으며, 혼자 계산한 금액(확정)으로 접수된다. 어림 건을 금액 없이 범위로 보내는 것은 tests/claims.send.review R2-11 이 본다.
+  it("짝 건(내당약국)을 청구할 수 없으면: 이 건만 보내면 0원인 건은 청구서를 만들지 않고 까닭을 말한다. 받을 돈이 있는 건은 혼자 담기고 경고가 남는다 — 혼자 계산한 금액으로 접수된다", async () => {
     const lee = self("u_lee");
     findGaps(lee);
     const c = at("u_lee", "내당내과의원", "2024-03-11")[0];
-    const rx = at("u_lee", "내당약국", "2024-03-11")[0];
     for (const [, img] of teachVisit(visitOf("u_lee", c.hospitalId!, c.date).id)) await uploadDoc(lee, img, "photo", { caseId: c.id });
     const cv = caseView(lee, c.id);
+    // 건 화면의 어림은 지금처럼 묶음 기준이다
     expect(cv.estimate).toMatchObject({ exact: false, roughReason: "group_partner", low: 1150, high: 1320 });
-    const d = draftClaim(lee, [c.id]);
-    expect(d.cases.map((x) => x.id)).toEqual([c.id]); // 약국 건은 서류가 없어 함께 넣지 못한다
+    let refused = "";
+    try {
+      draftClaim(lee, [c.id]);
+    } catch (e) {
+      refused = `${(e as { status?: number }).status} ${(e as Error).message}`;
+    }
+    expect(refused).toMatch(/^409 /);
+    expect(refused).toContain("이 건만 보내면 공제를 따로 빼서 0원이라 청구서를 만들지 않았어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요)");
+
+    const c2 = at("u_lee", "내당내과의원", "2024-09-09")[0];
+    const rx2 = at("u_lee", "내당약국", "2024-09-09")[0];
+    for (const [, img] of teachVisit(visitOf("u_lee", c2.hospitalId!, c2.date).id)) await uploadDoc(lee, img, "photo", { caseId: c2.id });
+    expect(caseView(lee, c2.id).estimate).toMatchObject({ exact: false, roughReason: "group_partner", high: 11130 });
+    const d = draftClaim(lee, [c2.id]);
+    expect(d.cases.map((x) => x.id)).toEqual([c2.id]); // 약국 건은 서류가 없어 함께 넣지 못한다
     const warn = d.partnerNotes.find((n) => n.kind === "separate")!;
-    expect(warn.partnerIds).toEqual([rx.id]);
+    expect(warn.partnerIds).toEqual([rx2.id]);
     expect(warn.text).toContain("따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요)");
+    // 청구서의 예상액은 이 청구서만으로 계산한 금액이다 (묶음 기준 9,740~11,130원이 아니다)
+    expect(d).toMatchObject({ estExact: true, estAmount: 1840 });
     const s = await sendClaim(lee, d.id);
     if (!s.sent) throw new Error("보내지 못했다");
     const ins = insurerClaim(s.receiptNo)!;
-    // 전에는 estAmount 1,150(어림의 작은 쪽)으로 접수됐다
-    expect(ins.estAmount).toBeNull();
-    expect(ins.estRange).toEqual({ low: 1150, high: 1320 });
-    expect(ins.cases[0]).toMatchObject({ estimate: null, estimateRange: { low: 1150, high: 1320 } });
+    expect(ins.estAmount).toBe(1840);
+    expect(ins.cases[0]).toMatchObject({ estimate: 1840 });
     await flushJobs();
     expect(insurerClaim(s.receiptNo)!.review!.flags.some((f) => f.includes("내당약국 건과 공제를 함께 나누는데 따로 청구해"))).toBe(true);
+    expect(insurerClaim(s.receiptNo)!.review!.payable).toBe(1840);
   });
 
   it("짝 건도 청구할 수 있으면 기본으로 함께 넣고 알린다. 사람이 빼면 경고가 남는다", async () => {

@@ -431,8 +431,6 @@ dialog.viewer::backdrop { background: rgba(0, 0, 0, 0.6); }
 .rough-why .btn { display: inline-flex; margin: 6px 6px 0 0; }
 /* 판독 대기: 앞 사진이 끝나기를 기다리는 동안 (R2-16) */
 .wait-turn strong { font-size: 1.1rem; }
-/* 어림의 작은 쪽이 0원일 때의 덧말 '— 서류를 읽으면 정확해져요' (R3-8): 금액보다 작게, 금액 칸 안에서 줄이 바뀌어도 되게 */
-.upto { display: inline; font-size: 0.85em; font-weight: 400; white-space: normal; }
 /* 등록된 기관 이름으로 정리했다는 알림 (R3-6): 결과 상자 안에서 눈에 띄게 */
 .reg-name { margin: 8px 0; padding: 8px 10px; border-left: 4px solid var(--brand); background: #f3f7f5; border-radius: 6px; line-height: 1.5; }
 .reg-name strong { font-size: 1.1rem; }

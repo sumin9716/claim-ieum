@@ -30,6 +30,11 @@ const STAFF_STAGE = {
   title: "보험사 담당자가 원본 서류를 확인하고 있어요 (모의)",
   body: "서류만으로는 금액을 다 정하지 못해, 우체국보험 담당자가 병원이 보낸 원본 기록으로 금액을 정해요. 어림 금액으로 지급하지 않아요.",
 } as const;
+/**
+ * 담당자가 금액을 정할 때 보는 것. 실손24 전송이 없는(사진 서류만 낸) 청구에는 '병원이 보낸' 서류가 없다 —
+ * 담당자가 병원에 진료비 내역을 확인한 것으로 치는 모의다. 본체의 staffNote 와 같은 말 (v3 5차 검토 L5-7)
+ */
+const staffSource = (c: Pick<ClaimView, "transmissionNo">) => (c.transmissionNo ? "병원이 보낸 원본 기록" : "병원 진료비 내역(담당자가 병원에 확인 — 모의)");
 
 const SOURCE = { s24: "병원이 실손24로 보냄", app: "병원 앱에서 받아 올림", photo: "사진으로 올림" } as const;
 
@@ -91,7 +96,13 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
   const retry = canRetry && (ctx.canDraft
     ? <ActionButton path={`/api/claims/${claim.id}/review`} className="btn secondary" busyText="다시 읽고 있어요…">읽지 못한 서류 다시 읽기</ActionButton>
     : <p className="f-sub">‘보기만’ 허락받은 상태라 다시 읽기를 누를 수 없어요.</p>);
-  const stage = staff ? STAFF_STAGE : STAGE_TEXT[status];
+  // 심사는 끝났는데 받을 보험금이 0원 — '보험금이 들어왔어요 · 계좌로 지급됐어요'라고 하지 않는다. 알림(본체)과 같은 말 (v3 5차 검토 L5-6)
+  const nothing = status === "paid" ? claim.nothingPaid : null;
+  // 담당자가 원본으로 금액을 정해 지급한 청구 — 건별 금액은 담당자가 정한 금액이다 (지급 전의 어림·까닭을 현재형으로 보이지 않는다, L5-8)
+  const staffPaid = status === "paid" && claim.staffCheck === "done";
+  const stage = staff ? { ...STAFF_STAGE, body: STAFF_STAGE.body.replace("병원이 보낸 원본 기록", staffSource(claim)) }
+    : nothing ? { title: nothing.title, body: nothing.why }
+      : STAGE_TEXT[status];
   // '다 읽으면 금액이 정해져요(정확해져요)'를 위쪽에서 이미 말했는가 — 기다리는 칸(읽는 중) 또는 읽기 칸 (R4-9)
   const waitHint = !!waiting && status !== "paid" && /정해져요|정확해져요/.test(waitBody(waiting));
   const hintAbove = waitHint || (claim.review.total > 0 && !settled && status !== "paid");
@@ -107,7 +118,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
     `${whereText(claim.cases)} 청구는 지금 ${claim.statusLabel} 단계예요.`,
     stage.title + ".",
     waiting ? waiting.text : "",
-    status === "paid" ? `보험금 ${amountText}이 본인 계좌로 들어왔어요.` : `예상 보험금은 ${amountText}${ieyo(amountText)}. 심사 결과에 따라 달라질 수 있어요.`,
+    nothing ? "" : status === "paid" ? `보험금 ${amountText}이 본인 계좌로 들어왔어요.` : `예상 보험금은 ${amountText}${ieyo(amountText)}. 심사 결과에 따라 달라질 수 있어요.`,
   ].join(" ");
 
   return (
@@ -130,7 +141,9 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
         <p>{stage.body}</p>
         {status === "paid" ? (
           <>
-            <p><span aria-hidden>💰 </span>지급액 <strong className="f-amount big">{amountText}</strong><br /><span className="f-sub"><NoBreak text={`${claim.account} 계좌`} /></span></p>
+            {nothing
+              ? <p className="f-sub">지급된 보험금은 없어요(0원).{flags.length > 0 ? " 자세한 까닭은 아래 ‘서류 검토 결과’에 있어요." : ""} 모의 심사라 실제 결과는 아니에요.</p>
+              : <p><span aria-hidden>💰 </span>지급액 <strong className="f-amount big">{amountText}</strong><br /><span className="f-sub"><NoBreak text={`${claim.account} 계좌`} /></span></p>}
             {claim.staffNote && <p className="notice" role="note"><span aria-hidden>🧑‍💼 </span>{claim.staffNote}</p>}
           </>
         ) : (
@@ -213,12 +226,13 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
         </section>
       )}
 
-      <h2 className="f-h2">{status === "paid" ? "지급된 보험금" : fixed ? "확정 예상액" : "예상 보험금 (어림)"}</h2>
+      <h2 className="f-h2">{nothing ? "심사 결과" : status === "paid" ? "지급된 보험금" : fixed ? "확정 예상액" : "예상 보험금 (어림)"}</h2>
       <section className="card" aria-label="금액">
         <p className="f-amount big">{amountText}</p>
         <p className="f-sub">
-          {status === "paid"
-            ? claim.staffCheck === "done" ? "보험사 담당자가 병원이 보낸 원본 기록으로 정한 금액으로 지급됐어요(모의)." : "서류를 읽고 계산한 금액으로 지급됐어요(모의)."
+          {nothing
+            ? staffPaid ? `보험사 담당자가 ${staffSource(claim)}으로 금액을 정했고, 받을 보험금이 없어요(모의).` : "서류를 읽고 계산한 결과 받을 보험금이 없어요(모의)."
+            : status === "paid" ? (staffPaid ? `보험사 담당자가 ${staffSource(claim)}으로 정한 금액으로 지급됐어요(모의).` : "서류를 읽고 계산한 금액으로 지급됐어요(모의).")
             : fixed ? "서류를 읽고 계산한 금액이에요. 실제 지급액은 심사 결과에 따라 달라질 수 있어요."
               : staff ? "서류로 금액을 다 정하지 못해 어림한 범위예요. 지급액은 보험사 담당자가 원본 기록으로 정해요(모의). 어림 금액으로 지급하지 않아요."
                 : waiting?.what === "confirm" ? "받은 서류에 확인할 곳이 있어 아직 어림이에요. 서류를 확인하면 정확해져요. 어림 금액으로 지급하지 않아요."
@@ -236,18 +250,26 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
         {claim.cases.map((c) => {
           const v = views.get(c.id);
           // 건 카드에는 이름표 '(어림)'과 이 건만의 까닭(짝 건·고친 금액)만 — 공통 안내와 범위의 근거(R2-11)는 합계 아래에 한 번 (R4-9)
-          const why = !c.estimate.exact && v ? roughShort(v.estimate) : null;
+          // 담당자가 정해 지급한 청구에는 지급 전의 어림 까닭('…읽으면 금액이 정해져요')과 어림 계산 줄을 보이지 않는다 (L5-8)
+          const why = !staffPaid && !c.estimate.exact && v ? roughShort(v.estimate) : null;
           return (
             <li key={c.id} className="card">
               <div className="f-head">
                 <span className="f-title">{c.hospitalName}</span>
                 <span className="tag f-grey">{KIND[c.kind]}</span>
               </div>
-              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}{c.heldPaid != null ? ` (고친 영수증 금액 ${won(c.heldPaid)}은 보험사 담당자가 확인해요)` : ""}</p>
-              <p>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{c.estimate.exact ? `약 ${won(c.estimate.amount)}` : rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              <p className="f-sub">{c.endDate !== c.date ? `${koDate(c.date)} ~ ${koDate(c.endDate)}` : koDate(c.date)} · 낸 돈 {won(c.paid)}{c.heldPaid != null && !staffPaid ? ` (고친 영수증 금액 ${won(c.heldPaid)}은 보험사 담당자가 확인해요)` : ""}</p>
+              {staffPaid ? (
+                // 본체가 건별 금액을 담당자 금액으로 준다(exact). 예전 기록이라 건별 금액이 없으면 금액 대신 그 사실만 말한다
+                c.estimate.exact
+                  ? <p>담당자가 정한 금액 <strong className="money">{won(c.estimate.amount)}</strong></p>
+                  : <p className="f-sub">보험사 담당자가 정한 금액으로 지급됐어요(모의). 건별 금액은 위의 지급액에 들어 있어요.</p>
+              ) : (
+                <p>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{c.estimate.exact ? `약 ${won(c.estimate.amount)}` : rangeText(c.estimate.low, c.estimate.high)}</strong></p>
+              )}
               {why && <p className="f-sub">{why.text}</p>}
               {c.belowRough && claim.cases.length > 1 && <p className="f-sub">{c.belowRough.text}</p>}
-              {v && v.estimate.lines.length > 0 && (
+              {!staffPaid && v && v.estimate.lines.length > 0 && (
                 <details>
                   <summary>어떻게 계산했는지 보기</summary>
                   <p className="f-sub">낸 돈에서 ‘내가 내는 몫’과 보험이 안 되는 항목을 빼면 받을 돈이에요.</p>

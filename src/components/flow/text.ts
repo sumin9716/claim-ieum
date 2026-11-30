@@ -136,6 +136,19 @@ export function waitBody(w: { what: keyof typeof WAIT_TITLE; text: string }): st
   return w.text;
 }
 
+/**
+ * 방금 보낸 청구가 저절로 지급되지 않고 사람의 확인을 기다리는가 — '보냈어요' 화면이 '1분쯤 뒤 지급 완료'라고 하지 않게 (v3 5차 검토 D5-3).
+ *   staff: 보험사 담당자 확인(모의) — 고친 금액이 담긴 청구(보낸 뒤에도 insurerChecks 가 남는다)이거나 본체가 담당자 확인을 기다린다고 할 때
+ *   confirm: 본인이 받은 서류를 확인해야 한다 / null: 시간이 지나면 지급된다
+ */
+export function sentHold(c: { insurerChecks: readonly unknown[]; waitingForReview: { what: string } | null }): "staff" | "confirm" | null {
+  if (c.waitingForReview?.what === "confirm") return "confirm";
+  return c.insurerChecks.length > 0 || c.waitingForReview?.what === "staff" ? "staff" : null;
+}
+/** 그런 청구의 지급 안내 — 청구 진행 화면(/claims/[id])과 같은 말 (R3-1·R3-2) */
+export const sentHoldNote = (hold: "staff" | "confirm") =>
+  `이 모의 화면은 접수 20초쯤 뒤 ‘심사 중’으로 바뀌어요. 이 청구는 ${hold === "confirm" ? "서류 확인" : "보험사 담당자 확인"}이 끝나야 지급돼요 — 시간이 지나도 어림 금액으로 지급하지 않아요(모의).`;
+
 /** 검토 결과의 맨 끝 일반 안내 — 모든 검토에 붙으므로 '걸리는 것'으로 세지 않는다 */
 const GENERAL_FLAG = /^모의 산식/;
 

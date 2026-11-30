@@ -153,23 +153,33 @@ describe("R2-11 어림 건은 보험사에 금액 대신 범위를 보낸다", (
 
   // v3 3차 검토 R3-3: 2차에는 이 경우 어림의 작은 쪽을 금액으로 보냈고 보험사가 그 금액(또는 혼자 계산한 0원)을 지급했다.
   // 어림 건은 경로와 상관없이 금액 없이(null) 범위만 보낸다 — 기대값을 그에 맞게 바꿨다 (400 은 여전히 나지 않는다)
-  it("사진 서류로 낸 건도 같은 날 짝 건(약국)의 서류가 아직이라 어림이면 금액 없이 범위만 보낸다 (금액 없는 사진 청구로 400 이 나지 않는다)", async () => {
+  // (v3 5차 K1 로 건을 바꿨다) 전에는 내당내과의원 2024-03-11 한 건만 담은 사진 청구(짝 약국은 청구서 밖)를 묶음 기준 범위(1,150~1,320원)로
+  // 보낸다고 기대했다 — 보험사는 그 건만으로 계산해 0원을 지급했다. 청구서는 이제 담긴 건만으로 계산하므로 그 건은 혼자 0원이고 청구서를
+  // 만들지 않는다(tests/claims.r5 K1). '사진으로 낸 건이 같은 날 짝 건 때문에 어림'인 경우는 짝이 같은 청구서에 담겼을 때
+  // (실손24 로 보낼 약국 건 — 서류를 아직 읽지 않음)만 남는다. 그때도 금액 없이 범위만 보낸다
+  it("사진 서류로 낸 건도 같은 날 짝 건(약국)의 서류가 아직이라 어림이면 금액 없이 범위만 보낸다 (금액 없는 사진 건으로 400 이 나지 않는다)", async () => {
     const lee = self("u_lee");
     findGaps(lee);
-    const c = at("u_lee", "내당내과의원", "2024-03-11");
+    const c = at("u_lee", "평리비뇨의학과의원", "2026-06-30");
+    const rx = at("u_lee", "내당약국", "2026-06-30");
     expect(c.route).toBe("paper");
-    const ready = await uploadPaper(lee, c, ["simple_receipt", "receipt", "detail", "prescription"]);
+    expect(rx.route).toBe("s24");
+    const ready = await uploadPaper(lee, c, ["simple_receipt", "receipt", "detail", "prescription", "visit_cert"]);
     expect(ready.confirmed).toBe(true);
+    expect(ready.estimate).toMatchObject({ exact: false, roughReason: "group_partner" });
+    teach(rx);
     const d = draftClaim(lee, [c.id]);
+    expect(d.cases.map((x) => x.id).sort()).toEqual([c.id, rx.id].sort());
     expect(d.estExact).toBe(false);
     const s = await sendClaim(lee, d.id);
     if (!s.sent) throw new Error(s.reason);
     const got = getClaim(s.receiptNo)!;
-    expect(got.transmissionNo).toBeNull();
     expect(got.estAmount).toBeNull();
     expect(got.estRange).toEqual({ low: d.estLow, high: d.estHigh });
-    expect(got.cases[0]).toMatchObject({ estimate: null, estimateRange: { low: d.estLow, high: d.estHigh } });
-    expect(got.cases[0].visitId ?? null).toBeNull();
+    const mine = d.cases.find((x) => x.id === c.id)!.estimate;
+    const photo = got.cases.find((x) => x.hospitalName === "평리비뇨의학과의원")!;
+    expect(photo).toMatchObject({ estimate: null, estimateRange: { low: mine.low, high: mine.high } });
+    expect(photo.visitId ?? null).toBeNull();
   });
 
   it("사진 서류로 다 읽은 확정 건은 금액만 보낸다 (범위 없음)", async () => {

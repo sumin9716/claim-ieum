@@ -388,7 +388,9 @@ describe("접근 통제", () => {
     expect(await status(() => docDetail(kim, "doc_없는서류"))).toBe(404);
     expect(await status(() => docImage(kim, "doc_없는서류"))).toBe(404);
     // 아무것도 바뀌지 않았다
-    expect(claimView(self("u_lee"), claim.id)).toMatchObject({ state: "draft", caseIds: [theirs.id] });
+    // (v3 5차 L5-2: 고른 건의 같은 날 짝 건도 청구서에 함께 담긴다 — 전에는 고른 한 건만 담긴다고 기대했다. 여기서 볼 것은 '그대로인가'다)
+    expect(claim.caseIds).toContain(theirs.id);
+    expect(claimView(self("u_lee"), claim.id)).toMatchObject({ state: "draft", caseIds: claim.caseIds });
     expect(casesOf("u_kim")).toEqual([]);
     expect(claimsOf("u_kim")).toEqual([]);
   });

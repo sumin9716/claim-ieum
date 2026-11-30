@@ -167,7 +167,10 @@ export { fixJosa } from "@/lib/format";
 /** 쓸 수 없는 서류의 사유를 보고 '이렇게 하세요'를 덧붙인다 */
 export function nextStepFor(issue: string): string {
   if (issue.includes("다른 분의 서류")) return "본인 이름이 적힌 서류를 올려 주세요. 가족의 서류는 그 가족의 화면에서 올려야 해요.";
-  if (issue.includes("이미 올린 서류") || issue.includes("다시 올리지 않아도")) return "다시 올리지 않아도 돼요. '받을 돈' 목록에서 그 진료를 확인해 보세요.";
+  // 먼저 올린 서류가 아직 어느 진료에도 붙지 못했을 수도 있다 — 그 서류는 '받을 돈' 목록에 없다 (v3 5차 검토 D5-1)
+  if (issue.includes("이미 올린 서류") || issue.includes("다시 올리지 않아도")) {
+    return "다시 올리지 않아도 돼요. '받을 돈' 목록에서 그 진료를 확인해 보세요. 목록에 없으면 '목록에 없는 진료 올리기' 화면의 '확인을 기다리는 서류'에 있어요.";
+  }
   if (issue.includes("카드 전표")) return "병원 수납 창구에서 '진료비 계산서·영수증'을 달라고 하세요. 전화로 미리 말해 두면 빨라요.";
   if (issue.includes("이미 청구")) return "'청구 내역'에서 진행 상황을 볼 수 있어요.";
   if (issue.includes("기한")) return "아쉽지만 이 진료는 청구할 수 없어요. 다른 진료를 확인해 보세요.";

@@ -149,6 +149,11 @@ export default async function CaseDetail({ params, searchParams }: {
   // 한꺼번에 준비할 수 있는 같은 날 건 (공제를 한 번만 빼려면 함께 청구하는 게 좋다)
   const readyMates = mates.filter((m) => m.open && m.nextAction === "send");
   const claimHref = `/claim?cases=${[c.id, ...readyMates.map((m) => m.id)].join(",")}`;
+  // (v3 5차 K1) 이 건만으로는 청구서를 만들 수 없다: 짝 건 없이 보내면 공제를 따로 빼서 0원인데, 짝 건은 아직 청구서에 담을 수 없다
+  // (서류가 모자람 등). 본체는 이런 건만 고른 청구서를 만들지 않으므로(409) '청구서를 준비할 수 있어요' 대신 짝 건으로 보낸다.
+  // 고친 금액 때문에 담당자가 금액을 정하는 건은 혼자 보낼 수 있다 (본체 규칙)
+  const needMate = c.open && c.nextAction === "send" && !!c.aloneEstimate && c.aloneEstimate.high <= 0 && readyMates.length === 0 && c.heldPaid == null;
+  const openMates = mates.filter((m) => m.open);
   const sendNote = third ? `마지막 보내기는 ${s.name} 님 본인만 할 수 있어요.` : null;
 
   const say = `${c.hospitalName}, ${when} ${KIND_LABEL[c.kind]} 진료예요. 낸 돈은 ${won(c.paid)}, `
@@ -190,7 +195,8 @@ export default async function CaseDetail({ params, searchParams }: {
       {c.open && (
         <section className={`card status-card${c.urgent ? " urgent" : ""}`} aria-labelledby="next-h">
           <h2 id="next-h" className="flat">
-            {c.nextAction === "send"
+            {needMate ? "🔗 같은 날 다른 건과 함께 보내야 해요"
+              : c.nextAction === "send"
               ? offline ? "⏳ 병원이 지금 응답하지 않아요" : "✅ 청구서를 준비할 수 있어요"
               : c.nextAction === "review" ? "⚠ 읽은 값을 확인해 주세요" : "📷 서류가 더 필요해요"}
           </h2>
@@ -199,13 +205,24 @@ export default async function CaseDetail({ params, searchParams }: {
           {c.nextAction === "send" && offline && (
             <p className="notice" role="note">청구서는 미리 준비해 둘 수 있어요. 다만 보내기는 병원이 응답하는 시간(운영시간)에만 돼요.</p>
           )}
-          {c.nextAction === "send" ? (
+          {needMate ? (
+            <>
+              {openMates.map((m, i) => (
+                <Link key={m.id} className={`btn ${i === 0 ? "primary" : "secondary"}`} href={`/gaps/${m.id}`}>
+                  {m.hospitalName} 건 {ctx.canDraft ? "서류 챙기러 가기" : "보기"}
+                </Link>
+              ))}
+              {openMates.length === 0 && <p className="notice" role="note">같은 날 다른 건을 지금은 함께 담을 수 없어요. 아래 &lsquo;같은 날 함께 다녀온 곳&rsquo;에서 그 건의 상태를 확인해 주세요.</p>}
+              <p className="muted">그 건의 서류가 갖춰지면 두 건을 한 청구서에 함께 담을 수 있어요.</p>
+            </>
+          ) : c.nextAction === "send" ? (
             ctx.canDraft ? (
               <>
                 <Link className="btn primary" href={claimHref}>
                   {readyMates.length > 0 ? `같은 날 ${readyMates.length + 1}건 함께 ${prepare}` : prepare}
                 </Link>
-                {readyMates.length > 0 && <Link className="btn ghost" href={`/claim?cases=${c.id}`}>이 건만 청구서 준비하기</Link>}
+                {/* '이 건만 청구서 준비하기'는 두지 않는다 — 본체가 청구할 수 있는 짝 건을 청구서에 저절로 함께 담아(v3 5차 L5-2)
+                    '이 건만'이 되지 않는다. 따로 보내려면 청구서에서 '빼고 따로 보내기'를 누른다(경고와 함께) */}
                 {sendNote && <p className="muted">청구서 준비까지 도와드릴 수 있어요. {sendNote}</p>}
               </>
             ) : (
@@ -274,8 +291,9 @@ export default async function CaseDetail({ params, searchParams }: {
           <dt>진료과</dt><dd>{c.dept ?? "서류를 읽으면 알 수 있어요"}</dd>
           <dt>병명</dt><dd>{diagnosis ? `${diagnosis}${kcd ? ` (${kcd})` : ""}` : kcd ? `분류기호 ${kcd}` : "서류를 읽으면 알 수 있어요"}</dd>
           <dt>낸 돈</dt><dd><strong>{won(c.paid)}</strong>{c.heldPaid != null
-            // 고친 영수증 금액은 담당자가 병원 기록으로 정한다 — 어림과 계산 줄은 찾을 때의 낸 돈을 쓴다 (R4-6)
-            ? <span className="muted"> ({c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>
+            // 고친 영수증 금액은 담당자가 병원 기록으로 정한다 — 어림과 계산 줄은 찾을 때의 낸 돈을 쓴다 (R4-6).
+            // 견줄 결제 기록이 없는 건(영수증을 올려 생긴 현금 건)은 서류에서 읽은 금액으로 어림한다 (v3 5차 L5-1)
+            ? <span className="muted"> ({c.heldKind === "no_record" ? "서류에서 읽은 금액" : c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>
             : c.coveredSelf != null ? <span className="muted"> (영수증에서 읽은 금액)</span> : <span className="muted"> ({c.foundBy.includes("card") ? "카드로 결제한 금액" : "병원이 알려 준 금액"})</span>}</dd>
           {c.heldPaid != null && <><dt>고친 영수증 금액</dt><dd>{won(c.heldPaid)} <span className="muted">(보험사 담당자가 병원 기록으로 확인해요, 모의)</span></dd></>}
           {foundBy && <><dt>찾은 곳</dt><dd>{foundBy}</dd></>}
@@ -332,6 +350,10 @@ export default async function CaseDetail({ params, searchParams }: {
         {c.route === "s24" && !c.confirmed && c.open && (
           <p className="muted">병원이 보내는 서류는 마지막 &lsquo;보내기&rsquo;를 누를 때 전달돼요. 그래서 정확한 금액은 보낸 뒤 서류를 읽어 알려 드려요.</p>
         )}
+        {/* 이 금액이 같은 날 짝 건과 '한 청구서로 함께 보낼 때'의 금액이면 그렇게 말한다 — 청구서는 담긴 건만으로 계산한다 (v3 5차 K1).
+            청구서에 담겼는데 짝이 빠져 공제를 따로 뺀 건이면 그 말 */}
+        {c.togetherNote && <p className="notice" role="note"><span aria-hidden>🔗 </span>{c.togetherNote}</p>}
+        {c.apartNote && <p className="notice" role="note"><span aria-hidden>🔗 </span>{c.apartNote}</p>}
         {/* 서류를 읽어 보니 찾을 때의 어림보다 줄었으면 그 까닭(보상 제외 항목) — v3 2차 검토 R2-9 */}
         {c.belowRough && <p className="notice" role="note">{c.belowRough.text}</p>}
         {c.premium?.message && <p className="notice" role="note">{c.premium.message}</p>}
@@ -411,7 +433,7 @@ export default async function CaseDetail({ params, searchParams }: {
         </section>
       )}
 
-      {c.open && c.nextAction === "send" && ctx.canDraft && (
+      {c.open && c.nextAction === "send" && ctx.canDraft && !needMate && (
         <Link className="btn primary" href={claimHref}>
           {readyMates.length > 0 ? `같은 날 ${readyMates.length + 1}건 함께 ${prepare}` : prepare}
         </Link>

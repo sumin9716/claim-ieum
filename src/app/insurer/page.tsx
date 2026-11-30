@@ -4,6 +4,7 @@ import { CLAIM_TAG, kst } from "@/components/consoles/labels";
 import { rangeText, won } from "@/lib/format";
 import {
   ONLINE_CLAIM_LIMIT, PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, PROCESS_STEPS, REVIEW_AFTER_SEC, STAGE_LABELS, inbox,
+  reviewAmountKind,
 } from "@/lib/insurer";
 import { maskName } from "@/lib/silson24";
 import type { ClaimStatus } from "@/lib/types";
@@ -78,7 +79,19 @@ export default function InsurerInbox() {
                   <td data-label="실손24 전송번호">{r.transmissionNo ? <span className="mono nowrap">{r.transmissionNo}</span> : <span className="muted">없음 (사진 서류)</span>}</td>
                   <td data-label="작성자">{r.draftedByName ? <><span className="tag warn">가족 작성</span> {r.draftedByName}</> : "본인"}</td>
                   <td data-label="서류 검토">
-                    {r.review ? <>확정 <strong>{won(r.review.payable)}</strong>{r.review.flags.length > 0 && <div className="muted">주의 {r.review.flags.length}건</div>}</> : <span className="muted">서류를 읽는 중</span>}
+                    {/* 지급해도 되는 결과일 때만 '확정' — 담당자 확인이 필요한 결과의 금액은 어림의 작은 쪽일 수 있다 (v3 5차 검토 D5-2) */}
+                    {!r.review ? <span className="muted">서류를 읽는 중</span> : (() => {
+                      const kind = reviewAmountKind(r);
+                      const payable = won(r.review.payable);
+                      return (
+                        <>
+                          {kind === "staff" ? <>담당자 산정 <strong>{won(r.staff!.payable)}</strong><div className="muted">검토 결과 {payable} — 지급에 쓰지 않음</div></>
+                            : kind === "settled" ? <>확정 <strong>{payable}</strong></>
+                              : <><strong>{kind === "staff_needed" ? "담당자 확인 필요" : kind === "waiting" ? "확인 대기" : "서류를 읽는 중"}</strong><div className="muted">어림 {payable}부터 — 확정 아님</div></>}
+                          {r.review.flags.length > 0 && <div className="muted">주의 {r.review.flags.length}건</div>}
+                        </>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))}

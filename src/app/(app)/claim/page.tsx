@@ -21,7 +21,8 @@ const basisOf = (v: CaseView) => {
 };
 
 function toPick(v: CaseView): PickCase {
-  const uploaded = v.docs.filter((d) => d.status === "ok" && d.source !== "s24");
+  // 담당자 확인으로 넘긴 영수증(held)도 함께 간다 — 보내기 화면(/claim/[id])·접수함과 같은 장수를 말하게 (R3-1, v3 5차 검토 D5-4)
+  const uploaded = v.docs.filter((d) => (d.status === "ok" || d.held) && d.source !== "s24");
   return {
     id: v.id, hospitalName: v.hospitalName, date: v.date, endDate: v.endDate, kind: v.kind, route: v.route, paid: v.paid,
     low: v.estimate.low, high: v.estimate.high, exact: v.estimate.exact, daysLeft: v.daysLeft, urgent: v.urgent,
@@ -33,6 +34,8 @@ function toPick(v: CaseView): PickCase {
     uploadedNames: docNames(uploaded.map((d) => d.docType)),
     offline: v.s24Now === "HOSPITAL_OFFLINE",
     mates: v.groupMates,
+    // (v3 5차 K1) 이 건의 금액이 같은 날 짝 건과 '함께 보낼 때'의 금액이면, 짝 없이 이 건만 보낼 때의 금액 — 청구서는 담긴 건만으로 계산한다
+    alone: v.aloneEstimate,
     // 어림의 까닭(서류를 읽기 전 / 같은 날 짝 건 / 고친 금액)과 범위의 근거 — 화면이 건 카드에는 짧게, 합계 아래에는 한 번 말한다
     // (v3 2차 검토 R2-11 · R2-13, 4차 R4-6 · R4-9)
     rough: {

@@ -76,7 +76,8 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
       {upload && <Uploader caseId={caseId} disabled={!canDraft || !!busy} disabledWhy={canDraft ? null : lockedWhy} run={start} />}
       {busy && <Reading label={busy} ticket={ticket} />}
       {err && <p className="error" role="alert">{err}</p>}
-      {shown && !busy && <ResultNote result={shown} onClose={() => { clear(); setChanged(null); }} />}
+      {/* 확인할 서류는 이 알림 위('읽은 값을 확인할 서류')에 있다 — '아래 서류에서'라고 하지 않는다 (D5-1) */}
+      {shown && !busy && <ResultNote result={shown} reviewAt="above" onClose={() => { clear(); setChanged(null); }} />}
 
       {demo && canDraft && <CaseDemo caseId={caseId} hasApp={demo.hasApp} types={demo.types} busy={!!busy} run={start} />}
 

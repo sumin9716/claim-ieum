@@ -6,7 +6,8 @@
  *
  *   찾기      findGaps(ctx)
  *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
- *   서류      uploadDoc · uploadProgress · confirmDoc · removeDoc · docDetail · docImage · PAID_MISMATCH_REASONS(금액이 다른 까닭)
+ *   서류      uploadDoc · uploadProgress · confirmDoc · removeDoc · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
+ *             PAID_MISMATCH_REASONS(금액이 다른 까닭)
  *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
  *   청구서    draftClaim · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
  *
@@ -19,7 +20,7 @@ export {
   type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough,
 } from "./view";
 export {
-  uploadDoc, uploadProgress, confirmDoc, removeDoc, docDetail, docImage,
+  uploadDoc, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, looseDocs,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
   type UploadSource, type UploadOptions, type DemoOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
 } from "./upload";

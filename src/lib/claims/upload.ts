@@ -23,8 +23,8 @@ import {
   type Visit, type VisitKind,
 } from "../types";
 import {
-  adoptOrphans, amountHoldOf, amountHoldText, applyDocs, isDead, isHeld, isLive, isOpen, isReceiptType, matchCase, normName, numField, ocrMoneyOf, PAID_MISMATCH, RECEIVED_FOUND_HOW,
-  PAID_MISMATCH_REASONS, paidReasonLabel, paidReasonOf, reasonFits, receiptPaid, refreshStages, strField, type AmountHoldRecord, type DocKey, type OcrMoney,
+  adoptOrphans, amountHoldOf, amountHoldText, applyDocs, holdKindOf, holdWhy, isDead, isHeld, isLive, isOpen, isReceiptType, matchCase, normName, numField, ocrMoneyOf, PAID_MISMATCH, RECEIVED_FOUND_HOW,
+  PAID_MISMATCH_REASONS, paidReasonLabel, paidReasonOf, reasonFits, receiptPaid, refreshStages, strField, type AmountHoldKind, type AmountHoldRecord, type DocKey, type OcrMoney,
   type PaidMismatchReason, type PaidReasonRecord,
 } from "./board";
 import { receivedConfirmBlock, reviewReceivedAgain } from "./claim";
@@ -74,7 +74,19 @@ export interface DocDetail extends CaseDocView {
    * 본인 확인은 끝났다(held true) — 청구서에 담아 보낼 수 있고, 보험사는 저절로 지급하지 않는다. 금액을 서류에서 읽은 대로 되돌려
    * 다시 확인하면 풀린다. text 는 issues[0] 과 같은 말. 해당 없으면 null
    */
-  amountHold: (AmountHoldRecord & { label: string; how: string; held: boolean; text: string }) | null;
+  amountHold: (Omit<AmountHoldRecord, "found" | "kind"> & {
+    /**
+     * (L5-1) 왜 담당자에게 넘기나. mismatch: 고친 금액이 찾을 때의 낸 돈과 다름(까닭을 골랐다) / no_record: 견줄 결제 기록이 없는 건의
+     * 금액을 고침 / split_moved: 합계는 같고 급여·비급여 나눔만 서류에서 읽은 것과 다르게 고침. 뒤의 둘은 reason 이 null, label 이 빈 글이다
+     */
+    kind: AmountHoldKind;
+    /**
+     * 견준 금액과 그 이름. mismatch 는 찾을 때의 낸 돈(카드 결제액 등). no_record·split_moved 는 견줄 결제 기록이 없거나 합계가 같아
+     * 서류에서 읽은 금액(읽지 못했으면 고친 금액)을 둔다 — 화면 문장은 kind 가 mismatch 가 아니면 text 를 그대로 쓰는 것이 맞다
+     */
+    found: number;
+    label: string; how: string; held: boolean; text: string;
+  }) | null;
 }
 
 /** 이 건을 찾을 때 낸 돈을 어디서 알았나 (영수증 금액과 다를 때 쓰는 말) */
@@ -132,8 +144,17 @@ function toDetail(d: DocRow): DocDetail {
       ? { receipt: receipt!, found: found!, how: d.source === "s24" ? RECEIVED_FOUND_HOW : foundHow(c!), reasonAllowed: d.source !== "s24" }
       : null,
     paidReason: why ? { ...why, label: paidReasonLabel(why.reason), byName: nameOf(why.by) } : null,
-    amountHold: hold && c
-      ? { ...hold, label: paidReasonLabel(hold.reason), how: foundHow(c), held: isHeld(d), text: amountHoldText(c, hold) }
+    amountHold: hold && (c || holdKindOf(hold) === "no_record")
+      ? (() => {
+        const kind = holdKindOf(hold);
+        const byRecord = kind === "mismatch" && hold.found !== null;
+        return {
+          ...hold, kind, label: hold.reason ? paidReasonLabel(hold.reason) : "",
+          found: byRecord ? hold.found! : hold.ocrReceipt ?? hold.receipt,
+          how: byRecord ? foundHow(c!) : kind === "split_moved" ? "서류에서 읽은 급여·비급여 나눔" : "서류에서 읽은 금액",
+          held: isHeld(d), text: amountHoldText(c ?? null, hold),
+        };
+      })()
       : null,
   };
 }
@@ -980,6 +1001,11 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   let hold: AmountHoldRecord | null = null;
   const recvPaid = receiptPaid(p);
   const foundPaid = current?.foundPaid ?? null;
+  // 사람이 고친 금액인가: 세 칸 가운데 하나라도 처음 고치기 전에 읽은 값과 다르다 (읽지 못해 사람이 채운 칸도 '고친 것'이다)
+  const edited = !(ocrMoney.coveredSelf === numField(p, "coveredSelf") && ocrMoney.fullSelf === numField(p, "fullSelf")
+    && ocrMoney.noncovered === numField(p, "noncovered"));
+  const ocrPaid = ocrMoney.coveredSelf !== null && ocrMoney.fullSelf !== null && ocrMoney.noncovered !== null
+    ? ocrMoney.coveredSelf + ocrMoney.fullSelf + ocrMoney.noncovered : null;
   // 실손24 로 받은 서류의 금액은 병원이 보낸 그대로다 — 진료내역의 낸 돈과 다르면 까닭을 고르는 대신 보험사 담당자가 본다
   if (!received && paidReason && paidReason !== "unsure" && current && isReceiptType(p.docType) && recvPaid !== null && foundPaid !== null && recvPaid !== foundPaid) {
     const label = paidReasonLabel(paidReason);
@@ -989,10 +1015,8 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
         + `${recvPaid > foundPaid ? "많아요" : "적어요"}. 금액을 다시 확인하거나 맞는 까닭을 골라 주세요`;
     } else {
       reasonLabel = label;
-      // 판독한 그대로의 금액인가: 세 칸 모두 사람이 처음 고치기 전에 읽은 값과 같다 (읽지 못해 사람이 채운 칸도 '고친 것'이다)
-      const asRead = ocrMoney.coveredSelf === numField(p, "coveredSelf") && ocrMoney.fullSelf === numField(p, "fullSelf")
-        && ocrMoney.noncovered === numField(p, "noncovered");
-      if (asRead) {
+      // 판독한 그대로의 금액인가: 세 칸 모두 사람이 처음 고치기 전에 읽은 값과 같다
+      if (!edited) {
         const record: PaidReasonRecord = { reason: paidReason, receipt: recvPaid, found: foundPaid, by: ctx.me.id, at: today() };
         (p as StoredParsed & { paidReason?: PaidReasonRecord }).paidReason = record;
         p.checks.push({
@@ -1001,14 +1025,31 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
         });
       } else {
         // 사람이 고친 금액이 카드 결제액과 다르다 — 까닭을 골라도 통과시키지 않고 보험사 담당자에게 넘긴다 (R3-1, 1차 access-1)
-        const { coveredSelf: a, fullSelf: b, noncovered: n } = ocrMoney;
-        hold = { reason: paidReason, receipt: recvPaid, found: foundPaid, ocrReceipt: a !== null && b !== null && n !== null ? a + b + n : null, by: ctx.me.id, at: today() };
+        hold = { reason: paidReason, receipt: recvPaid, found: foundPaid, ocrReceipt: ocrPaid, by: ctx.me.id, at: today(), kind: "mismatch" };
         (p as StoredParsed & { amountHold?: AmountHoldRecord }).amountHold = hold;
         p.checks.push({
           id: "paid_match", label: "찾을 때의 금액과 대조", ok: false,
           detail: `고친 영수증 금액 ${won(recvPaid)}이 ${josa(`${how} ${won(foundPaid)}`, "과/와")} 달라요 — ${ctx.me.name} 님이 고른 까닭: ${label}. 보험사 담당자가 확인해요(모의)`,
         });
       }
+    }
+  } else if (!received && edited && isReceiptType(p.docType) && recvPaid !== null) {
+    // ── 고친 금액을 견줄 독립된 값이 없다 (v3 5차 검토 L5-1) ── 까닭 고르기와 따로 본다. 전에는 '한 번 더 묻기'만 지나면 그대로 확정돼
+    // 자동 지급됐다(현금 건 9,300원 → 93,000원으로 고쳐 83,000원 지급, 비급여를 급여로 옮겨 3,200원 → 53,200원).
+    //  no_record: 견줄 결제 기록이 없는 건(/upload 로 만든 건 — 찾을 때의 낸 돈이 없음. 아직 건이 없는 서류도 확정하면 그런 건이 된다)
+    //  split_moved: 합계는 찾을 때의 낸 돈과 같고 서류에서 읽은 합계와도 같다 — 원래 맞던 합계 안에서 급여·비급여 나눔만 옮겼다
+    // 판독이 틀려 합이 카드 결제액과 달랐던 것을 고쳐 카드 결제액과 같아진 것(정상 수정)은 카드 결제액이 독립된 확인이라 그대로 통과한다
+    const kind: AmountHoldKind | null = foundPaid === null ? "no_record"
+      : recvPaid === foundPaid && ocrPaid !== null && ocrPaid === recvPaid ? "split_moved" : null;
+    if (kind) {
+      hold = { reason: null, receipt: recvPaid, found: kind === "no_record" ? null : foundPaid, ocrReceipt: ocrPaid, by: ctx.me.id, at: today(), kind };
+      (p as StoredParsed & { amountHold?: AmountHoldRecord }).amountHold = hold;
+      p.checks.push({
+        id: "paid_match", label: kind === "no_record" ? "고친 금액의 확인" : "급여·비급여 나눔의 확인", ok: false,
+        detail: kind === "no_record"
+          ? `${ctx.me.name} 님이 고친 영수증 금액 ${josa(won(recvPaid), "을/를")} 견줄 결제 기록(카드 결제·실손24 진료내역)이 없어요. 보험사 담당자가 확인해요(모의)`
+          : `${ctx.me.name} 님이 합계(${won(recvPaid)})는 그대로 두고 급여·비급여 나눔을 서류에서 읽은 것과 다르게 고쳤어요. 보험사 담당자가 확인해요(모의)`,
+      });
     }
   }
 
@@ -1035,7 +1076,8 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.reviewFields = [];
     }
     // 담당자 확인으로 넘기는 영수증: 다른 검사는 모두 통과했을 때만 — '확인 필요'에 두되 사유는 이것 하나다(isHeld) (R3-1)
-    if (hold && j.status === "ok" && current) {
+    // (견줄 결제 기록이 없는 서류는 아직 건이 없을 수도 있다 — 확정하면 그때 건이 생긴다)
+    if (hold && j.status === "ok" && (current || hold.kind === "no_record")) {
       j.status = "review";
       j.issues = [amountHoldText(current, hold)];
       j.reviewFields = MONEY.filter((k) => !!p.fields[k]);
@@ -1043,7 +1085,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     const placed = settle(subject, doc.id, p.docType, p, j, current, doc.caseId);
     updateDoc(doc.id, { confirmedBy: ctx.me.id });
     const holdNote = hold && getDoc(doc.id, subject.id)?.status === "review" ? " hold=staff" : "";
-    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? holdNote : "(쓰지 않음)"}` : ""}`);
+    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? holdNote : "(쓰지 않음)"}` : hold && holdNote ? `${holdNote}(${hold.kind})` : ""}`);
     // 가족이 고쳤으면 본인에게 알린다 (무엇을 바꿨는지와 함께)
     if (ctx.me.id !== subject.id) {
       const keys = Object.keys(changes).map((k) => (k === "kind" ? "진료 구분" : FIELD_LABEL[k as FieldKey] ?? k));
@@ -1051,7 +1093,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
         subject.id, "doc", `${ctx.me.name} 님이 서류의 읽은 값을 확인했어요`,
         `${docName(doc)}${keys.length ? `에서 ${josa(keys.join(", "), "을/를")} 고쳤어요` : "에서 읽은 값이 맞다고 확인했어요"}.`
           + (reasonLabel ? ` 영수증 금액이 ${foundHow(current!)}과 다른 까닭으로 '${reasonLabel}'를 골랐어요.` : "")
-          + (holdNote ? " 고친 금액이 달라 보험사 담당자가 확인해요(모의)." : "")
+          + (holdNote && hold ? ` ${holdWhy(current, hold)} — 보험사 담당자가 확인해요(모의).` : "")
           + " 서류 화면에서 볼 수 있어요.",
         placed.caseId ? `/gaps/${placed.caseId}` : "/gaps",
       );
@@ -1176,6 +1218,19 @@ export function docDetail(ctx: Ctx, docId: string): DocDetail {
   const doc = getDoc(String(docId ?? ""), ctx.subject.id);
   if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
   return toDetail(doc);
+}
+
+/**
+ * 아직 어느 진료 건에도 붙지 못한 '확인 필요' 서류 — 병원 이름·진료일이 확인 대상이라 건을 만들지도 찾지도 못한 서류다
+ * (등록된 병원·약국 목록에서 찾지 못한 이름, 영수증보다 먼저 올린 통원확인서 등). 사람이 확인(confirmDoc)하면 건에 붙거나 새 건이 생긴다.
+ * (v3 5차 검토 D5-1 — '목록에 없는 진료 올리기' 화면이 '아래 서류에서 확정을 눌러 주세요'라고 하는데 그 서류를 내주는 함수가 없었다.)
+ * 읽기 전용. 지금 보고 있는 사람(ctx.subject)의 서류만, 최근에 올린 것부터. 거절됐거나 지운 서류·읽는 중인 서류·실손24 로 받은 서류는 넣지 않는다
+ */
+export function looseDocs(ctx: Ctx): DocDetail[] {
+  return docsOfUser(ctx.subject.id)
+    .filter((d) => !d.caseId && !d.claimId && d.status === "review" && d.readState === "done")
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    .map(toDetail);
 }
 
 /** 서류의 원본 이미지. 지금 보고 있는 사람의 서류가 아니면 404 */

@@ -53,14 +53,16 @@ export default async function ClaimsPage() {
                   {c.draftedByOther ? `${c.draftedByName} 님이 준비` : isOwner ? "내가 준비" : `${subject.name} 님이 준비`} · {koDateTime(c.createdAt)}
                 </p>
                 {c.lastError && !c.sending && <p className="notice">⚠️ 지난번에 보내지 못했어요. 눌러서 까닭을 확인해 주세요.</p>}
+                {/* 담긴 건이 모두 '짝 건 없이 이 건만 보내면 0원'이라 보낼 수 없는 청구서 (v3 5차 K1) — '확인하고 보내기'라고 하지 않는다 */}
+                {c.sendBlock && !c.sending && <p className="notice">⚠️ 이 청구서는 지금은 보낼 수 없어요. 눌러서 까닭을 확인해 주세요.</p>}
                 {/* 보내는 중에는 지우기·고치기·다시 보내기가 막힌다(본체 409) — 단추 대신 지금 하는 일을 알린다 (v3 2차 검토 R2-1) */}
                 {c.sending ? (
                   <p role="status"><span className="f-spin" aria-hidden /> 우체국보험에 보내고 있어요. 끝나면 ‘보낸 청구’로 옮겨 가요.</p>
                 ) : isOwner ? (
-                  <Link className="btn primary" href={`/claim/${c.id}`} style={{ marginTop: 10 }}>확인하고 보내기</Link>
+                  <Link className="btn primary" href={`/claim/${c.id}`} style={{ marginTop: 10 }}>{c.sendBlock ? "까닭 보기" : "확인하고 보내기"}</Link>
                 ) : (
                   <>
-                    <p><span aria-hidden>🔒</span> {subject.name} 님이 ‘보내기’를 눌러야 접수돼요.</p>
+                    {!c.sendBlock && <p><span aria-hidden>🔒</span> {subject.name} 님이 ‘보내기’를 눌러야 접수돼요.</p>}
                     <Link className="btn secondary" href={`/claim/${c.id}`} style={{ marginTop: 6 }}>준비한 내용 보기</Link>
                   </>
                 )}
@@ -99,7 +101,10 @@ export default async function ClaimsPage() {
                     <p className="notice">⚠️ 읽지 못한 서류가 있어 금액을 다 정하지 못했어요. 눌러서 확인해 주세요.</p>
                   ) : null}
 
-                  {status === "paid" ? (
+                  {status === "paid" && c.nothingPaid ? (
+                    // 지급액 0원 — '보험금 0원이 들어왔어요'라고 하지 않는다. 알림(본체)과 같은 말 (v3 5차 검토 L5-6)
+                    <p><strong>받을 보험금이 없어요</strong> (심사 끝)<br /><span className="f-sub">{c.nothingPaid.why}</span></p>
+                  ) : status === "paid" ? (
                     <p><span aria-hidden>💰 </span>보험금 <strong className="f-amount">{won(c.paidAmount ?? c.estAmount)}</strong>이 들어왔어요<br /><span className="f-sub">{c.account} 계좌{c.staffCheck === "done" ? " · 보험사 담당자가 원본으로 확인(모의)" : ""}</span></p>
                   ) : fixed ? (
                     <p>확정 예상액 <strong className="f-amount">약 {won(c.estAmount)}</strong><br /><span className="f-sub">서류를 읽고 계산했어요. 심사 결과에 따라 달라질 수 있어요.</span></p>

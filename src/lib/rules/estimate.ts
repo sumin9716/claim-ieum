@@ -865,6 +865,18 @@ function basisOf(source: RoughBasisSource, riders: boolean): RoughBasis {
 }
 
 /**
+ * 어림이 한 값(low === high)으로 나왔을 때의 근거 글 — '약 300원' 바로 아래에서 '범위가 넓어요'라고 하면 어긋난다 (v3 5차 검토 D5-9).
+ * 출처(source)는 그대로 두고 범위를 말하는 대목만 뺀다. 한 값이어도 서류를 읽기 전의 어림이라는 사실은 남긴다
+ */
+function singleBasis(basis: RoughBasis): RoughBasis {
+  if (basis.source === "split") return { source: basis.source, text: basis.text.replace("급여·비급여 나눔을 알아 범위를 좁혔어요.", "급여·비급여 나눔을 알고 어림했어요.") };
+  if (basis.source === "s24") {
+    return { source: basis.source, text: "실손24 조회로 진료 종류는 알지만, 급여·비급여 나눔은 서류를 읽어야 알 수 있어요. 보상하지 않는 항목이 있으면 줄 수 있어요." };
+  }
+  return { source: basis.source, text: "카드 결제 금액만 알고 어림했어요. 진료 종류도 병원 이름으로 짐작했어요." };
+}
+
+/**
  * 같은 날 묶음의 대략 계산. 4세대·노후실손처럼 외래와 약국을 합쳐 공제하는 판에서는
  * 약값만 따로 보면 공제 미만이어도 묶으면 받을 돈이 생기므로, 묶음 단위로 보고 건별로 나눠 준다.
  *
@@ -1039,7 +1051,7 @@ function roughCompute(members: readonly (RoughInput & { id: string })[], policy:
     return {
       amount: low, low, high, exact: false,
       notes: basis.source === "split" ? notes.map((x) => (x === NOTE_ROUGH_BEFORE_READ ? NOTE_ROUGH_SPLIT : x)) : notes,
-      lines, skipReason: high > 0 ? null : (reasonA ?? "below_deductible"), basis,
+      lines, skipReason: high > 0 ? null : (reasonA ?? "below_deductible"), basis: low === high ? singleBasis(basis) : basis,
     };
   };
   const anyRiders = riders.length > 0 && members.some((m) => m.kind !== "pharmacy");

@@ -173,7 +173,10 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
       {asRead && Object.keys(asRead).length > 0 && (
         <div className="notice" role="note">
           <p>
-            고친 금액이 {doc.amountHold!.how}({won(doc.amountHold!.found)})과 달라 보험사 담당자가 확인하게 돼요(모의).
+            {/* 견줄 결제 기록이 없거나 급여·비급여 나눔만 옮긴 경우(v3 5차 L5-1)에는 '…(금액)과 달라'가 맞지 않는다 — 본체의 글을 그대로 쓴다 */}
+            {doc.amountHold!.kind === "mismatch"
+              ? <>고친 금액이 {doc.amountHold!.how}({won(doc.amountHold!.found)})과 달라 보험사 담당자가 확인하게 돼요(모의).</>
+              : <>{doc.amountHold!.text}{/[.요)]$/.test(doc.amountHold!.text) ? "" : "."}</>}
             {doc.amountHold!.ocrReceipt !== null && <> 서류에서 읽은 금액은 <strong>{won(doc.amountHold!.ocrReceipt)}</strong>이에요.</>}
           </p>
           <button type="button" className="btn secondary small" onClick={restore}>금액을 서류에서 읽은 대로 되돌리기</button>

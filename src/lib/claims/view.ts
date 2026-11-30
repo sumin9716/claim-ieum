@@ -6,13 +6,14 @@ import { AppError, getUser, type Ctx } from "../core";
 import { all, demoNow, run } from "../db";
 import { fixJosa, isUpTo, josa, koDate, rangeIs, rangeText, won } from "../format";
 import { getHospital } from "../hospital";
+import { getClaim as insurerClaim, type StaffCheck } from "../insurer";
 import {
   daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore, roughEstimateGroup,
   type DocRequirement, type PremiumNotice, type Risk,
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
-import { amountHoldOf, docNeeds, foundShort, isClaimable, isDead, isHeld, isLive, isOpen, loadBoard, zeroText, type AmountHoldRecord, type Board, type DocNeeds } from "./board";
+import { ALONE_ZERO_TEXT, amountHoldOf, apartNote, docNeeds, foundShort, holdKindOf, isClaimable, isDead, isHeld, isLive, isOpen, loadBoard, STAFF_PAID_NOTE, togetherNote, zeroText, type AmountHoldKind, type AmountHoldRecord, type Board, type DocNeeds } from "./board";
 import { UNREACHABLE_TABLE } from "./schema";
 import { claimMeta, type CaseRow, type DocRow, type ExcludedWhy } from "./store";
 
@@ -63,6 +64,12 @@ export interface CaseView extends GapCase {
    * 그 건의 paid 는 어림에 쓴 찾을 때의 낸 돈(카드 결제액)이다 — 화면의 '낸 돈'과 계산 줄이 같은 금액을 쓰게 (v3 4차 재검증)
    */
   heldPaid: number | null;
+  /**
+   * (L5-1) heldPaid 가 있을 때 왜 담당자에게 넘기는지. mismatch: 찾을 때의 낸 돈(카드 결제액 등)과 다름 — paid 는 그 낸 돈 /
+   * no_record: 견줄 결제 기록이 없음 — paid 는 서류에서 읽은 금액(읽지 못했으면 고친 금액) / split_moved: 합계는 같고 급여·비급여 나눔만 다름.
+   * 그런 영수증이 없으면 null
+   */
+  heldKind: AmountHoldKind | null;
   docs: CaseDocView[];
   nextAction: NextAction;
   /** 지금 상태를 쉬운 말로 */
@@ -75,6 +82,23 @@ export interface CaseView extends GapCase {
   excludedWhy: ExcludedWhy[];
   /** 같은 묶음(같은 날 같은 질병의 외래·약국)의 다른 건 id — 함께 청구하면 공제가 한 번만 적용된다 */
   groupMates: string[];
+  /**
+   * (v3 5차 K1) 이 건의 예상 보험금이 같은 날 짝 건과 '한 청구서로 함께 보낼 때'의 금액이면 그 말 한 문장
+   * ('같은 날 내당약국 건과 한 청구서로 함께 보낼 때의 금액이에요. 따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — …).').
+   * 이 건만 보내면 0원이면 끝이 '이 건만 보내면 공제를 따로 빼서 0원이에요(모의 규칙 — …).'로 바뀐다.
+   * 아직 청구서에 없는 건에만 나온다. 같은 말이 estimate.notes 에도 들어 있다. 해당 없으면 null
+   */
+  togetherNote: string | null;
+  /**
+   * (K1) togetherNote 가 있는 건: 짝 건 없이 이 건만 한 청구서로 보낼 때의 금액 범위. high 가 0 이면 이 건만으로는 청구서를 만들 수 없다
+   * (draftClaim 이 409 로 까닭을 말한다 — 짝 건도 청구할 수 있으면 draftClaim 이 저절로 함께 담는다). 해당 없으면 null
+   */
+  aloneEstimate: { low: number; high: number } | null;
+  /**
+   * (K1) 짝 건을 함께 계산하지 않아 이 건에서 공제를 따로 뺐으면 그 말 한 문장 — 이 건이 담긴 청구서에 짝이 없거나, 짝을 이미 따로 보냈다.
+   * 같은 말이 estimate.notes 에도 들어 있다. 해당 없으면 null
+   */
+  apartNote: string | null;
   /** 이 건이 담긴 청구서 (없으면 null) */
   claimId: string | null;
   /** 청구 대상으로 세는 건인가 (찾음 · 확인 필요 · 준비됨) */
@@ -203,6 +227,8 @@ const labels = (list: readonly DocRequirement[]) => [...new Set(list.map((r) => 
 export { rangeIs, rangeText };
 
 interface ExplainExtra {
+  /** 같은 날 짝 건에 대한 덧말의 재료 (K1) */
+  partner: PartnerInfo;
   fb: S24Fallback | null;
   /** 고친 금액 때문에 담당자 확인으로 넘기는 영수증의 기록 (없으면 null) — R4-6 */
   hold: AmountHoldRecord | null;
@@ -213,13 +239,37 @@ interface ExplainExtra {
 }
 
 /**
- * 서류는 다 확인했는데 같은 날 묶음의 다른 건 때문에 금액이 어림인 건의 덧말 (v3 2차 검토 R2-13).
- * '서류를 읽기 전'이 아니라 무엇을 기다리는지 말한다. 그 밖의 건은 빈 문자열
+ * 같은 날 공제를 함께 나누는 짝 건이 있는 건의 덧말. 그런 짝이 없으면 빈 문자열.
+ *  - 서류는 다 확인했는데 짝 건 때문에 금액이 어림이면 '서류를 읽기 전'이 아니라 무엇을 기다리는지 말한다 (v3 2차 검토 R2-13)
+ *  - 아직 청구서에 없는 건의 금액은 짝 건과 '한 청구서로 함께 보낼 때'의 금액임을 말한다 — 청구서는 담긴 건만으로 계산하므로
+ *    따로 보내면 공제를 따로 뺀다 (v3 5차 K1)
+ *  - 청구서에 담긴 건인데 짝이 그 청구서에 없으면(또는 짝을 이미 따로 보냈으면) 공제를 따로 뺀 금액임을 말한다
  */
-function partnerText(est: Estimate): string {
-  if (est.exact || est.roughReason !== "group_partner" || !est.waitingFor?.length) return "";
-  const names = [...new Set(est.waitingFor.map((w) => w.hospitalName))].join("·");
-  return ` 같은 날 ${names} 건과 공제를 함께 나눠요 — 그 건의 서류를 읽으면 금액이 정해져요. 함께 청구하면 좋아요.`;
+function partnerText(x: PartnerInfo): string {
+  const { est } = x;
+  if (x.apart) return ` ${x.apart}`;
+  if (!est.exact && est.roughReason === "group_partner" && est.waitingFor?.length) {
+    const names = [...new Set(est.waitingFor.map((w) => w.hospitalName))].join("·");
+    return ` 같은 날 ${names} 건과 공제를 함께 나눠요 — 그 건의 서류를 읽으면 금액이 정해져요.`
+      + (x.togetherNames ? ` ${x.togetherNames} 건과 한 청구서로 함께 보낼 때의 금액이에요.` : " 함께 청구하면 좋아요.");
+  }
+  return x.togetherNames ? ` 같은 날 ${x.togetherNames} 건과 한 청구서로 함께 보낼 때의 금액이에요(공제를 함께 나눠요).` : "";
+}
+/**
+ * '청구서를 만들어 보내면 돼요' 자리의 끝말. 이 건만 보내면 0원인 건(K1)은 혼자서는 청구서를 만들 수 없으므로(draftClaim 409)
+ * 짝 건과 함께 담아야 한다고 말한다. 고친 금액 때문에 담당자가 금액을 정하는 건은 혼자 보낼 수 있어 평소 말 그대로
+ */
+const closing = (x: PartnerInfo, usual: string) => (x.aloneZero && x.togetherNames
+  ? `${x.togetherNames} 건과 한 청구서에 함께 담아 보내야 해요 — ${ALONE_ZERO_TEXT}`
+  : usual);
+interface PartnerInfo {
+  est: Estimate;
+  /** 짝 건 없이 이 건만 보내면 0원인가 (고친 금액으로 담당자가 정하는 건은 거짓) */
+  aloneZero: boolean;
+  /** 아직 청구서에 없는 건: 함께 보낼 때의 금액에 함께 넣은 짝 건들의 이름. 없으면 null */
+  togetherNames: string | null;
+  /** 짝을 함께 계산하지 않아 공제를 따로 뺐다는 말 (board.apartNote). 없으면 null */
+  apart: string | null;
 }
 
 /**
@@ -227,10 +277,19 @@ function partnerText(est: Estimate): string {
  * 담당자가 병원 기록으로 산정하고, 그 전까지는 찾을 때의 낸 돈(카드 결제액 등)으로 어림한 범위만 말한다.
  * (3차에서는 '서류 확인이 끝났어요. 예상 보험금은 약 93,000원이에요'처럼 고친 금액을 확정값으로 보였다 — 담당자는 300원 지급)
  */
-function heldText(c: CaseRow, hold: Pick<AmountHoldRecord, "receipt" | "found">, est: Estimate): string {
+function heldText(c: CaseRow, hold: Pick<AmountHoldRecord, "receipt" | "found" | "ocrReceipt" | "kind">, est: Estimate): string {
   const how = foundShort(c);
-  return `고친 영수증 금액(${won(hold.receipt)})이 ${josa(`${how}(${won(hold.found)})`, "과/와")} 달라, 보내면 보험사 담당자가 확인한 뒤 지급해요(모의) — `
-    + `지급액은 담당자가 병원 기록으로 산정해요. ${how} 기준으로는 ${rangeIs(est.low, est.high)}.`;
+  const tail = "보내면 보험사 담당자가 확인한 뒤 지급해요(모의) — 지급액은 담당자가 병원 기록으로 산정해요.";
+  const kind = holdKindOf(hold);
+  // 견줄 결제 기록이 없거나 급여·비급여 나눔만 옮긴 경우 (v3 5차 검토 L5-1)
+  if (kind === "no_record") {
+    return `고친 영수증 금액(${won(hold.receipt)})을 견줄 결제 기록이 없어, ${tail} `
+      + `${hold.ocrReceipt !== null ? `서류에서 읽은 금액(${won(hold.ocrReceipt)})` : "고친 금액"} 기준으로는 ${rangeIs(est.low, est.high)}.`;
+  }
+  if (kind === "split_moved") {
+    return `고친 영수증 금액의 급여·비급여 나눔이 서류에서 읽은 것과 달라, ${tail} ${how}(${won(hold.receipt)}) 기준으로는 ${rangeIs(est.low, est.high)}.`;
+  }
+  return `고친 영수증 금액(${won(hold.receipt)})이 ${josa(`${how}(${won(hold.found ?? 0)})`, "과/와")} 달라, ${tail} ${how} 기준으로는 ${rangeIs(est.low, est.high)}.`;
 }
 
 function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirement[], est: Estimate, s24Now: S24Block | null, x: ExplainExtra): string {
@@ -256,7 +315,7 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
       if (x.expired) return `청구 기한(${koDate(x.deadline)})이 지나 이 청구서는 보낼 수 없어요. 청구서를 지워 주세요. 사정이 있으면 우체국 창구에 물어보세요.`;
       if (fb?.paperReady) return `청구서가 준비됐어요. ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 보내요. 본인이 '보내기'를 누르면 접수돼요.`;
       if (fb?.permanent) return `${BLOCK_TEXT[fb.block]} 청구서를 지우고 이 진료에 ${labels(fb.paperNeeds.missing)} 사진을 올린 뒤 다시 만들어 주세요.`;
-      return `청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.${partnerText(est)}`;
+      return `청구서가 준비됐어요. 본인이 '보내기'를 누르면 접수돼요.${partnerText(x.partner)}`;
     case "review": return "올린 서류에 확인할 곳이 있어요. 읽은 값이 맞는지 봐 주세요.";
     case "reading": return "서류를 읽고 있어요. 잠시만 기다려 주세요.";
     case "ready": {
@@ -264,16 +323,16 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
         // 고친 금액은 확정값이 아니다 — '서류 확인이 끝났어요. 예상 보험금은 …'이라고 하지 않는다 (R4-6)
         return `${heldText(c, x.hold, est)} ${action === "need_docs" ? `청구하려면 ${labels(missing)}이(가) 더 필요해요.` : "청구서를 만들어 보내면 돼요."}`;
       }
-      const partner = partnerText(est);
+      const partner = partnerText(x.partner);
       if (fb?.paperReady) {
-        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${VIA_PHOTO_TEXT[fb.block]} 올린 서류 사진으로 청구서를 만들어 보내면 돼요.`;
+        return `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${VIA_PHOTO_TEXT[fb.block]} ${closing(x.partner, "올린 서류 사진으로 청구서를 만들어 보내면 돼요.")}`;
       }
       if (fb && action === "need_docs") {
         return `서류를 읽었어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${VIA_PHOTO_TEXT[fb.block]} 사진으로 내야 해요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
       }
       return action === "need_docs"
         ? `서류를 읽었어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} 청구하려면 ${labels(missing)}이(가) 더 필요해요.`
-        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} 청구서를 만들어 보내면 돼요.`;
+        : `서류 확인이 끝났어요. 예상 보험금은 ${rangeIs(est.low, est.high)}.${partner} ${closing(x.partner, "청구서를 만들어 보내면 돼요.")}`;
     }
     default:
       if (c.route === "s24") {
@@ -282,7 +341,7 @@ function explainOf(c: CaseRow, action: NextAction, missing: readonly DocRequirem
         if (s24Now) return missing.length ? `${BLOCK_TEXT[s24Now]} 필요한 서류: ${labels(missing)}.` : BLOCK_TEXT[s24Now];
         return action === "need_docs"
           ? `영수증은 병원이 바로 보내 주지만, ${labels(missing)}은(는) 병원에서 받아 사진으로 올려야 해요.`
-          : "병원이 서류를 바로 보내 줄 수 있어요. 청구서를 만들어 보내기만 하면 돼요.";
+          : `병원이 서류를 바로 보내 줄 수 있어요. ${closing(x.partner, "청구서를 만들어 보내기만 하면 돼요.")}`;
       }
       // 영수증은 읽었는데 다른 서류가 모자란 경우
       if (c.coveredSelf != null && missing.length) return `영수증을 읽었어요. 청구하려면 ${labels(missing)}이(가) 더 필요해요.`;
@@ -344,8 +403,36 @@ export function premiumNotice(b: Board, caseIds: readonly string[]): PremiumView
   return { ...notice, rough, message: rough && notice.message ? `${notice.message} ${ROUGH_PREMIUM_NOTE}` : notice.message };
 }
 
+/**
+ * 이 건이 담긴 청구를 보험사 담당자가 원본으로 정해 지급했으면 그 기록 (v3 5차 검토 L5-8). 아니면 null.
+ * amount: 담당자가 이 건에 정한 금액 (예전 기록이라 건별 금액이 없으면 null)
+ */
+const staffSeen = new WeakMap<Board, Map<string, StaffCheck | null>>();
+function staffPaidOf(b: Board, c: CaseRow): { amount: number | null } | null {
+  if (c.stage !== "claimed" || !c.claimId) return null;
+  const r = b.claims.find((x) => x.id === c.claimId);
+  if (!r || r.state !== "sent" || !r.receiptNo) return null;
+  let seen = staffSeen.get(b);
+  if (!seen) staffSeen.set(b, seen = new Map());
+  if (!seen.has(r.id)) seen.set(r.id, insurerClaim(r.receiptNo)?.staff ?? null);
+  const staff = seen.get(r.id);
+  if (!staff) return null;
+  return { amount: staff.caseAmounts?.[r.caseIds.indexOf(c.id)] ?? null };
+}
+
 export function buildCaseView(b: Board, c: CaseRow): CaseView {
-  const e = b.est.get(c.id)!;
+  const computed = b.est.get(c.id)!;
+  // 담당자가 정해 지급한 건: 지급 전의 어림(범위·'담당자가 확인해 정해요'·'짝 건의 서류를 읽으면 …')을 현재형으로 보이지 않는다 (L5-8)
+  const staffPaid = staffPaidOf(b, c);
+  const e = !staffPaid ? computed : {
+    ...computed,
+    estimate: staffPaid.amount !== null
+      ? {
+        amount: staffPaid.amount, low: staffPaid.amount, high: staffPaid.amount, exact: true,
+        lines: [{ label: "보험사 담당자가 정한 금액", amount: staffPaid.amount }], notes: [STAFF_PAID_NOTE],
+      } satisfies Estimate
+      : { ...computed.estimate, notes: [STAFF_PAID_NOTE] },
+  };
   const deadline = deadlineOf(c);
   const left = daysLeftOf(deadline, b.today);
   const expired = isExpired(deadline, b.today);
@@ -361,8 +448,21 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
   const needs = fb && (fb.permanent || fb.paperReady) ? fb.paperNeeds : docNeeds(c, b.cases, b.docs);
   // 고친 금액 때문에 담당자 확인으로 넘기는 영수증 (보낸 건은 청구 내역이 따로 말한다)
   const anyHeld = b.docs.find((d) => d.caseId === c.id && isLive(d) && isHeld(d));
-  const heldAmt = anyHeld ? amountHoldOf(anyHeld.parsed) : null;
+  const heldRecord = anyHeld ? amountHoldOf(anyHeld.parsed) : null;
+  // 담당자가 이미 금액을 정해 지급했으면 '고친 금액은 담당자가 확인해요'는 끝난 일이다 (L5-8)
+  const heldAmt = staffPaid ? null : heldRecord;
   const hold = c.stage !== "claimed" ? heldAmt : null;
+
+  // 같은 날 공제를 함께 나누는 짝 건 (K1): 아직 청구서에 없는 건의 금액은 '함께 보낼 때'의 금액이다
+  const mateRows = (ids: readonly string[]) => ids.map((id) => b.cases.find((m) => m.id === id)).filter((m): m is CaseRow => !!m);
+  const tog = !c.claimId && c.stage !== "claimed" && !isDead(c) ? mateRows(e.togetherIds) : [];
+  const ap = !isDead(c) ? mateRows(e.apartIds) : [];
+  const aloneEst = tog.length ? e.alone : null;
+  const aloneZero = !!aloneEst && aloneEst.high <= 0;
+  const partner: PartnerInfo = {
+    est: e.estimate, aloneZero: aloneZero && !hold, togetherNames: tog.length ? [...new Set(tog.map((m) => m.hospitalName))].join("·") : null,
+    apart: ap.length ? apartNote(ap, !!c.claimId) : null,
+  };
 
   let nextAction: NextAction = "none";
   if (nothing) nextAction = "none";
@@ -392,22 +492,28 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     required: needs.required, missing: live ? needs.missing : [], docNotes: needs.notes,
     s24DocTypes: c.route === "s24" ? s24DocTypes ?? [] : [],
     // 고친 금액은 담당자가 확인한다 — 어림은 찾을 때의 낸 돈으로 하므로 '낸 돈'도 그 금액으로 보인다 (R4-6 의 화면 짝)
-    ...(heldAmt ? { paid: heldAmt.found } : {}),
+    // (견줄 결제 기록이 없는 건은 서류에서 읽은 금액으로 어림한다 — L5-1)
+    ...(heldRecord ? { paid: heldRecord.found ?? heldRecord.ocrReceipt ?? c.paid } : {}),
     heldPaid: heldAmt ? heldAmt.receipt : null,
+    heldKind: heldAmt ? holdKindOf(heldAmt) : null,
     docs: b.docs.filter((d) => d.caseId === c.id).map(docView),
     nextAction,
     // 조사는 받침에 맞게 서버에서 끝낸다 — 알림·도우미가 이 문장을 그대로 옮긴다
-    explain: fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { fb, hold, deadline, expired, nothing })
+    explain: staffPaid ? `${STAFF_PAID_NOTE} 자세한 것은 '청구 내역'에서 볼 수 있어요.`
+      : fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { partner, fb, hold, deadline, expired, nothing })
       // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1).
       // ready 단계는 explainOf 가 이 말로 시작한다 (R4-6). 청구서에 담긴 건 등은 그 단계의 말 뒤에 붙인다
       + (hold && c.stage !== "ready" ? ` ${heldText(c, hold, e.estimate)}` : "")),
     groupMates: c.groupKey ? b.cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m)).map((m) => m.id) : [],
+    togetherNote: tog.length ? togetherNote(tog, aloneZero) : null,
+    aloneEstimate: aloneEst,
+    apartNote: partner.apart,
     open,
     hospital: hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null,
     s24Now: open ? s24Now : null,
     planLabel: policy ? planSpec(policy).label : null,
     premium: c.confirmed && isOpen(c) ? premiumNotice(b, [c.id]) : null,
-    belowRough: c.confirmed && e.estimate.exact ? belowRoughOf(c, e.estimate, earlierRough(b, c)) : null,
+    belowRough: c.confirmed && e.estimate.exact && !staffPaid ? belowRoughOf(c, e.estimate, earlierRough(b, c)) : null,
   };
 }
 

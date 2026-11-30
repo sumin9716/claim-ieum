@@ -1,5 +1,5 @@
 /**
- * 전 구간 시나리오 A~J (I 는 폭 360px·글씨 130% 의 사용성, J 는 2차·3차 검토의 새 항목). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
+ * 전 구간 시나리오 A~J (I 는 폭 360px·글씨 130% 의 사용성, J 는 2~5차 검토의 새 항목). 가상 인물과 기준일(2026-11-27)이 고정이라 건수·금액·남은 날수를 그대로 단언한다.
  * 선택자는 역할·이름(접근성 트리) 기준이다 — 어르신이 화면에서 읽는 말이 바뀌면 시험도 같이 알게 된다.
  *
  * 닻 진료(가상 데이터에 일부러 심어 둔 건 — docs/DATA.md):
@@ -394,6 +394,32 @@ scenario("B", "김영자 — 시행 전 진료(K1)를 종이 사진으로, 현�
     match(t, /서류 3장|3장/, "접수된 서류 수");
   });
 
+  s.step("영수증보다 먼저 올린 통원확인서(K5, 흔한 사진)는 건에 붙지 못해도 /upload 의 '확인을 기다리는 서류'에 남는다 (5차 D5-1)", async (c) => {
+    const p = c.page;
+    const before = (await casesOf(c)).length;
+    await c.go("/upload");
+    const demo = p.getByRole("region", { name: /시연 도우미/ });
+    // 사진 상태 '보통'(흔한 사진): 병원 이름이 또렷하지 않게 읽혀 '확인 필요'가 된다 — 같은 사진은 늘 같게 읽힌다
+    await demo.getByText("보통", { exact: true }).first().click();
+    await demo.getByRole("button", { name: "📷 통원확인서 사진 흉내(시연)" }).click();
+    await waitRead(c);
+    const res = p.getByRole("status").filter({ hasText: /확인 필요 — 통원확인서/ }).first();
+    await res.waitFor({ timeout: 30_000 });
+    const t = await c.text(res);
+    match(t, /이 서류에 맞는 진료 건을 아직 찾지 못했어요/, "건에 붙지 못했다는 말");
+    match(t, /바로 아래 ‘확인을 기다리는 서류’에서 표시된 값을 확인하고 ‘확정’을 눌러 주세요/, "확인 칸이 있는 곳");
+    // 전에는 '아래 서류에서 확정을 눌러 주세요'라고만 하고 서류 카드도 확정 단추도 없었다
+    const loose = p.locator("#loose");
+    await loose.getByRole("heading", { name: /확인을 기다리는 서류 1장/ }).waitFor();
+    eq(await loose.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).count(), 1, "확정 단추 수");
+    eq((await casesOf(c)).length, before, "확인서만으로는 새 건이 생기지 않는다");
+    await c.shot("확인을 기다리는 서류");
+    // 화면을 떠났다 와도 남아 있다
+    await c.go("/gaps");
+    await c.go("/upload");
+    await p.locator("#loose").getByRole("heading", { name: /확인을 기다리는 서류 1장/ }).waitFor();
+  });
+
   s.step("현금·미연계 진료(K5)는 목록에 없다가, /upload 에 영수증 사진을 올리면 새 건이 된다", async (c) => {
     const p = c.page;
     const before = await casesOf(c);
@@ -418,6 +444,24 @@ scenario("B", "김영자 — 시행 전 진료(K1)를 종이 사진으로, 현�
     eq(k5.route, "paper", "K5 경로");
     eq(k5.foundBy, "upload", "K5 를 찾은 곳");
     await c.shot("K5 새 건");
+  });
+
+  s.step("/upload 로 돌아가 기다리던 통원확인서를 확정하면 영수증으로 생긴 K5 건에 붙는다 (5차 D5-1)", async (c) => {
+    const p = c.page;
+    await c.go("/upload");
+    const loose = p.locator("#loose");
+    await loose.getByRole("heading", { name: /확인을 기다리는 서류 1장/ }).waitFor();
+    await loose.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).click();
+    await p.waitForURL(/\/gaps\/gc_\w+/, { timeout: 60_000 });
+    await p.getByRole("heading", { name: "수성맑은빛안과의원", level: 1 }).waitFor();
+    await c.see("올린 서류를 이 진료에 붙였어요");
+    await c.settle();
+    const k5 = (await casesOf(c)).find((x) => x.hospitalName === "수성맑은빛안과의원");
+    const cert = k5.docs.find((d) => d.docType === "visit_cert" && d.status !== "rejected");
+    eq(cert?.status, "ok", "K5 건에 붙은 통원확인서");
+    await c.shot("확인서가 K5 건에 붙음");
+    await c.go("/upload");
+    await c.notSee("확인을 기다리는 서류");
   });
 });
 
@@ -735,6 +779,13 @@ scenario("E", "거부 사례 — 카드 전표 · 남의 서류 · 같은 서류
     const t = await c.text(res);
     match(t, /다른 분의 서류예요/, "사유");
     match(t, /서류의 환자 이름: /, "서류에서 읽은 이름을 알려 준다");
+    // 남의 서류 사진은 보관하지 않는다(그림 주소 404) — 알림에 깨진 그림을 두지 않는다 (5차 D5-6)
+    let broken = -1;
+    for (let i = 0; i < 20 && broken !== 0; i++) {
+      broken = await res.locator("img").evaluateAll((imgs) => imgs.filter((x) => x.complete && x.naturalWidth === 0).length + imgs.filter((x) => !x.complete).length);
+      if (broken !== 0) await p.waitForTimeout(250);
+    }
+    eq(broken, 0, "알림 안의 깨졌거나 불러오지 못한 그림 수");
     await c.shot("남의 서류 거부");
     eq((await casesOf(c)).length, c.state.before, "거부된 서류로는 새 건이 생기지 않아야 한다");
   });
@@ -1316,7 +1367,7 @@ async function fillMissing(c, caseId) {
   return v;
 }
 
-scenario("J", "2차·3차 검토 — 금액이 다른 까닭 · 고친 금액은 담당자 확인 · 읽지 못한 서류는 담당자 확인 뒤 지급 · 같은 날 짝 건 · 보내는 중에는 지울 수 없음", (s) => {
+scenario("J", "2~5차 검토 — 금액이 다른 까닭 · 고친 금액은 담당자 확인 · 읽지 못한 서류는 담당자 확인 뒤 지급 · 같은 날 짝 건 · 짝 없이 0원인 청구서는 보낼 수 없음 · 보내는 중에는 지울 수 없음", (s) => {
   s.step("영수증 금액이 카드 결제와 다르면 까닭을 큰 단추로 고른다 — 사람이 고친 금액이면 골라도 통과하지 않고 '보험사 담당자가 확인 (모의)' (R2-3 · R3-1)", async (c) => {
     const p = c.page;
     // 준비: 사진이 흐려 '확인 필요'가 된 영수증을 하나 만든다 (어두운 곳에서 급히 찍은 사진 — 같은 사진은 늘 같게 읽힌다)
@@ -1549,5 +1600,44 @@ scenario("J", "2차·3차 검토 — 금액이 다른 까닭 · 고친 금액은
     await c.shot("빼면 경고");
     // 뒷정리: 이 청구서는 보내지 않는다
     eq((await c.api("DELETE", `/api/claims/${claimId}`)).status, 200, "청구서 지우기");
+  });
+
+  s.step("짝을 빼서 '이 건만 보내면 0원'인 건만 남은 청구서는 보낼 수 없다 — 보내기 단추 대신 금액과 까닭, API 409, 지우고 다시 준비 (5차 K1)", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "한옥분");
+    const all = await casesOf(c);
+    const rx = all.find((x) => x.open && x.hospitalName === "범어한마음약국" && x.date === "2026-05-26");
+    ok(rx, "한옥분 범어한마음약국 2026-05-26 건 (앞 단계에서 서류를 갖췄다)");
+    const mate = all.find((x) => rx.groupMates.includes(x.id) && x.open && x.nextAction === "send");
+    ok(mate, "같은 날 바로 보낼 수 있는 짝 건");
+    const made = await c.api("POST", "/api/claims", { caseIds: [rx.id] });
+    eq(made.json?.ok, true, "청구서 준비");
+    const both = made.json.claim;
+    eq(both.cases.length, 2, "짝 건이 함께 담김");
+    eq(both.sendBlock, null, "함께 담긴 청구서는 보낼 수 있다");
+    const cut = await c.api("POST", `/api/claims/${both.id}/without`, { exclude: [mate.id] });
+    eq(cut.status, 200, "짝 건 빼기");
+    const alone = cut.json.claim;
+    // 청구서의 예상액은 담긴 건만으로 다시 계산된다 (전에는 함께 보낼 때의 금액이 남아, 보내면 0원이 지급됐다)
+    eq(alone.estHigh, 0, "약국 건만 남은 청구서의 예상액(큰 쪽)");
+    ok(both.estHigh > 0, `함께 담았을 때의 예상액(${both.estHigh})은 0원보다 커야 한다`);
+    match(alone.sendBlock, /이 건만 보내면 공제를 따로 빼서 0원이라 보낼 수 없어요\(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요\)/, "보낼 수 없는 까닭");
+    await c.go(`/claim/${alone.id}`);
+    await c.see("이 청구서는 지금 보낼 수 없어요");
+    await c.see(`${mate.hospitalName} 건과 한 청구서에 함께 담아 주세요`);
+    eq(await p.getByRole("button", { name: "보내기", exact: true }).count(), 0, "보내기 단추 수");
+    eq(await p.getByRole("group", { name: /동의/ }).count(), 0, "동의 칸 수");
+    await c.shot("보낼 수 없는 청구서");
+    const sent = await c.api("POST", `/api/claims/${alone.id}/send`);
+    eq(sent.status, 409, "보내기");
+    match(sent.json?.error, /아무것도 접수하지 않았어요/, "보내기 거절 사유");
+    eq((await c.api("GET", `/api/claims/${alone.id}`)).json.claim.state, "draft", "청구서는 그대로 작성 중");
+    // 화면의 '지우고 다시 준비하기' → 고르기 화면으로, 두 건 모두 다시 고를 수 있다
+    await p.getByRole("button", { name: "이 청구서 지우고 다시 준비하기" }).click();
+    await p.waitForURL(/\/claim(\?|$)/, { timeout: 30_000 });
+    await c.settle();
+    eq((await c.api("GET", `/api/claims/${alone.id}`)).status, 404, "지운 청구서");
+    const back = await casesOf(c);
+    for (const x of [rx, mate]) eq(back.find((v) => v.id === x.id)?.nextAction, "send", `${x.hospitalName} 건은 다시 청구서에 담을 수 있다`);
   });
 });

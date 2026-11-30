@@ -117,12 +117,18 @@ const HELD = { icon: "🧑‍💼", label: "보험사 담당자가 확인 (모�
 const REGISTERED_LEAD = /^등록된 이름은 [^.]*\. 서류에 적힌 번호[^.]*정리했어요\.\s*/;
 
 /** 올린 결과를 알리는 상자: 판정, 사유, 다음에 할 일 */
-export function ResultNote({ result, caseLink, thumb, onClose }: {
+export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClose }: {
   result: UploadResult;
   /** 올린 사진을 작게 함께 보여 줄지 (어느 사진의 결과인지 알 수 있게) */
   thumb?: boolean;
   /** 서류가 붙은 건으로 가는 링크를 보여 줄지 (/upload 화면에서) */
   caseLink?: boolean;
+  /**
+   * '확인 필요'인 서류의 확인 칸이 이 알림에서 보아 어디에 있는가 — '이렇게 하세요'가 실제로 있는 곳을 가리키게 (v3 5차 검토 D5-1).
+   *   above: 건 화면 — 이 알림 위의 '읽은 값을 확인할 서류' / loose-below: /upload — 이 알림 아래의 '확인을 기다리는 서류' / below: 바로 아래
+   * 서류가 어느 건에도 붙지 못했으면(case 가 null) 건 화면에는 그 서류가 없다 — '목록에 없는 진료 올리기' 화면으로 보낸다
+   */
+  reviewAt?: "above" | "below" | "loose-below";
   onClose?: () => void;
 }) {
   const st = result.doc.held ? HELD : STATUS[result.doc.status];
@@ -134,13 +140,16 @@ export function ResultNote({ result, caseLink, thumb, onClose }: {
   const message = lead ? result.message.slice(lead[0].length).trim() : result.message;
   const next = result.doc.status === "rejected" ? nextStepFor(issue) : "";
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.focus(); }, [result]);
+  // 다른 분의 서류로 거부된 사진은 보관하지 않는다(그림 주소가 404) — 깨진 그림을 보이지 않는다. 서류 카드(DocCard)와 같은 방식 (D5-6)
+  const [noImage, setNoImage] = useState(false);
+  useEffect(() => { setNoImage(false); ref.current?.focus(); }, [result]);
+  const needsReview = result.doc.status === "review" && !result.doc.held;
   return (
     <div className={`result ${st.cls}`} role="status" tabIndex={-1} ref={ref}>
       <p className="result-h"><span aria-hidden>{st.icon}</span> {st.label} — {result.doc.label}</p>
-      {thumb && (
+      {thumb && !noImage && (
         // eslint-disable-next-line @next/next/no-img-element
-        <img className="result-thumb" src={`/api/docs/${result.doc.id}/image?w=240`} alt={`올린 사진 (${result.doc.label})`} />
+        <img className="result-thumb" src={`/api/docs/${result.doc.id}/image?w=240`} alt={`올린 사진 (${result.doc.label})`} onError={() => setNoImage(true)} />
       )}
       {reg && (
         <p className="reg-name">
@@ -150,7 +159,17 @@ export function ResultNote({ result, caseLink, thumb, onClose }: {
       )}
       {message && <p>{fixJosa(message)}</p>}
       {next && <p><strong>이렇게 하세요:</strong> {next}</p>}
-      {result.doc.status === "review" && !result.doc.held && <p><strong>이렇게 하세요:</strong> 아래 서류에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>}
+      {needsReview && (reviewAt === "loose-below" ? (
+        <p><strong>이렇게 하세요:</strong> 바로 아래 &lsquo;확인을 기다리는 서류&rsquo;에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>
+      ) : !result.case ? (
+        // 이 건에 붙지 못한 서류는 이 화면의 서류 목록에 없다 — 확인할 수 있는 화면으로 보낸다
+        <p>
+          <strong>이렇게 하세요:</strong> 아직 어느 진료에도 붙지 못한 서류예요. &lsquo;목록에 없는 진료 올리기&rsquo; 화면의 &lsquo;확인을 기다리는 서류&rsquo;에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.{" "}
+          <Link className="btn secondary small" href="/upload#loose">확인하러 가기</Link>
+        </p>
+      ) : (
+        <p><strong>이렇게 하세요:</strong> {reviewAt === "above" ? "위의 ‘읽은 값을 확인할 서류’에서" : "아래 서류에서"} 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>
+      ))}
       {caseLink && result.case && (
         <Link className="btn primary" href={`/gaps/${result.case.id}`}>
           {result.createdCase ? "새로 찾은 진료 보러 가기" : "이 진료 보러 가기"}
