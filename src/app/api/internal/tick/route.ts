@@ -8,7 +8,7 @@ import { settleDueClaims } from "@/lib/claims";
  * 몇 번 불러도 같은 알림을 두 번 보내지 않는다(claims.settleDueClaims).
  *
  * 누가 부를 수 있나:
- *   INTERNAL_TICK_TOKEN 이 있으면 'Authorization: Bearer <토큰>' 이 맞아야 한다(없거나 틀리면 401).
+ *   INTERNAL_TICK_TOKEN 이 있으면 'Authorization: Bearer <토큰>' 이 맞아야 한다(없거나 틀리면 401). 같은 토큰이 /api/health?detail=1 의 지표도 지킨다.
  *   없으면 같은 출처만 — 다른 사이트의 페이지가 브라우저로 부르지 못하게(Sec-Fetch-Site·Origin 확인). Origin 이 없는 도구(curl 등)는 받는다.
  * 응답: { ok: true, paid, notified, resumed }
  */

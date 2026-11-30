@@ -3,7 +3,7 @@ import { AutoRefresh } from "@/components/consoles/AutoRefresh";
 import { CLAIM_TAG, kst } from "@/components/consoles/labels";
 import { rangeText, won } from "@/lib/format";
 import {
-  ONLINE_CLAIM_LIMIT, PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, PROCESS_STEPS, REVIEW_AFTER_SEC, STAGE_LABELS, inbox,
+  ONLINE_CLAIM_LIMIT, PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, PROCESS_STEPS, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, inbox,
   reviewAmountKind,
 } from "@/lib/insurer";
 import { maskName } from "@/lib/silson24";
@@ -29,6 +29,19 @@ export default function InsurerInbox() {
         </div>
         <AutoRefresh seconds={5} />
       </div>
+
+      {/* 시연 안내 (6차 A19 · 가족·시연 검토 DEMO-1·3): 발표자가 이 화면을 어떻게 쓰면 되는지. 실제 시간이 아니라는 것을 먼저 밝힌다 */}
+      <details className="card c-guide" open={rows.length === 0}>
+        <summary><strong>시연 안내</strong> <span className="tag warn">실제 시간이 아니에요</span></summary>
+        <ol className="dots">
+          <li>청구이음 화면에서 ‘보내기’를 누르기 <b>전에</b> 이 화면을 옆 창에 열어 두세요. 5초마다 새로 그려 접수번호가 나타나는 것을 바로 보여 줄 수 있어요.</li>
+          <li>접수 → {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’ → {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어가요. 실손24로 온 서류가 있으면 서류를 다 읽은 뒤에야 지급돼요(서류 수에 따라 수십 초에서 몇 분).</li>
+          <li>사람이 확인할 것이 남은 청구(읽지 못한 서류·사람이 고친 금액 등)는 저절로 지급되지 않고 ‘담당자 확인 필요(모의)’로 가요.
+            접수번호를 눌러 ‘담당자 확인 완료(모의)’를 누르면 지급돼요. 서류 검토 결과가 {Math.round(STAFF_AFTER_SEC / 60)}분 넘게 없을 때도 같아요.</li>
+          <li>지급되면 청구이음의 ‘청구 내역’과 알림에 ‘지급 완료’가 보여요. 처음 상태로 돌리려면 입구의 ‘시연 자료 처음으로 되돌리기’를 쓰세요.</li>
+        </ol>
+        <p className="muted">모두 시연용 흉내예요(모의 규칙). 실제 우체국보험의 심사 시간·절차와 다르고, 실제 기관과 연결되지 않아요.</p>
+      </details>
 
       <div className="c-stats">
         <div className="c-stat"><span>접수 건</span><b>{rows.length}{rows.length === LIMIT ? "+" : ""}건</b></div>

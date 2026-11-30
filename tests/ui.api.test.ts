@@ -73,9 +73,9 @@ describe("access-6 올리기 API 의 크기 검사", () => {
     expect((await res.json()).error).toContain("사진 파일");
   });
 
-  it("형식이 multipart 가 아니면 400", async () => {
+  it("형식이 multipart 가 아니면 415 — 6차 A13: 받지 않는 형식은 handler 의 입구 검사가 먼저 막는다(예전 기대는 400)", async () => {
     const res = await docsPost(new Request("http://localhost:3000/api/docs", { method: "POST", body: "hello", headers: { "content-type": "text/plain" } }));
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(415);
   });
 });
 

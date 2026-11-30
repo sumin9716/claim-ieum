@@ -267,3 +267,24 @@ body:has(.console) { background: #eceff3; }
 .c-visit:hover { border-color: var(--c); }
 .c-docimg { display: block; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; max-height: 300px; background: #f1f3f6; }
 .c-docimg img { display: block; width: 100%; }
+
+/* 6차 A19: 접수함의 시연 안내 */
+.c-guide summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.c-guide ol { margin: 8px 0 4px; }
+.c-guide li { margin: 4px 0; }
+
+/* 6차 A19: 입구의 '진료 한 건의 여정' (입구 화면이 이 파일을 함께 불러온다 — .journey 아래만 꾸민다) */
+.journey { list-style: none; margin: 12px 0 4px; padding: 0; counter-reset: jstep; }
+.journey > li { position: relative; margin: 0; padding: 0 0 14px 44px; counter-increment: jstep; }
+.journey > li::before {
+  content: counter(jstep); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 800; background: var(--brand, #0b5c4d); color: #fff;
+}
+.journey > li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 34px; bottom: 2px; width: 2px; background: var(--line, #d9d4c8); }
+.journey > li.outside::before { background: #fff; color: var(--ink, #1c1b19); border: 2px solid var(--ink, #1c1b19); }
+.journey .j-who { display: inline-block; font-size: 0.8rem; font-weight: 700; border-radius: 6px; padding: 1px 6px; margin-right: 6px; vertical-align: middle; }
+.journey .j-who.app { background: var(--brand, #0b5c4d); color: #fff; }
+.journey .j-who.ext { background: #2b2a27; color: #fff; }
+.journey .j-title { font-weight: 700; }
+.journey .j-desc { display: block; color: var(--muted, #5d5a54); font-size: 0.95rem; }
+.journey a { font-weight: 600; }

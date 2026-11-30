@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "db:backup": "node --experimental-strip-types --no-warnings scripts/db-backup.mts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node e2e/run.mjs",
@@ -28,6 +29,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "axe-core": "4.10.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },

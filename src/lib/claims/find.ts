@@ -5,10 +5,10 @@
  * 이 단계에서 아는 것은 낸 돈(환자부담 총액)뿐이라 예상 보험금은 범위다. 급여·비급여는 서류를 읽어야 안다.
  * 현금으로 내고 실손24 에도 연계되지 않은 기관의 진료는 여기서 찾을 수 없다 — 그런 건은 영수증을 올려야 생긴다(의도된 한계).
  */
-import { audit, helpersOf, type Ctx } from "../core";
+import { audit, helpersOf, markLinked, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
 import { notify } from "./notice";
-import { demoNow, run, tx } from "../db";
+import { demoNow, tx } from "../db";
 import { deptsOf, findHospitalByName } from "../hospital";
 import { cardPayments } from "../mydata";
 import { blockReason, inquire } from "../silson24";
@@ -134,7 +134,7 @@ export function findGaps(ctx: Ctx): FindResult {
     // (6차 A10) 새로 찾은 건까지 넣어 이상 신호를 다시 정한다 (같은 진료가 올린 서류로 먼저 생겼던 경우 등)
     refreshAnomalies(subject);
     // 화면에 보이는 시각이라 시연 시계(날짜는 today())를 쓴다
-    run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", syncedAt, subject.id);
+    markLinked(subject.id, syncedAt);
   });
 
   const unreachable = groups.filter((g) => g.status !== "ok").map((g) => ({

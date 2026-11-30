@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { AppError } from "@/lib/core";
+import { logRequest } from "@/lib/http";
 import { confirmByStaff } from "@/lib/insurer";
 
 /**
@@ -8,6 +9,13 @@ import { confirmByStaff } from "@/lib/insurer";
  * 가상 기관 화면이라 로그인이 없다(머리띠에 밝힘). 청구이음 쪽 API 가 아니다.
  */
 export async function POST(req: Request): Promise<Response> {
+  const started = performance.now();
+  const res = await staffCheck(req);
+  logRequest(req, res.status, started);
+  return res;
+}
+
+async function staffCheck(req: Request): Promise<Response> {
   let receiptNo = "";
   try {
     const b: unknown = await req.json();

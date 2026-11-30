@@ -14,7 +14,7 @@
  *
  * 시각: 경과 시간(지급 60초·리스)은 실제 시각 now 로, 날짜로 세는 것(기한·미전송 일수)은 시연 날짜 today(now)(DEMO_TODAY 가 있으면 그 날)로 잰다.
  */
-import { AppError, activeDelegation, getUser, helpersOf } from "../core";
+import { AppError, activeDelegation, expireDelegations, getUser, helpersOf } from "../core";
 import { kstDate, today, tx } from "../db";
 import { addDays, daysBetween } from "../dates";
 import { koDate, rangeIs } from "../format";
@@ -49,6 +49,8 @@ export function settleDueClaims(now?: string): SettleResult {
   const at = now === undefined ? new Date() : new Date(now);
   if (Number.isNaN(at.getTime())) throw new AppError("시각이 올바르지 않아요.");
   const out: SettleResult = { paid: 0, notified: 0, resumed: 0 };
+  // ⓪ 허락 기한이 지난 가족 연결 정리(조회는 이미 기한으로 거른다 — 행만 정리)
+  expireDelegations(today(at));
   // ① 멈춘 올리기
   recoverStaleUploads(at);
   // ② 보낸 청구
