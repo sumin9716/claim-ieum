@@ -85,14 +85,24 @@ export function maskPhone(phone: string): string {
 const REJECT_WINDOW_DAYS = 30;
 const MAX_REJECTED = 3;
 
-function expireOld() {
-  run("UPDATE delegations SET status = 'revoked' WHERE status = 'active' AND expiresAt < ?", today());
+/**
+ * 허락 기한이 지난 연결을 '해제'로 바꾼다 (쓰기). 때가 된 일(claims.settleDueClaims)이 부를 자리다 — 화면 조회는 이것을 부르지 않고
+ * 아래의 조회 조건(LIVE)으로 지난 연결을 거른다. 입구 화면(GET /)이 열 때마다 UPDATE 를 3번 하던 것을 없앴다 (6차 A16 · ENG-09).
+ * 바꾼 행 수를 돌려준다.
+ */
+export function expireDelegations(day: string = today()): number {
+  return Number(run("UPDATE delegations SET status = 'revoked' WHERE status = 'active' AND expiresAt < ?", day).changes);
 }
+/** 쓰기 요청(허락·거절·해제·요청) 안에서만 부른다 */
+const expireOld = () => expireDelegations();
+
+/** 살아 있는 연결: active 이고 허락 기한(expiresAt)이 오늘을 넘지 않았다 — 기한이 지났지만 아직 정리되지 않은 행도 끊긴 것으로 본다 */
+const LIVE = "status = 'active' AND (expiresAt IS NULL OR expiresAt >= ?)";
+
 export function activeDelegation(seniorId: string, delegateId: string) {
-  expireOld();
   return get<Delegation>(
-    "SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND status = 'active'",
-    seniorId, delegateId,
+    `SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND ${LIVE}`,
+    seniorId, delegateId, today(),
   );
 }
 export type DelegationView = Delegation & {
@@ -107,13 +117,14 @@ export type DelegationView = Delegation & {
  * 알아낼 수 있었다 (v3 검토 access-4). 대신 자기가 적은 번호를 가려서 보여 준다.
  */
 export function delegationsOf(userId: string): DelegationView[] {
-  expireOld();
+  // 화면 조회라 쓰지 않는다 — 기한이 지난 연결은 조건으로 거른다 (6차 A16)
   const rows = all<DelegationView & { seniorPhone: string | null }>(
     `SELECT d.*, s.name AS seniorName, s.phone AS seniorPhone, g.name AS delegateName
        FROM delegations d LEFT JOIN users s ON s.id = d.seniorId JOIN users g ON g.id = d.delegateId
-      WHERE (d.seniorId = ? OR d.delegateId = ?) AND d.status IN ('pending','active')
+      WHERE (d.seniorId = ? OR d.delegateId = ?)
+        AND (d.status = 'pending' OR (d.status = 'active' AND (d.expiresAt IS NULL OR d.expiresAt >= ?)))
       ORDER BY d.requestedAt DESC`,
-    userId, userId,
+    userId, userId, today(),
   );
   return rows.map(({ seniorPhone, ...d }) => {
     if (d.delegateId !== userId || d.status !== "pending") return { ...d, seniorName: d.seniorName ?? "" };
@@ -134,6 +145,8 @@ export function requestDelegation(delegate: User, seniorPhone: string, relation:
   if (digitsOf(delegate.phone) === digits) throw new AppError("본인에게는 요청할 수 없어요.");
   const senior = get<User>("SELECT * FROM users WHERE REPLACE(phone, '-', '') = ?", digits);
   const seniorId = senior?.id ?? `${UNREGISTERED}${digits}`;
+  // 기한이 지난 연결이 '이미 연결된 가족'으로 막지 않게 먼저 정리한다 (쓰기 요청이라 여기서는 써도 된다)
+  expireOld();
   const dup = get<Delegation>(
     "SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND status IN ('pending','active')",
     seniorId, delegate.id,
@@ -243,4 +256,12 @@ export interface Ctx {
 
 /** 이 어르신에게 연결된(허락된) 가족들 */
 export const helpersOf = (seniorId: string) =>
-  all<Delegation>("SELECT * FROM delegations WHERE seniorId = ? AND status = 'active'", seniorId);
+  all<Delegation>(`SELECT * FROM delegations WHERE seniorId = ? AND ${LIVE}`, seniorId, today());
+
+/**
+ * 계약자의 자료를 찾았다고 적는다(조회 동의 뒤 찾기). 본체(claims/find.ts)가 users 표를 직접 고치던 것을 대신할 공개 함수 (6차 A16 계약) —
+ * 호출부를 바꾸는 것은 본체 담당.
+ */
+export function markLinked(userId: string, at: string): void {
+  run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", at, userId);
+}

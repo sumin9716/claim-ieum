@@ -27,6 +27,8 @@ CREATE TABLE audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actorId TEXT NOT NULL, subjectId TEXT NOT NULL,
   action TEXT NOT NULL, detail TEXT NOT NULL
 );
+-- 요청 수 제한의 토큰 통 (6차 A13, src/lib/limits/rate.ts): k = '묶음:사람', tokens = 남은 수, at = 마지막으로 쓴 때(ms)
+CREATE TABLE rate_buckets (k TEXT PRIMARY KEY, tokens REAL NOT NULL, at INTEGER NOT NULL);
 `;
 
 function seed() {
@@ -57,7 +59,7 @@ function seed() {
 
 export const CORE_MODULE: DbModule = {
   name: "core",
-  tables: ["users", "policies", "delegations", "notifications", "audit"],
+  tables: ["users", "policies", "delegations", "notifications", "audit", "rate_buckets"],
   schema: SCHEMA,
   seed,
 };

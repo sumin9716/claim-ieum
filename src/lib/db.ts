@@ -30,14 +30,39 @@ export interface DbModule {
 /** 시드 순서가 곧 의존 순서다: 인물 → 병원 진료 기록 → 결제·청구 이력 → 나머지 */
 const MODULES: DbModule[] = [CORE_MODULE, HOSPITAL_MODULE, MYDATA_MODULE, SILSON24_MODULE, INSURER_MODULE, CLAIMS_MODULE];
 
-const g = globalThis as unknown as { __claimIeumDb?: DatabaseSync };
+const g = globalThis as unknown as { __claimIeumDb?: DatabaseSync; __claimIeumDbFile?: string };
+
+/**
+ * 잠금을 기다리는 최대 시간(ms). 다른 프로세스가 쓰는 중이면 바로 'database is locked' 로 실패하지 않고 이만큼 기다린다 (6차 A16 · ENG-15).
+ * 0 이던 때는 같은 DB 를 쓰는 서버 두 개에서 화면 조회가 잠김 오류로 500 이 났다.
+ */
+export const BUSY_TIMEOUT_MS = 5000;
+
+/** DB 파일 위치 (DB_PATH, 없으면 .data/app.db) */
+export const dbFile = (): string => process.env.DB_PATH ?? path.join(process.cwd(), ".data", "app.db");
+
+/**
+ * 연결 설정 (6차 A16 · ENG-15). 트랜잭션 밖에서, 스키마를 보기 전에 한다.
+ *   busy_timeout 5000  잠금을 기다린다(위)
+ *   journal_mode=WAL   (파일 DB 만) 읽기가 쓰기를 막지 않고 쓰기가 읽기를 막지 않는다. 파일에 남는 설정이라 처음 한 번 바뀐다.
+ *                      되돌리기·DB 정리 때 app.db 와 함께 app.db-wal·app.db-shm 도 지운다(e2e 의 rmDb 는 이미 지운다)
+ *   synchronous=NORMAL WAL 에서 권하는 값 — 전원이 꺼지면 마지막 몇 개의 쓰기를 잃을 수 있지만 파일이 깨지지는 않는다
+ */
+function configure(d: DatabaseSync, file: string) {
+  d.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  if (file === ":memory:") return;
+  d.exec("PRAGMA journal_mode = WAL");
+  d.exec("PRAGMA synchronous = NORMAL");
+}
 
 export function db(): DatabaseSync {
   if (!g.__claimIeumDb) {
-    const file = process.env.DB_PATH ?? path.join(process.cwd(), ".data", "app.db");
+    const file = dbFile();
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     const d = new DatabaseSync(file);
+    configure(d, file);
     g.__claimIeumDb = d;
+    g.__claimIeumDbFile = file;
     // 여러 프로세스가 동시에 빈 DB 를 열어도 한 번만 만들어지도록 쓰기 잠금 안에서 확인한다
     d.exec("BEGIN IMMEDIATE");
     try {
@@ -126,4 +151,85 @@ export function resetDemo() {
     d.exec("DELETE FROM sqlite_sequence");
     for (const m of MODULES) m.seed?.();
   });
+  compact();
+}
+
+/**
+ * 빈 쪽을 돌려준다 (6차 A16 · ENG-15): 되돌리기는 서류 이미지까지 지워 21MB 가운데 97% 가 빈 쪽으로 남았다.
+ * VACUUM 은 파일 DB 에서만(메모리 DB 는 시험마다 되돌리므로 하지 않는다). 다른 연결이 오래 읽고 있어 못 하면 다음에 한다 — 되돌리기는 이미 끝났다.
+ * WAL 이면 VACUUM 이 쓴 기록을 본 파일로 옮기고 -wal 파일을 비운다.
+ */
+export function compact(): boolean {
+  const d = db();
+  if (g.__claimIeumDbFile === ":memory:" || d.isTransaction) return false;
+  try {
+    d.exec("VACUUM");
+    d.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return true;
+  } catch (e) {
+    console.warn("DB 빈 쪽 정리(VACUUM)를 이번에는 못 했어요 — 다음 되돌리기 때 다시 해요.", e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
+/** DB 상태 (읽기만): 저널 방식, 전체 쪽 수, 빈 쪽 수와 비율 — /api/health·지표 */
+export function dbStats(): { journal: string; pages: number; freePages: number; freeRatio: number } {
+  const d = db();
+  const one = (sql: string) => Object.values(d.prepare(sql).get() ?? {})[0];
+  const pages = Number(one("PRAGMA page_count"));
+  const freePages = Number(one("PRAGMA freelist_count"));
+  return { journal: String(one("PRAGMA journal_mode")), pages, freePages, freeRatio: pages ? Math.round((freePages / pages) * 1000) / 1000 : 0 };
+}
+
+/**
+ * 지금 DB 를 한 파일로 떠 둔다 (VACUUM INTO — 쓰는 중에도 일관된 한 시점의 사본, 빈 쪽 없이). 같은 이름이 있으면 실패한다.
+ * npm run db:backup 은 이 함수를 쓰지 않고 같은 문장을 직접 부른다(서버를 띄우지 않고, 없는 DB 를 새로 만들지 않게).
+ */
+export function backupTo(dest: string): void {
+  fs.mkdirSync(path.dirname(path.resolve(dest)), { recursive: true });
+  db().prepare("VACUUM INTO ?").run(dest);
+}
+
+const WRITE_SQL = /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER|VACUUM|BEGIN\s+IMMEDIATE)\b/i;
+
+/**
+ * 시험용 계측: fn 을 도는 동안 이 연결이 준비·실행한 SQL 문장을 모두 센다 (6차 A16 'GET 쓰기 0' · A17 '화면별 문장 수 예산').
+ * prepare 로 만든 문장은 실행할 때마다(run·get·all·iterate) 한 번, exec 는 부를 때 한 번 센다. 끝나면 원래대로 되돌린다.
+ * 비동기 fn 도 받는다 — 그동안 다른 일이 같은 연결을 쓰면 함께 세진다(시험에서만 쓴다).
+ */
+export async function countStatements<T>(fn: () => T | Promise<T>): Promise<{ result: T; statements: string[]; writes: string[] }> {
+  const d = db();
+  const statements: string[] = [];
+  const proto = Object.getPrototypeOf(d) as DatabaseSync;
+  const prepare = proto.prepare;
+  const exec = proto.exec;
+  const own = d as unknown as { prepare: DatabaseSync["prepare"]; exec: DatabaseSync["exec"] };
+  own.exec = function (sql: string) {
+    statements.push(sql.trim());
+    return exec.call(d, sql);
+  };
+  own.prepare = function (sql: string) {
+    const st = prepare.call(d, sql);
+    const text = sql.trim();
+    return new Proxy(st, {
+      get(target, key) {
+        const v = Reflect.get(target, key, target);
+        if (typeof v !== "function") return v;
+        if (key === "run" || key === "get" || key === "all" || key === "iterate") {
+          return (...a: unknown[]) => {
+            statements.push(text);
+            return (v as (...x: unknown[]) => unknown).apply(target, a);
+          };
+        }
+        return v.bind(target);
+      },
+    });
+  } as DatabaseSync["prepare"];
+  try {
+    const result = await fn();
+    return { result, statements: [...statements], writes: statements.filter((s) => WRITE_SQL.test(s)) };
+  } finally {
+    delete (own as Partial<typeof own>).prepare;
+    delete (own as Partial<typeof own>).exec;
+  }
 }
