@@ -29,7 +29,7 @@ export function handler<A extends unknown[]>(fn: (ctx: Ctx, ...args: A) => Promi
       }
       return json((await fn(ctx, ...args)) ?? { ok: true });
     } catch (e) {
-      if (e instanceof AppError) return json({ error: e.message }, e.status);
+      if (e instanceof AppError) return json({ ...e.extra, error: e.message }, e.status);
       console.error(e);
       return json({ error: "잠시 문제가 생겼어요. 다시 해 주세요." }, 500);
     }

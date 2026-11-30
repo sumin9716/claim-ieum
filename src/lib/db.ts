@@ -15,7 +15,7 @@ import { INSURER_MODULE } from "./insurer/schema";
 import { CLAIMS_MODULE } from "./claims/schema";
 
 /** 스키마가 바뀌면 올린다. 시연용 DB 라 옮기지 않고 새로 만든다 */
-const VERSION = 8;
+const VERSION = 9;
 
 export interface DbModule {
   name: string;

@@ -80,6 +80,9 @@ export function pastPayout(policy: Policy | undefined, hospitalType: HospitalTyp
     case "simple": // 유병력자: 30%, 최소 입원 10만·통원 2만원. 처방조제는 보장하지 않는다
       main = hospitalType === "pharmacy" ? 0 : base - Math.max(inpatient ? 100000 : 20000, base * 0.3);
       break;
+    case "gen5": // (6차 A18) 아직 계산하지 않는 판(5세대) — 지난 지급액을 지어내지 않는다 (시연 인물에는 이 판이 없다)
+      main = 0;
+      break;
   }
   // 3·4세대 특약의 자기부담: max(2만원, 30%)
   const rider = riderPaid > 0 ? riderPaid - Math.max(20000, riderPaid * 0.3) : 0;

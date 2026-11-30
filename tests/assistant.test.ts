@@ -41,13 +41,17 @@ describe("facts — 답의 재료", () => {
     expect(d.찾기를_해_봤는가).toBe(true);
     expect(d.요약).toMatchObject({ 청구할_수_있는_건수: open.length, 기한_임박_건수: 1, 금액이_확정됐는가: false });
     expect(d.받지_못한_보험금).toHaveLength(open.length);
-    // 위험도 높은 순 — 기한이 임박한 K1 이 맨 앞
-    expect(d.받지_못한_보험금[0]).toMatchObject({
+    // 목록 순서 그대로 — 6차 A08 로 목록이 청구공백 점수 v2(@/lib/ai/priority) 순이 되어, 기한이 임박한 K1 은 맨 앞(전: 위험도 순)이 아니라
+    // 받을 돈이 큰 백내장 입원(K3) 다음의 위 3건 안에 든다 (LOGIC-b — 순서가 바뀐 까닭으로 기대를 고침)
+    const k1 = d.받지_못한_보험금.findIndex((x) => x.병원 === "수성튼튼정형외과의원" && x.진료일 === "2024년 1월 12일");
+    expect(k1).toBeGreaterThanOrEqual(0);
+    expect(k1).toBeLessThan(3);
+    expect(d.받지_못한_보험금[k1]).toMatchObject({
       병원: "수성튼튼정형외과의원", 진료일: "2024년 1월 12일", 종류: "통원", 낸_돈: "97,200원", 서류_받는_길: "병원에서 서류를 받아 사진으로 올리기",
       다음_할_일: "서류가 더 필요함",
     });
-    expect(d.받지_못한_보험금[0].예상_보험금).toContain("서류를 읽기 전의 범위");
-    expect(d.받지_못한_보험금[0].청구_기한).toContain("기한 임박");
+    expect(d.받지_못한_보험금[k1].예상_보험금).toContain("서류를 읽기 전의 범위");
+    expect(d.받지_못한_보험금[k1].청구_기한).toContain("기한 임박");
     expect(d.청구_대상이_아닌_진료.some((x) => x.사유.includes("이미 청구") && x.건수 === 2)).toBe(true);
     const text = JSON.stringify(d);
     expect(text).not.toMatch(/image|parsed|bbox|sha256|doc_/);

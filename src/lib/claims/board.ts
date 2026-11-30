@@ -11,12 +11,12 @@ import { today } from "../db";
 import { josa, won } from "../format";
 import { claimHistory, type ClaimHistoryRow } from "../mydata";
 import {
-  assignGroupKeys, deadlineOf, emptyUsage, estimateCases, isExpired, missingDocs, policyOn, requiredDocs, roughEstimateGroup, ruleCaseOf,
+  assignGroupKeys, deadlineOf, emptyUsage, estimateCases, isExpired, isModeledPlan, missingDocs, policyOn, requiredDocs, roughEstimateGroup, ruleCaseOf,
   planSpec, tagAmounts, usageKey, type DocRequirement, type RoughEstimate, type RoughInput, type Usage,
 } from "../rules";
 import type { DocType, Estimate, Policy, SkipReason, User, VisitKind } from "../types";
 import {
-  casesOfUser, claimsOfUser, docsOfUser, updateCase, updateDoc, type CaseRow, type ClaimRow, type DocRow, type StoredParsed,
+  anomaliesOfUser, casesOfUser, claimsOfUser, docsOfUser, updateCase, updateDoc, type CaseAnomaly, type CaseRow, type ClaimRow, type DocRow, type StoredParsed,
 } from "./store";
 import { tagRows, TAG_LABEL } from "./tags";
 
@@ -25,8 +25,11 @@ import { tagRows, TAG_LABEL } from "./tags";
 /** 병원 이름을 견줄 때의 모양: 공백을 뺀다 */
 export const normName = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
 
-/** 다시 살아나지 않는 건너뜀: 이미 청구함 · 기한 지남 · 계약 없음 */
-const DEAD: readonly SkipReason[] = ["claimed", "expired", "no_policy"];
+/**
+ * 다시 살아나지 않는 건너뜀: 이미 청구함 · 기한 지남 · 계약 없음
+ * · (6차 A18) 아직 계산하지 않는 계약(5세대) · 본인이 '이미 다른 곳에서 청구했어요'로 표시함(되돌리기는 markClaimedElsewhere 로만 — 단계 다시 정하기가 풀지 않는다)
+ */
+const DEAD: readonly SkipReason[] = ["claimed", "expired", "no_policy", "plan_not_modeled", "claimed_elsewhere"];
 export const isDead = (c: Pick<CaseRow, "stage" | "skipReason">) => c.stage === "skipped" && !!c.skipReason && DEAD.includes(c.skipReason);
 
 /** 아직 청구서에 담기지 않았고, 서류나 금액에 따라 단계가 달라질 수 있는 건 */
@@ -407,6 +410,8 @@ const ZERO_TEXT: Record<SkipReason, string> = {
   rider_missing: "가입하지 않은 특약의 항목(도수치료·비급여 주사·MRI)이라 받을 보험금이 없어요.",
   over_limit: "올해 받을 수 있는 한도를 다 써서 받을 보험금이 없어요.",
   pharmacy_not_covered: "이 보험은 약국에서 낸 약값을 보장하지 않아요.",
+  plan_not_modeled: "5세대 실손 계약은 청구이음이 아직 계산하지 않아요. 받을 보험금은 보험사에 확인해 주세요.",
+  claimed_elsewhere: "이미 다른 곳에서 청구했다고 표시한 진료예요. 받을 돈 합계와 기한 알림에서 뺐어요 — 잘못 눌렀으면 되돌릴 수 있어요.",
 };
 export const zeroText = (reason: SkipReason) => ZERO_TEXT[reason];
 /** 0원 사유의 글 전부 — 검토 결과의 줄에서 0원 사유를 알아볼 때 쓴다 */
@@ -583,6 +588,11 @@ function estimateScoped(
       out.set(c.id, { estimate: zeroEstimate(c.paid, "no_policy"), zeroReason: "no_policy", noncoveredPay: 0, noncoveredPayMax: 0, policyId: null, reason: null, partnerIds: [], ...none });
       continue;
     }
+    // (6차 A18) 아직 계산하지 않는 판(5세대): 어림도 내지 않는다 — 단계 다시 정하기가 곧 plan_not_modeled 로 건너뛴다
+    if (!isModeledPlan(policy.plan)) {
+      out.set(c.id, { estimate: zeroEstimate(c.paid, "plan_not_modeled"), zeroReason: "plan_not_modeled", noncoveredPay: 0, noncoveredPayMax: 0, policyId: policy.id, reason: null, partnerIds: [], ...none });
+      continue;
+    }
     const key = `${policy.id}|${groupOf(c)}|${scopeOf(c)}`;
     let group = roughByGroup.get(key);
     if (!group) {
@@ -731,6 +741,8 @@ export interface Board {
   hasFamily: boolean;
   /** 청구를 해 본 적이 있는가 — 청구이음으로 보낸 것과, 신용정보원 이력에 다른 경로로 청구한 것으로 나오는 건 */
   everClaimed: boolean;
+  /** (6차 A10) 건 id → 저장된 이상 신호 (claims/anomaly.ts refreshAnomalies 가 정한다). 신호가 없는 건은 빠진다 */
+  anomalies: Map<string, CaseAnomaly>;
 }
 
 export function loadBoard(user: User): Board {
@@ -751,6 +763,7 @@ export function loadBoard(user: User): Board {
     age: ageOf(user), hasFamily: helpersOf(user.id).length > 0,
     // 위험도 사유 '아직 청구해 본 적이 없어요'가 창구 등 다른 경로로 청구한 이력과 어긋나지 않게 이력도 본다
     everClaimed: claims.some((c) => c.state === "sent") || history.length > 0,
+    anomalies: new Map(anomaliesOfUser(user.id).map((a) => [a.caseId, a])),
   };
 }
 
@@ -787,9 +800,12 @@ export function refreshStages(user: User): void {
   const history = claimHistory(user);
   for (const c of cases) {
     if (!isOpen(c)) continue;
+    const policy = policyOn(policies, c.date);
     const dead: SkipReason | null = inHistory(c, history) ? "claimed"
       : isExpired(deadlineOf(c), now) ? "expired"
-      : !policyOn(policies, c.date) ? "no_policy" : null;
+      : !policy ? "no_policy"
+      // (6차 A18) 아직 계산하지 않는 계약(5세대) — 조용히 빠지지 않게 사유를 단다
+      : !isModeledPlan(policy.plan) ? "plan_not_modeled" : null;
     if (dead) updateCase(c.id, { stage: "skipped", skipReason: dead });
   }
 

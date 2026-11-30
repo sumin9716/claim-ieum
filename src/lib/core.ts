@@ -7,7 +7,10 @@ import { addDays, ageOn } from "./dates";
 import type { Delegation, Notification, Policy, User } from "./types";
 
 export class AppError extends Error {
-  constructor(message: string, public status = 400) {
+  /**
+   * extra: 응답 본문에 error 와 함께 실을 값 (6차 LOGIC-b — 예: 청구서 겹침 409 의 { conflictClaimId }). http.ts handler 가 펼쳐 싣는다
+   */
+  constructor(message: string, public status = 400, public extra?: Record<string, unknown>) {
     super(message);
   }
 }

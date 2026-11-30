@@ -33,8 +33,10 @@ export interface User {
  * 실손 약관 판. 가입 시기와 상품으로 정해진다.
  * gen2a 2009.10~2013.3 / gen2b 2013.4~2015.8 / gen2c 2015.9~2017.3 /
  * gen3 2017.4~2021.6 / gen4 2021.7~ / senior 노후실손 / simple 유병력자 간편실손
+ * gen5 5세대 실손 — (6차 A18) 청구이음이 아직 계산하지 않는 판. 이 계약의 건은 SkipReason "plan_not_modeled"('아직 계산하지 않아요')로
+ * 청구 대상 밖에 서고 사유가 보인다(조용히 빠지지 않게). 출시 시기·산식은 확인하지 않았다 — rules/plans.ts isModeledPlan
  */
-export type PlanKey = "gen2a" | "gen2b" | "gen2c" | "gen3" | "gen4" | "senior" | "simple";
+export type PlanKey = "gen2a" | "gen2b" | "gen2c" | "gen3" | "gen4" | "senior" | "simple" | "gen5";
 
 export interface Policy {
   id: string;
@@ -200,7 +202,7 @@ export const patientTotal = (v: Pick<Visit, "coveredSelf" | "fullSelf" | "noncov
  * receipt          진료비 계산서·영수증 (외래 / 입원 퇴원·중간, 법정 서식형)
  * simple_receipt   간이 외래 진료비계산서·영수증 (의원)
  * pharmacy_receipt 약제비 계산서·영수증
- * detail           진료비 세부산정내역
+ * detail           진료비 세부내역서 (세부산정내역)
  * prescription     처방전 (환자보관용)
  * admission_cert   입·퇴원확인서      ─┐ 실손24 로 전송되지 않아
  * visit_cert       통원확인서          ─┘ 가입자가 사진으로 첨부하는 추가 서류
@@ -217,7 +219,8 @@ export const DOC_LABEL: Record<DocType, string> = {
   receipt: "진료비 계산서·영수증",
   simple_receipt: "간이 외래 영수증",
   pharmacy_receipt: "약제비 계산서·영수증",
-  detail: "진료비 세부산정내역",
+  // 6차 A02: 서류 이름은 '진료비 세부내역서' 하나 (병원 창구에서 쓰는 말 — rules/docs.ts DETAIL_LABEL 과 같다)
+  detail: "진료비 세부내역서",
   prescription: "처방전",
   admission_cert: "입·퇴원확인서",
   visit_cert: "통원확인서",
@@ -405,9 +408,15 @@ export type CaseStage = "found" | "reading" | "review" | "ready" | "drafted" | "
 /** 서류를 구하는 길. s24: 실손24 전자 전송 / paper: 병원 앱 이미지·종이 사진 */
 export type DocRoute = "s24" | "paper";
 
+/**
+ * 청구 대상이 아닌 까닭 (예상 보험금 0 의 사유).
+ * (6차 A18) plan_not_modeled: 청구이음이 아직 계산하지 않는 계약(5세대 실손 — PlanKey gen5)의 진료. 보험사에 직접 확인한다.
+ * (6차 A18) claimed_elsewhere: 본인(또는 작성 허락 가족)이 '이미 다른 곳에서 청구했어요'로 표시한 진료 — 받을 돈 합계·기한 알림에서 빠지고 되돌릴 수 있다
+ * (claims.markClaimedElsewhere, POST /api/cases/{id}/elsewhere)
+ */
 export type SkipReason =
   | "claimed" | "expired" | "no_policy" | "below_deductible" | "excluded_item"
-  | "rider_missing" | "over_limit" | "pharmacy_not_covered";
+  | "rider_missing" | "over_limit" | "pharmacy_not_covered" | "plan_not_modeled" | "claimed_elsewhere";
 
 export interface GapCase {
   id: string;

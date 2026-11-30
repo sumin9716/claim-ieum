@@ -14,6 +14,7 @@ import { cardPayments } from "../mydata";
 import { blockReason, inquire } from "../silson24";
 import type { CardPayment, DocType, S24Block, VisitRef } from "../types";
 import { adoptOrphans, isOpen, loadBoard, normName, refreshStages } from "./board";
+import { refreshAnomalies } from "./anomaly";
 import { casesOfUser, insertCase, updateCase, type CaseRow } from "./store";
 import { blockText, rangeIs, saveUnreachable, summaryOfBoard, urgentText, viewsOf, type Summary } from "./view";
 
@@ -130,6 +131,8 @@ export function findGaps(ctx: Ctx): FindResult {
 
     adoptOrphans(subject);
     refreshStages(subject);
+    // (6차 A10) 새로 찾은 건까지 넣어 이상 신호를 다시 정한다 (같은 진료가 올린 서류로 먼저 생겼던 경우 등)
+    refreshAnomalies(subject);
     // 화면에 보이는 시각이라 시연 시계(날짜는 today())를 쓴다
     run("UPDATE users SET linked = 1, lastSyncAt = ? WHERE id = ?", syncedAt, subject.id);
   });

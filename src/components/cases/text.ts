@@ -105,6 +105,9 @@ export const SKIP_TITLE: Record<SkipReason, string> = {
   rider_missing: "가입하지 않은 특약의 항목이에요",
   over_limit: "올해 한도를 다 썼어요",
   pharmacy_not_covered: "약값을 보장하지 않는 보험이에요",
+  // (6차 A18 — LOGIC-b 가 SkipReason 을 늘리며 넣은 최소 두 줄. 화면 정비는 UI 담당)
+  plan_not_modeled: "아직 계산하지 않는 계약(5세대)이에요",
+  claimed_elsewhere: "이미 다른 곳에서 청구했어요",
 };
 
 /** 서류의 항목 이름 — 서식의 말과 쉬운 말을 함께 */

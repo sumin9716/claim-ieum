@@ -19,7 +19,7 @@ import { won } from "../format";
 import type { Estimate, EstimateLine, HospitalType, Policy, SkipReason, VisitKind } from "../types";
 import { deductionUnits, groupCases, type CaseGroup, type RuleCase } from "./grouping";
 import {
-  HOSPITAL_TYPE_LABEL, NOTE_LIMIT_COMBO, RIDER_KEYS, RIDER_LABEL, ROUND_UNIT, planSpec,
+  HOSPITAL_TYPE_LABEL, isModeledPlan, NOTE_LIMIT_COMBO, NOTE_NOT_MODELED, RIDER_KEYS, RIDER_LABEL, ROUND_UNIT, planSpec,
   type Confidence, type PlanSpec, type RiderKey, type RiderRule,
 } from "./plans";
 
@@ -632,6 +632,21 @@ export function estimateCases(
             amount: 0, low: 0, high: 0, exact: true,
             lines: [{ label: "낸 돈", amount: paid }, { label: "진료일에 유효한 실손 계약이 없어요", amount: -paid }, { label: "예상 보험금", amount: 0 }],
             notes: ["진료받은 날에 가입돼 있던 실손보험을 찾지 못했어요."],
+          },
+        });
+      }
+      continue;
+    }
+    if (!isModeledPlan(policy.plan)) {
+      // (6차 A18) 청구이음이 아직 계산하지 않는 판(5세대) — 숫자를 지어내지 않고 사유로 건너뛴다
+      for (const c of group.members) {
+        const paid = pos(c.coveredSelf) + pos(c.fullSelf) + pos(c.noncovered);
+        out.set(c.id, {
+          id: c.id, groupKey: group.key, policyId: policy.id, groupAmount: 0, skipReason: "plan_not_modeled", noncoveredPay: 0,
+          estimate: {
+            amount: 0, low: 0, high: 0, exact: true,
+            lines: [{ label: "낸 돈", amount: paid }, { label: "예상 보험금 (계산하지 않음)", amount: 0 }],
+            notes: [NOTE_NOT_MODELED],
           },
         });
       }

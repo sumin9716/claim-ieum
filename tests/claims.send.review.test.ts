@@ -284,8 +284,11 @@ describe("R2-13 어림인 이유를 구분해 말하고 센다 (건 보기 · �
     expect(note).toContain("같은 날 다른 건");
     expect(note).toContain(`${after.beforeDocs}건은 서류를 읽기 전의 어림`);
     // 도우미 자료도 같은 구분을 쓴다
-    const f = facts(lee);
-    const fact = f.받지_못한_보험금.find((x) => x.병원 === "내당내과의원" && x.예상_보험금.includes("~"));
+    // 그 건(2024-03-11)을 물어 자료에 들게 하고 날짜로 고른다 — 6차 A08 로 목록 순서(청구공백 점수 v2)가 바뀌어 이 소액 건은 질문 없는 자료(위 12건)에
+    // 들지 않고, 병원 이름만으로 고르면 다른 날의 '서류를 읽기 전' 건이 먼저 걸린다 (전에는 위험도 순이라 우연히 이 건이 먼저였다)
+    const f = facts(lee, "내당내과의원 2024년 3월 11일 진료는 얼마 받아요?");
+    const fact = f.받지_못한_보험금.find((x) => x.병원 === "내당내과의원" && x.진료일 === "2024년 3월 11일" && x.예상_보험금.includes("~"));
+    expect(fact).toBeDefined();
     if (fact) expect(fact.예상_보험금).not.toContain("서류를 읽기 전");
     expect(f.요약!.서류를_읽기_전의_어림_건수).toBe(after.beforeDocs);
   });

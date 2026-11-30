@@ -11,7 +11,9 @@ import { createHash } from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 import { AppError, audit, getUser, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
-import { notify } from "./notice";
+import { noticeProblem, notify } from "./notice";
+import { refreshAnomalies, type IdEditRecord } from "./anomaly";
+import type { IdField } from "../ai/anomaly";
 import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
 import { fixJosa, josa, won } from "../format";
@@ -511,14 +513,21 @@ function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: 
 }
 
 /** 서류의 판정을 저장하고 건에 붙인 뒤, 그 사람의 건 전체의 금액·단계를 다시 맞춘다 */
-function settle(subject: User, docId: string, docType: DocType | "unknown", p: StoredParsed, j: Judged, wanted: CaseRow | null, prevCaseId: string | null): {
+function settle(
+  subject: User, docId: string, docType: DocType | "unknown", p: StoredParsed, j: Judged, wanted: CaseRow | null, prevCaseId: string | null,
+  /** (6차 A10) 서류를 고른 건(wanted)에 그대로 둔다 — 사람이 고친 식별 칸이 등록 기관과 맞지 않아 다시 묶지 않을 때 (confirmDoc) */
+  pin = false,
+): {
   caseId: string | null; created: boolean; notice: string | null;
 } {
   let caseId: string | null = null;
   let created = false;
   let notice: string | null = null;
   if (j.status !== "rejected") {
-    const placed = place(subject, docType, p, j, wanted);
+    const closed = pin && wanted ? closedReason(wanted) : null;
+    const placed: Placement = pin && wanted
+      ? { target: closed ? null : wanted, created: false, reject: closed, notice: null }
+      : place(subject, docType, p, j, wanted);
     notice = placed.notice;
     if (placed.reject) { j.status = "rejected"; j.issues = [placed.reject]; j.reviewFields = []; }
     else {
@@ -564,6 +573,8 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
   }
   adoptOrphans(subject);
   refreshStages(subject);
+  // (6차 A10) 서류를 붙이거나 확인한 뒤(새 건이 생겼을 때 포함) 이상 신호를 다시 정한다 — 저장·합계에 한 번만·본인 알림
+  refreshAnomalies(subject);
   return { caseId: j.status === "rejected" ? null : caseId, created, notice };
 }
 
@@ -1041,6 +1052,8 @@ function cleanValue(key: FieldKey, v: unknown): string | number | null {
     return s;
   }
   if (s.length > 80) throw new AppError("글자가 너무 길어요.");
+  // (6차 A10) 병원 이름은 건 이름이 되어 알림 글로도 옮겨진다 — 주소·전화번호·계좌번호 모양은 받지 않는다 (알림 문구 규칙과 같은 검사)
+  if (key === "hospitalName" && noticeProblem(s)) throw new AppError("병원 이름에는 주소·전화번호 같은 것을 넣을 수 없어요. 서류에 적힌 병원 이름만 적어 주세요.");
   if (key === "patientName" || key === "hospitalName") return s.replace(/\s+/g, key === "patientName" ? "" : " ");
   return s;
 }
@@ -1131,6 +1144,9 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     coveredSelf: numField(p, "coveredSelf"), fullSelf: numField(p, "fullSelf"), noncovered: numField(p, "noncovered"),
   };
   (p as StoredParsed & { ocrMoney?: OcrMoney }).ocrMoney = ocrMoney;
+  // 식별 칸도 판독한 그대로의 값을 처음 고치기 전에 남겨 둔다 — '사람이 고친 식별 칸인가'를 이것과 견준다 (6차 A10)
+  const ocrIds: OcrIds = ocrIdsOf(p) ?? Object.fromEntries(ID_KEYS.map((k) => [k, strField(p, k)])) as OcrIds;
+  (p as StoredParsed & { ocrIds?: OcrIds }).ocrIds = ocrIds;
   const changes: Record<string, [unknown, unknown]> = {};
   for (const [k, raw] of Object.entries(fields)) {
     const key = k as FieldKey;
@@ -1218,6 +1234,29 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const out = tx(() => {
     const others = docsOfUser(subject.id).filter((d) => d.id !== doc.id);
     const j = judge(subject, p.docType, p, assessed, others);
+    // ── (6차 A10) 사람이 고친 식별 칸 ── 판독한 값과 다르게 고친 병원 이름·사업자등록번호·요양기관기호가 등록 기관의 것과 맞지 않으면
+    // 서류를 새 건으로 다시 묶지 않고 원래 건에 둔 채 '확인 필요'로 남긴다. 전에는 확인(ok)으로 정리돼 같은 진료가 새 건으로 하나 더 생겼다
+    // (AI 검토 inject2 — 받을 돈 +268,000원). 고친 값이 남아 있는 동안은 '그대로 맞아요'를 다시 눌러도 풀리지 않는다(판독 원값과 견준다)
+    const idEdit = idEditFor(ctx, p, ocrIds, j, current);
+    delete (p as StoredParsed & { idEdit?: IdEditRecord }).idEdit;
+    p.checks = p.checks.filter((c) => c.id !== "id_edit");
+    j.checks = j.checks.filter((c) => c.id !== "id_edit");
+    const offIds = idEdit ? idEdit.unverified.filter((k): k is Exclude<IdField, "patientName"> => k !== "patientName") : [];
+    const pin = !!current && offIds.length > 0 && j.status !== "rejected";
+    if (idEdit) {
+      (p as StoredParsed & { idEdit?: IdEditRecord }).idEdit = idEdit;
+      j.checks.push({
+        id: "id_edit", label: "사람이 고친 병원 정보", ok: offIds.length === 0,
+        detail: offIds.length
+          ? `${ctx.me.name} 님이 고친 ${offIds.map((k) => FIELD_LABEL[k]).join("·")}이(가) 등록된 병원과 맞지 않아요${current ? " — 원래 진료 건에 그대로 두었어요" : ""}`
+          : `${ctx.me.name} 님이 고친 ${idEdit.fields.map((k) => FIELD_LABEL[k]).join("·")}이(가) ${current && !current.hospitalId && !j.hospital ? "원래 진료 건의 병원과" : "등록된 병원과"} 맞아요`,
+      });
+    }
+    if (pin) {
+      j.status = "review";
+      j.issues.unshift(idEditIssue(offIds));
+      for (const k of offIds) if (!j.reviewFields.includes(k)) j.reviewFields.push(k);
+    }
     if (unasked.length && j.status !== "rejected") {
       j.status = "review";
       j.issues.unshift(unaskedIssue(unasked, changes));
@@ -1242,10 +1281,11 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.issues = [amountHoldText(current, hold)];
       j.reviewFields = MONEY.filter((k) => !!p.fields[k]);
     }
-    const placed = settle(subject, doc.id, p.docType, p, j, current, doc.caseId);
+    const placed = settle(subject, doc.id, p.docType, p, j, current, doc.caseId, pin);
     updateDoc(doc.id, { confirmedBy: ctx.me.id });
     const holdNote = hold && getDoc(doc.id, subject.id)?.status === "review" ? " hold=staff" : "";
-    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? holdNote : "(쓰지 않음)"}` : hold && holdNote ? `${holdNote}(${hold.kind})` : ""}`);
+    audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? holdNote : "(쓰지 않음)"}` : hold && holdNote ? `${holdNote}(${hold.kind})` : ""}`
+      + (idEdit ? ` idEdit=${idEdit.fields.join(",")}${offIds.length ? ` off=${offIds.join(",")}${pin ? " pinned" : ""}` : ""}` : ""));
     // 가족이 고쳤으면 본인에게 알린다 (무엇을 바꿨는지와 함께)
     if (ctx.me.id !== subject.id) {
       const keys = Object.keys(changes).map((k) => (k === "kind" ? "진료 구분" : FIELD_LABEL[k as FieldKey] ?? k));
@@ -1262,6 +1302,40 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   });
   return resultOf(ctx, doc.id, out);
 }
+
+// ── (6차 A10) 사람이 고친 식별 칸 ──
+
+/** 처음 고치기 전에 판독한 식별 칸 (parsed.ocrIds) */
+type OcrIds = Record<IdField, string | null>;
+const ID_KEYS: readonly IdField[] = ["hospitalName", "bizNo", "hospitalCode", "patientName"];
+const ocrIdsOf = (p: StoredParsed | null): OcrIds | null => ((p as (StoredParsed & { ocrIds?: OcrIds }) | null)?.ocrIds ?? null);
+const digitsOnly = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
+/** 두 값이 같은 식별 값인가 (번호는 숫자만, 이름은 공백을 빼고 견준다) */
+const sameId = (k: IdField, a: string | null, b: string | null) =>
+  k === "bizNo" || k === "hospitalCode" ? digitsOnly(a) === digitsOnly(b) : normName(a) === normName(b);
+
+/**
+ * 판독한 값과 달라진 식별 칸과, 그 가운데 맞춰 볼 근거가 없는 칸 (없으면 null).
+ * 병원 칸은 서류로 정해진 등록 기관(judge 의 j.hospital)의 이름·사업자등록번호·요양기관기호와 같아야 맞는 것이다. 등록 기관이 정해지지 않았으면
+ * 원래 건이 등록되지 않은 기관일 때 그 건의 병원 이름과 같은 이름만 맞는 것으로 본다(같은 기관의 서류를 잘못 읽은 것을 고침 — R2-4).
+ * 환자 이름은 가족이 고쳤으면 맞춰 볼 근거가 없는 것으로 본다(본인 서류인지 — AI anomaly 의 id_edited)
+ */
+function idEditFor(ctx: Ctx, p: StoredParsed, ocrIds: OcrIds, j: Judged, current: CaseRow | null): IdEditRecord | null {
+  const fields = ID_KEYS.filter((k) => !sameId(k, strField(p, k), ocrIds[k] ?? null));
+  if (!fields.length) return null;
+  const h = j.hospital;
+  const unverified = fields.filter((k) => {
+    const v = strField(p, k);
+    if (k === "patientName") return ctx.me.id !== ctx.subject.id;
+    if (h) return k === "hospitalName" ? normName(v) !== normName(h.name) : k === "bizNo" ? digitsOnly(v) !== digitsOnly(h.bizNo) : v !== h.id;
+    return !(k === "hospitalName" && !!current && !current.hospitalId && normName(v) === normName(current.hospitalName));
+  });
+  return { by: ctx.me.id, fields, unverified, at: today() };
+}
+
+const idEditIssue = (off: readonly FieldKey[]) =>
+  `고치신 ${josa(off.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} 등록된 병원과 맞지 않아요. 이 진료의 서류라면 서류에 적힌 그대로 고쳐 주세요. `
+  + "다른 병원의 서류라면 이 서류를 지우고, 진료를 고르지 않고 다시 올려 주세요";
 
 const unaskedIssue = (unasked: readonly FieldKey[], changes: Record<string, [unknown, unknown]>) => {
   const what = unasked.map((k) => `${MONEY_LABEL[k]} ${won(Number(changes[k][0] ?? 0))} → ${won(Number(changes[k][1] ?? 0))}`).join(", ");
@@ -1367,6 +1441,8 @@ export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView |
       if (!gone) applyDocs(c, docsOfUser(subject.id));
     }
     refreshStages(subject);
+    // (6차 A10) 지운 서류로 생긴 신호(같은 진료 두 번 등)는 풀린다
+    refreshAnomalies(subject);
     audit(ctx.me.id, subject.id, "doc.remove", `${doc.id} ${doc.docType}${gone ? ` case=${c!.id} removed` : ""}`);
     if (helper) {
       notify(

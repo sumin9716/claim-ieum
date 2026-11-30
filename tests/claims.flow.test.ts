@@ -235,8 +235,12 @@ describe("청구서 — 가족이 작성하고 본인이 보낸다", () => {
     expect(told).toHaveLength(1);
     expect(told[0].title).toBe("최은서 님이 청구서를 준비했어요");
     expect(told[0].body).toContain("확인하고 보내기만 누르시면 돼요");
-    // 같은 건을 다른 청구서에 또 담을 수 없다
-    expect((await errorOf(() => draftClaim(lee, [out.id]))).status).toBe(409);
+    // 같은 건을 다른 청구서에 또 담지 않는다 — (6차 A12) 전에는 409 였다. 이제 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를
+    // 고른 대로 고쳐 돌려준다: 같은 번호, 작성한 사람(딸) 그대로, 짝 건은 다시 함께 담긴다 (FINAL-PLAN 5절 계약)
+    const again = draftClaim(lee, [out.id]);
+    expect(again).toMatchObject({ id: draft.id, revised: true, draftedBy: "u_choi", state: "draft" });
+    expect(again.cases.map((x) => x.id).sort()).toEqual([out.id, fill.id].sort());
+    expect(summaryFor("u_lee")!.drafts).toBe(1);
 
     // ── 딸은 보낼 수 없다 ──
     const denied = await errorOf(() => sendClaim(choi, draft.id));

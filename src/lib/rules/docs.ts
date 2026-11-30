@@ -59,7 +59,9 @@ export interface DocInput {
 const req = (id: DocRequirementId, anyOf: DocType[], label: string, why: string): DocRequirement =>
   ({ id, anyOf, label, why, paperOnly: !anyOf.some((t) => TRANSMITTABLE.includes(t)) });
 
-const DETAIL = () => req("detail", ["detail"], "진료비 세부산정내역",
+/** 서류 이름 '진료비 세부내역서' 하나로 부른다 (6차 A02 — 전에는 '세부산정내역'·'세부내역서'·'세부내역'이 섞였다. 병원 창구에서 쓰는 말) */
+export const DETAIL_LABEL = "진료비 세부내역서";
+const DETAIL = () => req("detail", ["detail"], DETAIL_LABEL,
   "비급여 진료가 있어서, 어떤 치료에 얼마가 들었는지 적힌 내역서가 필요해요.");
 
 export function requiredDocs(input: DocInput): DocRequirements {
@@ -70,7 +72,7 @@ export function requiredDocs(input: DocInput): DocRequirements {
   if (kind === "inpatient") {
     required.push(
       req("receipt", ["receipt"], "진료비 계산서·영수증", "입원해서 낸 돈을 확인하는 기본 서류예요."),
-      req("detail", ["detail"], "진료비 세부산정내역", "입원은 어떤 치료에 얼마가 들었는지 적힌 내역서를 함께 내야 해요."),
+      req("detail", ["detail"], DETAIL_LABEL, "입원은 어떤 치료에 얼마가 들었는지 적힌 내역서를 함께 내야 해요."),
       req("admission", ["admission_cert"], "입·퇴원확인서",
         "병명과 입원한 기간을 확인하는 서류예요. 병원 창구에서 받아 사진으로 올려 주세요."),
     );
@@ -95,7 +97,7 @@ export function requiredDocs(input: DocInput): DocRequirements {
         "낸 돈이 10만원을 넘으면 병명을 확인하는 서류가 필요해요. 병원 창구에서 받아 사진으로 올려 주세요."));
     }
     if ((input.noncovered ?? 0) > 0) required.push(DETAIL());
-    else if (input.noncovered == null) notes.push("비급여 진료가 들어 있으면 진료비 세부산정내역도 필요해요.");
+    else if (input.noncovered == null) notes.push(`비급여 진료가 들어 있으면 ${DETAIL_LABEL}도 필요해요.`);
   }
 
   const dept = (input.dept ?? "").replace(/\s/g, "");
@@ -103,10 +105,35 @@ export function requiredDocs(input: DocInput): DocRequirements {
   if (checked) {
     notes.push(`${checked}는 금액이 적어도 보험사가 병명을 확인하는 서류(통원확인서 등)를 더 달라고 할 수 있어요.`);
   }
-  if (required.some((r) => r.paperOnly)) {
-    notes.push("통원확인서·입퇴원확인서는 병원에서 발급 수수료(보통 3,000원 안팎)를 받을 수 있어요.");
-  }
+  if (required.some((r) => r.paperOnly)) notes.push(CERT_FEE_TEXT);
   return { required, notes };
+}
+
+// ───────────────────────── 서류값 (6차 A02) ─────────────────────────
+
+/**
+ * 발급 수수료 상한 — 보건복지부 '의료기관의 제증명수수료 항목 및 금액에 관한 기준'(2017 고시)의 상한으로 알려진 값.
+ * 확인서(통원확인서·입퇴원확인서 등) 3,000원, 일반 진단서 20,000원. 원문 대조와 현행 여부는 확인하지 못했다(확인 필요).
+ * 이 시연의 서류 종류에는 진단서가 없어(입원도 입·퇴원확인서로 대신) 견주기는 확인서 값으로만 한다.
+ */
+export const CERT_FEE_MAX = 3_000;
+export const DIAGNOSIS_FEE_MAX = 20_000;
+const FEE_SOURCE = "2017년 고시 상한 — 현행 여부 확인 필요";
+export const CERT_FEE_TEXT = `통원확인서·입퇴원확인서는 병원에서 발급 수수료(확인서는 많아야 3,000원, ${FEE_SOURCE})를 받을 수 있어요.`;
+
+/** 발급 수수료가 드는 서류(통원확인서·입퇴원확인서)로만 채울 수 있는 요건인가 — 처방전으로도 되는 요건은 아니다 */
+export const isFeeRequirement = (r: Pick<DocRequirement, "anyOf">) =>
+  r.anyOf.length > 0 && r.anyOf.every((t) => t === "visit_cert" || t === "admission_cert");
+
+/**
+ * 서류값과 받을 돈 견주기 (모의 규칙). 수수료가 드는 서류 n 장의 값(확인서 상한 × n)이 받을 돈의 큰 쪽(high)보다 크면 그 말, 아니면 null.
+ * 서류를 떼기 전에 '떼는 값이 더 들 수 있다'를 알려, 받을 돈보다 비싼 서류를 떼지 않게 한다.
+ */
+export function certFeeNote(n: number, high: number): string | null {
+  const fee = Math.max(0, Math.floor(n)) * CERT_FEE_MAX;
+  if (fee <= 0 || high >= fee) return null;
+  return `받을 돈(많게는 ${high.toLocaleString("ko-KR")}원)보다 서류값(확인서 ${n}장, 많게는 ${fee.toLocaleString("ko-KR")}원 — ${FEE_SOURCE})이 더 들 수 있어요. `
+    + "서류를 떼기 전에 병원에 발급 수수료를 물어보세요.";
 }
 
 /** 아직 채워지지 않은 요건. haveDocTypes 는 지금 가진(쓸 수 있는) 서류 종류들 — 같은 날 묶음이면 묶음 전체의 서류를 넘긴다 */

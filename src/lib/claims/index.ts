@@ -6,11 +6,14 @@
  *
  *   찾기      findGaps(ctx)
  *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
+ *             (6차) CaseView.mayNotPay · waitMate · priority · batchKey · counterDocs · anomaly, Summary.waitMate · sure · maybe · mayNotPay · mayNotPayHigh
+ *             · anomaly · notCounted
+ *   표시      markClaimedElsewhere(ctx, caseId, undo?) — '이미 다른 곳에서 청구했어요' (6차 A18)
  *   서류      uploadDoc(판독까지 기다림) · startUpload(받자마자 돌려줌 — 6차 A05) · uploadProgress(진행과 결과) · confirmDoc · removeDoc
  *             · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
  *             PAID_MISMATCH_REASONS(금액이 다른 까닭)
  *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
- *   청구서    draftClaim · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
+ *   청구서    draftClaim(겹치면 작성 중 청구서를 고침 — 6차 A12) · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
  *   때가 된 일 settleDueClaims(now?) — 지급·담당자 확인 알림, 멈춘 검토·보내기·올리기, 기한 D-30/14/7, 미전송 재알림 (6차 A04·A14r)
  *   알림 문구  noticeProblem(text) — 링크·전화번호·계좌번호가 있으면 무엇인지 (6차 A14r)
  *
@@ -20,8 +23,10 @@
 export { findGaps, type FindResult } from "./find";
 export {
   casesOf, caseView, summaryFor, summaryText, urgentText, rangeText, rangeIs, blockText, estimateNoteText,
-  type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough,
+  type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough, type CounterDoc,
 } from "./view";
+/** 6차 A02 — CaseView.mayNotPay 의 모양 (rules/maynotpay.ts) */
+export type { MayNotPay, MayNotPaySource } from "../rules";
 export {
   uploadDoc, startUpload, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, looseDocs, TOO_MANY_TEXT, STALE_UPLOAD_TEXT,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
@@ -38,6 +43,8 @@ export {
   settleDueClaims, DEADLINE_NOTICE_DAYS, UNSENT_REMIND_AFTER_DAYS, UNSENT_REMIND_EVERY_DAYS, UNSENT_REMIND_MAX, type SettleResult,
 } from "./due";
 export { noticeProblem } from "./notice";
+/** (6차 A18) '이미 다른 곳에서 청구했어요' 표시·되돌리기 (POST /api/cases/{id}/elsewhere) */
+export { markClaimedElsewhere } from "./elsewhere";
 export { LEASE_MS, RENEW_MS } from "./jobs";
 export { zeroText, PAID_MISMATCH_REASONS, type PaidMismatchReason, type PaidReasonRecord, type CaseEst } from "./board";
 export { tagOf, TAG_LABEL, type TagHit } from "./tags";

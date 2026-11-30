@@ -98,8 +98,10 @@ describe("findGaps — 김영자 (2세대 초기, 혼자 병원에 다님)", () 
     expect(k1.explain).toContain("사진");
     expect(k1.risk.grade).toBe("high");
     expect(k1.hospital).toMatchObject({ hasApp: true });
-    // 위험도 높은 순으로 정렬되므로 맨 앞에 온다
-    expect(casesOf("u_kim")[0].id).toBe(k1.id);
+    // 6차 A08: 목록은 청구공백 점수 v2(기한 긴급도 × 기대 금액 − 수고 — @/lib/ai/priority) 순이다. 전에는 위험도 높은 순이라 K1 이 맨 앞이었다.
+    // 이제는 받을 돈이 훨씬 큰 백내장 입원(K3, 약 634,240원, 기한 2년 넘게 남음)이 1위이고, 기한 46일·87,200원인 K1 은 위 3건 안에 든다
+    // (임박은 urgent·Summary.urgent 로 따로 알린다)
+    expect(casesOf("u_kim").filter((c) => c.open).findIndex((c) => c.id === k1.id)).toBeLessThan(3);
   });
 
   it("K2: 이미 청구한 진료는 skipped/claimed, K5(현금 + 미연계)는 찾을 수 없다", () => {
@@ -324,14 +326,15 @@ describe("findGaps — 약관에 따른 건너뜀", () => {
 });
 
 describe("건 보기", () => {
-  it("정렬: 청구 대상을 위험도 높은 순(동점이면 기한 순)으로, 그 뒤에 청구 대상이 아닌 건", () => {
+  it("정렬: 청구 대상을 청구공백 점수 v2 높은 순(동점이면 기한 순)으로, 그 뒤에 청구 대상이 아닌 건", () => {
+    // 6차 A08: 위험도(risk.score) 순에서 점수 v2(priority.score — @/lib/ai/priority byPriority) 순으로 바뀌었다. 위험도는 그대로 계산해 둔다
     findGaps(self("u_lee"));
     const cases = casesOf("u_lee");
     const open = cases.filter((c) => c.open);
     expect(cases.slice(0, open.length).every((c) => c.open)).toBe(true);
     for (let i = 1; i < open.length; i++) {
       const a = open[i - 1], b = open[i];
-      expect(a.risk.score > b.risk.score || (a.risk.score === b.risk.score && a.deadline <= b.deadline), `${a.id} → ${b.id}`).toBe(true);
+      expect(a.priority.score > b.priority.score || (a.priority.score === b.priority.score && a.deadline <= b.deadline), `${a.id} → ${b.id}`).toBe(true);
     }
     for (const c of cases) {
       expect(c.risk.score).toBeGreaterThanOrEqual(0);
@@ -346,7 +349,9 @@ describe("건 보기", () => {
     expect(s.open).toBe(open.length);
     expect(s.low).toBe(open.reduce((n, c) => n + c.estimate.low, 0));
     expect(s.high).toBe(open.reduce((n, c) => n + c.estimate.high, 0));
-    expect(s.sendable + s.needDocs + s.review).toBe(s.open);
+    // 6차(5차 남은 한계): 혼자 보내면 0원인데 짝 건을 지금 함께 담을 수 없는 건(이순돌 내당약국 2026-06-30)은 sendable 이 아니라 waitMate 로 센다
+    expect(s.sendable + s.waitMate + s.needDocs + s.review).toBe(s.open);
+    expect(s.waitMate).toBe(1);
     expect(s.drafts).toBe(0);
     expect(s.skipped).toBe(cases.length - open.length);
   });

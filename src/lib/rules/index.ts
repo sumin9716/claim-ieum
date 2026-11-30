@@ -15,6 +15,7 @@
  *   5) 서류                     requiredDocs({ kind, paid, noncovered, dept }) · missingDocs(required, 가진 서류 종류)
  *   6) 위험도                   riskScore({ daysLeft, amount, paperRoute, extraDocs, age, hasFamily })
  *   7) 4세대 차등제 안내          premiumTier({ plan, received, adding })
+ *   8) 받지 못할 수도 있는 건      mayNotPayOf({ dept, hospitalDepts, kind, paid, zeroPast, needsHospitalDocs }) — 6차 A02 (모의 규칙)
  */
 export * from "./plans";
 export * from "./deadline";
@@ -24,3 +25,4 @@ export * from "./estimate";
 export * from "./docs";
 export * from "./risk";
 export * from "./premium";
+export * from "./maynotpay";

@@ -5,16 +5,18 @@
 import { AppError, getUser, type Ctx } from "../core";
 import { all, demoNow, run } from "../db";
 import { fixJosa, isUpTo, josa, koDate, rangeIs, rangeText, won } from "../format";
-import { getHospital } from "../hospital";
+import type { AnomalyKind } from "../ai/anomaly";
+import { batchKeyOf, byPriority, priorityInputOf, priorityOf, type Priority } from "../ai/priority";
+import { deptsOf, getHospital } from "../hospital";
 import { getClaim as insurerClaim, type StaffCheck } from "../insurer";
 import {
-  daysLeft as daysLeftOf, deadlineOf, isExpired, isUrgent, needsExtraDoc, needsPaperDoc, planSpec, premiumTier, riskScore, roughEstimateGroup,
-  type DocRequirement, type PremiumNotice, type Risk,
+  CERT_FEE_TEXT, certFeeNote, daysLeft as daysLeftOf, deadlineOf, DETAIL_LABEL, isExpired, isFeeRequirement, isUrgent, mayNotPayOf, needsExtraDoc, needsPaperDoc,
+  planSpec, premiumTier, riskScore, roughEstimateGroup, type DocRequirement, type MayNotPay, type PremiumNotice, type Risk, type ZeroPast,
 } from "../rules";
 import { blockReason } from "../silson24";
 import { DOC_LABEL, type CaseDoc, type DocType, type Estimate, type FieldKey, type GapCase, type LinkStatus, type S24Block, type SkipReason, type User } from "../types";
-import { ALONE_ZERO_TEXT, amountHoldOf, apartNote, docNeeds, foundShort, holdKindOf, isClaimable, isDead, isHeld, isLive, isOpen, loadBoard, STAFF_PAID_NOTE, togetherNote, zeroText, type AmountHoldKind, type AmountHoldRecord, type Board, type DocNeeds } from "./board";
-import { UNREACHABLE_TABLE } from "./schema";
+import { ALONE_ZERO_TEXT, amountHoldOf, apartNote, docNeeds, foundShort, holdKindOf, isClaimable, isDead, isHeld, isLive, isOpen, loadBoard, normName, STAFF_PAID_NOTE, togetherNote, zeroText, type AmountHoldKind, type AmountHoldRecord, type Board } from "./board";
+import { s24Fallback, waitMateOf, type S24Fallback } from "./mates";
 import { claimMeta, type CaseRow, type DocRow, type ExcludedWhy } from "./store";
 
 /**
@@ -113,6 +115,46 @@ export interface CaseView extends GapCase {
   premium: PremiumView | null;
   /** 서류를 읽어 확정한 금액이 찾을 때(실손24 건은 보낼 때)의 어림보다 적으면 그 설명. 아니면 null (v3 2차 검토 R2-9) */
   belowRough: BelowRough | null;
+  /**
+   * (6차 A02) '받지 못할 수도 있어요' — 보상하지 않는 진료일 수 있는 건의 까닭(why)과 서류를 떼기 전에 병원에 먼저 물어볼 말(askFirst — 병원에서
+   * 받아 올 서류가 없으면 null). source: dept(건강검진·피부과) · checkup_hospital(검진 진료과가 있는 병원의 큰 카드 결제) · history(같은 병원·과의 지난 0원 판독).
+   * 청구 대상이고 아직 낸 돈만 아는(어림) 건에만 붙는다 (모의 규칙 — rules/maynotpay.ts). 이런 건은 어림의 작은 쪽이 0원이고(estimate.low·amount 0),
+   * 서류를 하나도 올리지 않은 동안 missing 이 비고 그 서류는 counterDocs 로만 알린다('먼저 병원에 물어보세요'). 목록에서 숨기지 않는다. 해당 없으면 null
+   */
+  mayNotPay: MayNotPay | null;
+  /**
+   * (6차 — v3 5차 남은 한계) 이 건 자신은 서류를 다 갖췄지만(nextAction 'send') 이 건만 보내면 공제를 따로 빼서 0원이고, 같은 날 짝 건을 지금 함께
+   * 담을 수 없을 때(짝의 서류가 모자람 · 확인할 곳이 있음 · 다른 청구서에 담김) 그 까닭 한 문장. 이런 건만으로는 청구서를 만들 수 없다(draftClaim 409).
+   * Summary.sendable('바로 보낼 수 있어요')에서 빠지고 Summary.waitMate 로 센다. 해당 없으면 null
+   */
+  waitMate: string | null;
+  /** (6차 A08) 청구공백 점수 v2 — 목록 순서(클수록 위)와 그 까닭 (@/lib/ai/priority, 모의 규칙). 청구 대상이 아닌 건은 {score: 0, why: ""} */
+  priority: Priority;
+  /** (6차 A08) 소액 묶음 열쇠 'small:<병원 id>' — 같은 열쇠의 건은 '다음에 그 병원 갈 때 한꺼번에' 한 줄로 접는다. 청구 대상이 아니거나 해당 없으면 null */
+  batchKey: string | null;
+  /**
+   * (6차 A02·A06) 병원 창구에서 처음부터 달라고 할 서류 — 지금 모자란 서류(받지 못할 수도 있는 건은 미룬 서류까지)와, 영수증을 읽기 전이라 비급여 여부를
+   * 모르면 진료비 세부내역서(입원이었을 수 있으면 입·퇴원확인서도). 영수증을 읽은 뒤 새로 요구하는 서류가 이 목록 밖에 없게 한다.
+   * 발급 수수료가 드는 서류(통원확인서·입퇴원확인서)는 why 에 수수료를 말한다. 병원에서 받아 올 서류가 없으면 빈 배열
+   */
+  counterDocs: CounterDoc[];
+  /**
+   * (6차 A10) 이상 청구 신호 (@/lib/ai/anomaly 의 판정을 저장한 것 — claims/anomaly.ts). 해당 없으면 null.
+   *   kind  same_visit(같은 병원 진료 기록이 다른 건에도) · receipt_reused(같은 영수증 번호) · duplicate_suspect(같은 날·같은 금액·다른 병원 이름 +
+   *         사람이 고친 칸이나 등록되지 않은 기관) · id_edited(고친 병원 정보가 등록된 병원과 맞지 않음 · 가족이 환자 이름을 고침) ·
+   *         unregistered_high(등록되지 않은 병원의 10만원 이상 진료가 올린 서류로 새로 생김 — 모의 규칙)
+   *   why   본인·담당자에게 보일 쉬운 말 (견준 건의 병원 이름이 들어갈 수 있다 — 사람이 고친 이름일 수 있으니 화면은 글자 그대로 보인다)
+   *   mateId 같은 진료로 보이는 다른 건 (없으면 null)
+   *   inTotal 받을 돈 합계에 세는가 — 같은 진료로 보이는 짝 가운데 의심 쪽은 false 라 Summary 의 합계(low·high·sure·maybe)에서 빠진다(한 번만 센다)
+   * 숨기지 않고 청구도 막지 않는다 — 청구되면 보험사 담당자가 원본으로 확인한다(모의, 자동 거절 없음)
+   */
+  anomaly: { kind: AnomalyKind; why: string; mateId: string | null; inTotal: boolean } | null;
+}
+
+/** 창구에서 달라고 할 서류 한 장 (6차 A02·A06) */
+export interface CounterDoc {
+  label: string;
+  why: string;
 }
 
 /**
@@ -193,30 +235,8 @@ const VIA_PHOTO_TEXT: Record<S24Block, string> = {
   HOSPITAL_OFFLINE: "지금은 병원이 응답하지 않아서",
 };
 
-/**
- * 실손24 경로 건을 지금 실손24 로 보낼 수 없을 때(병원 연계가 풀림·준비 중·응답 없음)의 판단.
- * 찾을 때는 보낼 수 있었어도 그 뒤에 병원 사정이 바뀔 수 있다. 그때는 종이 경로와 같은 서류 요건(paperNeeds)을
- * 올린 사진으로 채우면 사진으로 낸다 (v3 검토 flow-3·flow-4 — 전에는 경로가 s24 로 남아 영원히 보낼 수 없었다).
- *   permanent: 병원이 다시 응답하기를 기다려도 풀리지 않는 사유 (응답 없음만 아니다)
- *   paperReady: 올린 서류만으로 요건이 채워졌다 — 보낼 때 종이 경로로 바꿔 낸다
- * 실손24 로 보낼 수 있으면(또는 종이 경로 건이면) null.
- */
-export interface S24Fallback {
-  block: S24Block;
-  permanent: boolean;
-  paperNeeds: DocNeeds;
-  paperReady: boolean;
-}
-export function s24Fallback(
-  c: CaseRow, cases: readonly CaseRow[], docs: readonly DocRow[], together?: ReadonlySet<string>,
-): S24Fallback | null {
-  if (c.route !== "s24") return null;
-  const h = c.hospitalId ? getHospital(c.hospitalId) : undefined;
-  const block: S24Block | null = h ? blockReason(h, c.date) : "NOT_LINKED";
-  if (!block) return null;
-  const paperNeeds = docNeeds({ ...c, route: "paper" }, cases, docs, together);
-  return { block, permanent: block !== "HOSPITAL_OFFLINE", paperNeeds, paperReady: paperNeeds.missing.length === 0 };
-}
+/** 실손24 로 지금 보낼 수 없을 때의 종이 경로 요건 — mates.ts 로 옮겼다(draftClaim 과 waitMate 가 함께 쓴다). 예전 이름을 그대로 내보낸다 */
+export { s24Fallback, type S24Fallback } from "./mates";
 
 const labels = (list: readonly DocRequirement[]) => [...new Set(list.map((r) => r.label))].join(", ");
 
@@ -479,17 +499,37 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     extraDocs: needsExtraDoc(needs.required), paidDoc: needsPaperDoc(needs.required),
     age: b.age, hasFamily: b.hasFamily, everClaimed: b.everClaimed,
   });
+  // (6차 A02) '받지 못할 수도 있어요' — 청구 대상이고 아직 낸 돈만 아는 건에만 (고친 금액·담당자 지급 건은 아니다)
+  const mnp = open && !e.estimate.exact && !hold && !staffPaid ? mayNotPayOf({
+    dept: c.dept, hospitalDepts: c.hospitalId ? deptsOf(c.hospitalId) : [], kind: c.kind, paid: c.foundPaid ?? c.paid,
+    zeroPast: zeroPastOf(b, c), needsHospitalDocs: needs.missing.length > 0,
+  }) : null;
+  // 서류를 하나도 올리지 않은 동안은 '먼저 병원에 물어보세요' — 떼야 할 서류를 요구하지(missing) 않고 창구 목록(counterDocs)으로만 알린다.
+  // 서류를 하나라도 올렸으면 진료였다고 보고 평소처럼 모자란 서류를 말한다. 청구서를 만들 때의 요건(draftClaim)은 그대로다
+  const deferDocs = !!mnp && !b.docs.some((d) => d.caseId === c.id && d.status !== "rejected");
+  const estimate: Estimate = mnp ? { ...e.estimate, low: 0, amount: 0, notes: [...e.estimate.notes, MAY_NOT_PAY_NOTE] } : e.estimate;
+  const counterDocs = live ? counterDocsOf(c, needs.missing, fb, mnp, estimate.high) : [];
+  const feeNote = live ? certFeeNote(needs.missing.filter(isFeeRequirement).length, estimate.high) : null;
+  const missing = live && !deferDocs ? needs.missing : [];
+  const hospitalView = hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null;
+  // (6차 — 5차 남은 한계) 이 건만 보내면 0원인데 짝 건을 지금 함께 담을 수 없다
+  const waitMate = open && nextAction === "send" && aloneZero && !hold && !staffPaid ? waitMateOf(b, c) : null;
+  const usual = fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { partner, fb, hold, deadline, expired, nothing })
+    // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1).
+    // ready 단계는 explainOf 가 이 말로 시작한다 (R4-6). 청구서에 담긴 건 등은 그 단계의 말 뒤에 붙인다
+    + (hold && c.stage !== "ready" ? ` ${heldText(c, hold, e.estimate)}` : ""));
+
   const { cardPaymentId: _card, s24DocTypes, rxNo: _rx, receiptNo: _receipt, ...rest } = c;
   return {
     ...rest,
     // 금액이 0 으로 확정된 건은 화면에서 '청구 대상이 아닌 진료'로 보인다 (저장된 단계는 확인할 서류가 남아 'review' 일 수 있다)
     ...(nothing ? { stage: "skipped" as const, skipReason: nothing } : {}),
-    estimate: e.estimate,
+    estimate,
     zeroReason: nothing ?? e.zeroReason,
     // 청구서에 담겼어도 본인이 보내기 전까지는 기한이 흐른다 — 가족이 준비해 두고 보내지 않은 청구서도 임박을 알린다 (v3 검토 flow-5)
     deadline, daysLeft: left, urgent: live && isUrgent(deadline, b.today),
     risk,
-    required: needs.required, missing: live ? needs.missing : [], docNotes: needs.notes,
+    required: needs.required, missing, docNotes: feeNote ? [...needs.notes, feeNote] : needs.notes,
     s24DocTypes: c.route === "s24" ? s24DocTypes ?? [] : [],
     // 고친 금액은 담당자가 확인한다 — 어림은 찾을 때의 낸 돈으로 하므로 '낸 돈'도 그 금액으로 보인다 (R4-6 의 화면 짝)
     // (견줄 결제 기록이 없는 건은 서류에서 읽은 금액으로 어림한다 — L5-1)
@@ -500,29 +540,87 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     nextAction,
     // 조사는 받침에 맞게 서버에서 끝낸다 — 알림·도우미가 이 문장을 그대로 옮긴다
     explain: staffPaid ? `${STAFF_PAID_NOTE} 자세한 것은 '청구 내역'에서 볼 수 있어요.`
-      : fixJosa(explainOf(c, nextAction, needs.missing, e.estimate, open ? s24Now : null, { partner, fb, hold, deadline, expired, nothing })
-      // 고친 영수증 금액이 찾을 때의 낸 돈과 달라 담당자에게 넘기는 건: 보내도 저절로 지급되지 않는다고 미리 말한다 (R3-1).
-      // ready 단계는 explainOf 가 이 말로 시작한다 (R4-6). 청구서에 담긴 건 등은 그 단계의 말 뒤에 붙인다
-      + (hold && c.stage !== "ready" ? ` ${heldText(c, hold, e.estimate)}` : "")),
+      : mnp ? fixJosa(`${mnp.why}${mnp.askFirst ? ` ${mnp.askFirst}` : ""} `
+        + (deferDocs && counterDocs.length ? `보상받을 수 있는 진료였다면 창구에서 ${counterDocs.map((d) => d.label).join(", ")}을(를) 한 번에 받아 사진으로 올려 주세요.` : usual))
+      // 짝 건을 지금 함께 담을 수 없는 건: 평소 말('… 건과 한 청구서에 함께 담아 보내야 해요 — 이 건만 보내면 …0원') 뒤에 짝 건의 사정을 붙인다
+      : waitMate ? fixJosa(`${usual} ${waitMate.why}`) : usual,
     groupMates: c.groupKey ? b.cases.filter((m) => m.id !== c.id && m.groupKey === c.groupKey && !isDead(m)).map((m) => m.id) : [],
     togetherNote: tog.length ? togetherNote(tog, aloneZero) : null,
     aloneEstimate: aloneEst,
     apartNote: partner.apart,
     open,
-    hospital: hospital ? { hasApp: hospital.hasApp === 1, linkStatus: hospital.linkStatus, online: hospital.online === 1, phone: hospital.phone } : null,
+    hospital: hospitalView,
     s24Now: open ? s24Now : null,
     planLabel: policy ? planSpec(policy).label : null,
     premium: c.confirmed && isOpen(c) ? premiumNotice(b, [c.id]) : null,
     belowRough: c.confirmed && e.estimate.exact && !staffPaid ? belowRoughOf(c, e.estimate, earlierRough(b, c)) : null,
+    mayNotPay: mnp,
+    waitMate: waitMate ? fixJosa(waitMate.text) : null,
+    // (6차 A08) 목록 순서 — 화면에 보이는 값(어림·모자란 서류·신호)으로 센다. eval:gaps 와 AI 시험이 CaseView 로 다시 세는 값과 같다
+    priority: open
+      ? priorityOf(priorityInputOf({ daysLeft: left, estimate, route: c.route, missing, hospital: hospitalView, mayNotPay: mnp }))
+      : { score: 0, why: "" },
+    batchKey: open ? batchKeyOf({ hospitalKey: c.hospitalId ?? c.hospitalName, estHigh: estimate.high, daysLeft: left }) : null,
+    counterDocs,
+    anomaly: anomalyView(b, c),
   };
 }
 
-/** 정렬: 할 일이 있는 건을 위험도 높은 순(동점이면 기한이 가까운 순)으로, 그다음 청구서에 담긴 건, 보낸 건, 건너뛴 건(최근 진료부터) */
+/** (6차 A10) 저장된 이상 신호. 끝난 건(이미 청구한 이력·기한 지남 등으로 건너뜀)에는 보이지 않는다 */
+function anomalyView(b: Board, c: CaseRow): CaseView["anomaly"] {
+  const a = b.anomalies.get(c.id);
+  if (!a || isDead(c)) return null;
+  return { kind: a.kind, why: a.why, mateId: a.mateId, inTotal: a.inTotal };
+}
+
+/** 받지 못할 수도 있는 건의 어림에 덧붙이는 말 (6차 A02) */
+const MAY_NOT_PAY_NOTE = "받지 못할 수도 있는 진료라 어림의 작은 쪽을 0원으로 잡았어요(모의 규칙).";
+
+/** 같은 병원·같은 진료과의 지난 진료 가운데 서류로 0원이 정해진 것 (6차 A02 — '지난 판독 꼬리표') */
+function zeroPastOf(b: Board, c: CaseRow): ZeroPast[] {
+  const sameHospital = (m: CaseRow) => (c.hospitalId && m.hospitalId ? m.hospitalId === c.hospitalId : normName(m.hospitalName) === normName(c.hospitalName));
+  return b.cases.flatMap((m) => {
+    if (m.id === c.id || !m.confirmed || !sameHospital(m) || (m.dept ?? "") !== (c.dept ?? "")) return [];
+    const x = b.est.get(m.id);
+    if (!x || !x.estimate.exact || x.estimate.amount > 0 || !x.zeroReason) return [];
+    return [{ date: m.date, paid: m.foundPaid ?? m.paid, zeroReason: x.zeroReason, labels: m.excludedWhy.map((w) => w.label) }];
+  });
+}
+
+const VISIT_KIND_GUESS_NOTE = /입원 진료였을 수 있어요/;
+const UNKNOWN_DETAIL_WHY = "비급여 진료가 있었는지 아직 몰라요. 있으면 이 서류도 필요하니 창구에서 처음부터 함께 달라고 하세요(없으면 병원이 '없다'고 해요).";
+
+/**
+ * 창구에서 처음부터 달라고 할 서류 (6차 A02·A06). 지금 모자란 서류(missing — 받지 못할 수도 있는 건은 미룬 서류) + 영수증을 읽기 전이라
+ * 비급여 여부를 모르는 종이 외래면 진료비 세부내역서 + 입원이었을 수 있는 큰 카드 결제면 입·퇴원확인서.
+ * '올리기 전에 말한 서류 = 영수증을 읽은 뒤 필요한 서류'가 되게 해, 병원에 두 번 가지 않게 한다.
+ */
+function counterDocsOf(c: CaseRow, missing: readonly DocRequirement[], fb: S24Fallback | null, mnp: MayNotPay | null, high: number): CounterDoc[] {
+  if (!missing.length) return [];
+  const ask = mnp?.askFirst ? "먼저 병원에 물어보고, 보상받을 수 있는 진료였다면 받아 오세요. " : "";
+  const out: CounterDoc[] = missing.map((r) => ({
+    label: r.label,
+    why: `${isFeeRequirement(r) ? ask : ""}${r.why}${isFeeRequirement(r) ? ` ${CERT_FEE_TEXT}` : ""}`,
+  }));
+  const paper = c.route === "paper" || !!(fb && (fb.permanent || fb.paperReady));
+  const has = (label: string) => out.some((d) => d.label === label);
+  if (paper && c.kind === "outpatient" && c.coveredSelf == null && !has(DETAIL_LABEL)) out.push({ label: DETAIL_LABEL, why: UNKNOWN_DETAIL_WHY });
+  if (paper && c.kind === "outpatient" && !c.confirmed && VISIT_KIND_GUESS_NOTE.test(c.note ?? "") && !has("입·퇴원확인서")) {
+    out.push({ label: "입·퇴원확인서", why: `입원이었다면 필요해요 — 창구에서 입원이었는지 함께 물어보세요. ${CERT_FEE_TEXT}` });
+  }
+  const fee = certFeeNote(missing.filter(isFeeRequirement).length, high);
+  return fee ? out.map((d) => (missing.some((r) => r.label === d.label && isFeeRequirement(r)) ? { ...d, why: `${d.why} ${fee}` } : d)) : out;
+}
+
+/**
+ * 정렬: 할 일이 있는 건을 청구공백 점수 v2 높은 순(@/lib/ai/priority byPriority — 같으면 기한이 가까운 순, 6차 A08)으로,
+ * 그다음 청구서에 담긴 건, 보낸 건, 건너뛴 건(최근 진료부터). 5차까지는 위험도(rules/risk.ts) 높은 순이었다 — 작고 서류가 번거로운 건이 위로 왔다
+ */
 function order(a: CaseView, b: CaseView): number {
   const rank = (v: CaseView) => (v.open ? 0 : v.stage === "drafted" ? 1 : v.stage === "claimed" ? 2 : 3);
   const ra = rank(a), rb = rank(b);
   if (ra !== rb) return ra - rb;
-  if (ra === 0) return b.risk.score - a.risk.score || a.deadline.localeCompare(b.deadline) || a.id.localeCompare(b.id);
+  if (ra === 0) return byPriority(a, b);
   return b.date.localeCompare(a.date) || a.id.localeCompare(b.id);
 }
 
@@ -574,10 +672,32 @@ export interface Summary {
   nearestDeadline: string | null;
   /** urgent 가운데 청구서에 담겨 보내기를 기다리는 건 수 */
   urgentDrafted: number;
-  /** 바로 청구서를 만들 수 있는 건 / 서류가 더 필요한 건 / 읽은 값을 확인해야 하는 건 */
+  /**
+   * 바로 청구서를 만들 수 있는 건 / 서류가 더 필요한 건 / 읽은 값을 확인해야 하는 건.
+   * (6차) sendable 은 waitMate(혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없는 건)를 뺀다 — 그런 건은 waitMate 로 센다
+   */
   sendable: number;
   needDocs: number;
   review: number;
+  /** (6차 — 5차 남은 한계) '같은 날 다른 건과 함께' 보내야 해서 지금은 혼자 보낼 수 없는 건 수 (CaseView.waitMate 가 있는 건) */
+  waitMate: number;
+  /**
+   * (6차 A02) 합계 두 겹 — '확실한 편'과 그 위로 더 받을 수 있는 몫.
+   *   sure  받지 못할 수도 있는 건(mayNotPay)을 뺀 청구 대상 건의 어림 작은 쪽 합 (받지 못할 수도 있는 건의 작은 쪽은 0원이라 low 와 같다)
+   *   maybe sure 위로 더 받을 수 있는 몫 = high − sure (어림의 폭 + 받지 못할 수도 있는 건의 큰 쪽)
+   *   mayNotPay · mayNotPayHigh  받지 못할 수도 있는 건 수와 그 건들의 큰 쪽 합 — '그중 받지 못할 수도 있는 건 N건, 많게는 …원'
+   * sure ≤ 받을 돈 ≤ sure + maybe 가 되게 하는 것이 목표다(모의 산식 안에서 — eval:gaps 의 '두 겹' 포함)
+   */
+  sure: number;
+  maybe: number;
+  mayNotPay: number;
+  mayNotPayHigh: number;
+  /**
+   * (6차 A10) 이상 신호(CaseView.anomaly)가 붙은 청구 대상 건 수와, 그 가운데 같은 진료로 보여 받을 돈 합계에서 뺀(한 번만 센) 건 수.
+   * notCounted 건은 open·sendable 등 건수에는 들어가고 low·high·sure·maybe·mayNotPayHigh 에서만 빠진다
+   */
+  anomaly: number;
+  notCounted: number;
   /** 실손24 로 보낼 수 있는 건 / 종이 서류가 필요한 건 */
   s24: number;
   paper: number;
@@ -603,13 +723,19 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
   const open = views.filter((v) => v.open);
   const waiting = views.filter((v) => v.stage === "drafted");
   const urgent = [...open, ...waiting].filter((v) => v.urgent);
+  // (6차 A10) 같은 진료로 보이는 짝 가운데 의심 쪽은 합계에 세지 않는다 — 한 번만 센다
+  const counted = open.filter((v) => !v.anomaly || v.anomaly.inTotal);
+  const flagged = counted.filter((v) => v.mayNotPay);
+  const low = counted.reduce((s, v) => s + v.estimate.low, 0);
+  const high = counted.reduce((s, v) => s + v.estimate.high, 0);
+  const sure = counted.filter((v) => !v.mayNotPay).reduce((s, v) => s + v.estimate.low, 0);
   return {
     userId: b.user.id,
     linked: b.user.linked === 1,
     lastSyncAt: b.user.lastSyncAt,
     open: open.length,
-    low: open.reduce((s, v) => s + v.estimate.low, 0),
-    high: open.reduce((s, v) => s + v.estimate.high, 0),
+    low,
+    high,
     exact: open.every((v) => v.estimate.exact),
     beforeDocs: open.filter((v) => !v.estimate.exact && v.estimate.roughReason !== "group_partner" && v.estimate.roughReason !== "held").length,
     waitingPartner: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "group_partner").length,
@@ -617,9 +743,16 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     urgent: urgent.length,
     nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0).map((v) => v.deadline).sort()[0] ?? null,
     urgentDrafted: urgent.filter((v) => v.stage === "drafted").length,
-    sendable: open.filter((v) => v.nextAction === "send").length,
+    sendable: open.filter((v) => v.nextAction === "send" && !v.waitMate).length,
     needDocs: open.filter((v) => v.nextAction === "need_docs").length,
     review: open.filter((v) => v.nextAction === "review").length,
+    waitMate: open.filter((v) => v.waitMate).length,
+    sure,
+    maybe: high - sure,
+    mayNotPay: flagged.length,
+    mayNotPayHigh: flagged.reduce((s, v) => s + v.estimate.high, 0),
+    anomaly: open.filter((v) => v.anomaly).length,
+    notCounted: open.length - counted.length,
     s24: open.filter((v) => v.route === "s24").length,
     paper: open.filter((v) => v.route === "paper").length,
     drafts: b.claims.filter((c) => c.state === "draft").length,
@@ -634,12 +767,9 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
 /**
  * 찾기에서 진료내역을 조회하지 못한 병원을 사람마다 남겨 둔다 — 찾기를 마친 뒤에도 첫 화면이
  * '이 병원의 진료는 빠졌을 수 있어요'를 알릴 수 있게. 새로 찾을 때마다 갈아 끼운다.
- * 테이블은 쓰기 전에 만든다(이미 만들어진 시연 DB 에도 붙도록). 시연 초기화 때는 schema.ts 의 seed 가 비운다.
+ * 테이블(ci_unreachable)은 모듈 스키마에 있다 — 6차에 요청마다 테이블을 만들던 DDL 을 없앴다. 시연 초기화가 비운다.
  */
-const ensureUnreachable = () => run(UNREACHABLE_TABLE);
-
 export function saveUnreachable(userId: string, list: readonly Omit<Unreachable, "at">[], at: string): void {
-  ensureUnreachable();
   run("DELETE FROM ci_unreachable WHERE userId = ?", userId);
   for (const u of list) {
     run(
@@ -650,7 +780,6 @@ export function saveUnreachable(userId: string, list: readonly Omit<Unreachable,
 }
 
 export function unreachableOf(userId: string): Unreachable[] {
-  ensureUnreachable();
   return all<Unreachable>("SELECT hospitalId, hospitalName, reason, message, at FROM ci_unreachable WHERE userId = ? ORDER BY hospitalName, hospitalId", userId);
 }
 

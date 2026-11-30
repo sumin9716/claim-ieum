@@ -2,8 +2,8 @@
  * 청구이음 테이블(ci_*)의 읽기·쓰기. SQL 은 이 파일에만 둔다.
  * JSON 으로 넣어 둔 열을 풀어 계약의 모양(GapCase · CaseDoc · Claim)에 보조 값을 덧붙인 행으로 돌려준다.
  */
+import type { AnomalyKind } from "../ai/anomaly";
 import { all, demoNow, get, run, tx } from "../db";
-import { CLAIM_META_TABLE } from "./schema";
 import type {
   CaseDoc, CaseStage, Claim, DocType, FieldKey, GapCase, ItemTag, ParsedDoc, SkipReason,
 } from "../types";
@@ -437,6 +437,40 @@ export function recordNotice(key: string, userId: string, kind: string, refId: s
 export const noticeDays = (kind: string, refId: string): string[] =>
   all<{ day: string }>("SELECT day FROM ci_notices WHERE kind = ? AND refId = ? ORDER BY day", kind, refId).map((r) => r.day);
 
+// ───────────────────────── 이상 신호 (ci_anomalies — 6차 A10) ─────────────────────────
+
+/**
+ * 건 하나에 붙은 이상 신호 (판정은 @/lib/ai/anomaly, 저장·알림은 claims/anomaly.ts).
+ * inTotal: 받을 돈 합계에 세는가 — 같은 진료로 보이는 짝 가운데 의심 쪽(사람이 고친 칸·등록되지 않은 기관·올린 서류로만 생긴 건·나중에 생긴 건)은
+ * false 라 합계에 한 번만 들어간다. at: 처음 신호가 붙은 때(시연 시계)
+ */
+export interface CaseAnomaly {
+  caseId: string;
+  kind: AnomalyKind;
+  why: string;
+  mateId: string | null;
+  inTotal: boolean;
+  at: string;
+}
+interface RawAnomaly extends Omit<CaseAnomaly, "inTotal"> { userId: string; inTotal: number }
+
+export const anomaliesOfUser = (userId: string): CaseAnomaly[] =>
+  all<RawAnomaly>("SELECT * FROM ci_anomalies WHERE userId = ? ORDER BY caseId", userId)
+    .map(({ userId: _u, inTotal, ...r }) => ({ ...r, inTotal: inTotal === 1 }));
+
+/** 그 사람의 이상 신호를 통째로 갈아 끼운다. 같은 건의 같은 신호는 처음 붙은 때(at)를 그대로 둔다 */
+export function saveAnomalies(userId: string, list: readonly Omit<CaseAnomaly, "at">[]): void {
+  const before = new Map(anomaliesOfUser(userId).map((a) => [a.caseId, a]));
+  run("DELETE FROM ci_anomalies WHERE userId = ?", userId);
+  for (const a of list) {
+    const old = before.get(a.caseId);
+    run(
+      "INSERT INTO ci_anomalies (caseId,userId,kind,why,mateId,inTotal,at) VALUES (?,?,?,?,?,?,?)",
+      a.caseId, userId, a.kind, a.why, a.mateId, a.inTotal ? 1 : 0, old && old.kind === a.kind ? old.at : stampNow(),
+    );
+  }
+}
+
 export function insertClaim(c: Pick<ClaimRow, "id" | "userId" | "policyId" | "caseIds" | "draftedBy" | "estAmount" | "account"
   | "estLow" | "estHigh" | "estExact" | "caseEst">): ClaimRow {
   run(
@@ -495,7 +529,7 @@ export const sendingClaimsOf = (userId: string): ClaimRow[] =>
 // ───────────────────────── 청구서 덧정보 (ci_claim_meta) ─────────────────────────
 
 /**
- * 청구서마다 덧붙여 두는 값 — 계약(Claim)에도 ci_claims 열에도 없는 것 (schema.ts CLAIM_META_TABLE).
+ * 청구서마다 덧붙여 두는 값 — 계약(Claim)에도 ci_claims 열에도 없는 것 (schema.ts 의 ci_claim_meta — 6차에 모듈 스키마로 옮김, 요청 중 DDL 0).
  *   sending: 보내기를 시작한 실제 시각(경과 시간을 재려고 실제 시계)·누른 사람·그 프로세스의 표 — 멈춘 보내기를 알아보는 데 쓴다
  *   sentRough: 보낼 때의 예상 금액 범위 — 서류를 읽은 뒤 금액이 어림보다 줄었으면 그 이유를 보여 주려고
  *   unreadable: 자동 다시 읽기까지 다 써도 읽지 못한 서류가 남아 '읽지 못함'으로 검토를 붙였다
@@ -515,7 +549,6 @@ export interface ClaimMeta {
 }
 
 export function claimMeta(id: string): ClaimMeta {
-  run(CLAIM_META_TABLE);
   const r = get<{ data: string }>("SELECT data FROM ci_claim_meta WHERE claimId = ?", id);
   return r ? (JSON.parse(r.data) as ClaimMeta) : {};
 }

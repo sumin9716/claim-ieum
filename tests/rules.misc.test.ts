@@ -92,7 +92,8 @@ describe("서류 요건 (requiredDocs)", () => {
     // 아직 급여·비급여를 모르면 요건에 넣지 않고 안내만 한다
     const unknown = out(20_000, null);
     expect(ids(unknown)).toEqual(["receipt"]);
-    expect(unknown.notes.some((n) => n.includes("세부산정내역"))).toBe(true);
+    // 6차 A02: 서류 이름은 '진료비 세부내역서' 하나 (전: '진료비 세부산정내역' — 화면 곳곳의 '세부내역서'와 달랐다)
+    expect(unknown.notes.some((n) => n.includes("진료비 세부내역서"))).toBe(true);
   });
 
   it("입원: 영수증 + 세부내역서 + 입·퇴원확인서", () => {

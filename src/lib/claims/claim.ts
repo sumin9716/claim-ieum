@@ -33,7 +33,8 @@ import {
   type CaseEstSnap, type CaseRow, type ClaimRow, type DocRow, type ReviewState,
 } from "./store";
 import { heartbeat, leaseEnd, processToken } from "./jobs";
-import { belowRoughOf, belowRoughText, premiumNotice, rangeIs, rangeText, s24Fallback, type BelowRough, type PremiumView } from "./view";
+import { addPartners, caseName, duplicateProblem, s24Fallback, stageProblem } from "./mates";
+import { belowRoughOf, belowRoughText, premiumNotice, rangeIs, rangeText, type BelowRough, type PremiumView } from "./view";
 
 // ───────────────────────── 보기 ─────────────────────────
 
@@ -72,6 +73,11 @@ export interface ClaimView extends Claim {
   draftedByName: string;
   /** 가족이 작성했는가 */
   draftedByOther: boolean;
+  /**
+   * (6차 A12) draftClaim 이 새 청구서를 만들지 않고, 고른 진료와 겹치는 같은 사람의 작성 중 청구서를 고쳐 돌려줬으면 true (그 응답에만 있다).
+   * 화면은 '준비해 둔 청구서를 고쳤어요'라고 말하면 된다
+   */
+  revised?: boolean;
   sentByName: string | null;
   /** 예상 금액의 범위. estExact 면 estLow = estHigh = estAmount */
   estLow: number;
@@ -173,6 +179,12 @@ function staffWhy(failedDocs: number, holds: readonly ReviewHold[] = []): string
   // 고친 금액: 카드 결제액과 달라서인지, 견줄 기록이 없거나 나눔만 옮겨서인지(L5-1)는 검토 결과의 글에 있다
   const changed = holds.filter((h) => h.reason === "amount_changed");
   if (changed.length) return changed.every((h) => h.text.includes("카드 결제액과 달라요")) ? "고친 금액이 카드 결제액과 달라" : "사람이 고친 영수증 금액이 있어";
+  // (6차 A10) 이상 신호 — 같은 진료가 두 번 잡혔을 수 있음 · 고친 병원 정보가 등록된 병원과 맞지 않음 · 등록되지 않은 병원의 큰 금액
+  const odd = holds.filter((h) => h.reason === "anomaly");
+  if (odd.length) {
+    return odd.some((h) => h.kind === "same_visit" || h.kind === "receipt_reused" || h.kind === "duplicate_suspect")
+      ? "같은 진료가 두 번 잡혔을 수 있어" : odd.some((h) => h.kind === "id_edited") ? "고친 병원 정보를 확인해야 해" : "등록되지 않은 병원의 큰 금액이라";
+  }
   if (holds.some((h) => h.reason === "doc_review")) return "확인이 필요한 서류가 있어";
   if (holds.some((h) => h.reason === "unconfirmed")) return "서류로 금액을 정하지 못한 진료가 있어";
   return "서류를 읽는 데 너무 오래 걸려서";
@@ -529,38 +541,6 @@ export class MissingDocsError extends AppError {
 }
 
 const KIND_LABEL: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
-const caseName = (c: Pick<CaseRow, "hospitalName" | "date">) => `${c.hospitalName} ${c.date} 진료`;
-
-function stageProblem(c: CaseRow): string | null {
-  if (c.stage === "ready") return null;
-  if (c.stage === "found") return c.route === "s24" ? null : `${caseName(c)}는 서류를 먼저 올려야 해요.`;
-  if (c.stage === "review" || c.stage === "reading") return `${caseName(c)}에 확인이 필요한 서류가 있어요. 먼저 확인해 주세요.`;
-  if (c.stage === "drafted") return `${caseName(c)}는 이미 다른 청구서에 담겨 있어요.`;
-  if (c.stage === "claimed") return `${caseName(c)}는 이미 청구했어요.`;
-  return `${caseName(c)}는 청구 대상이 아니에요.`;
-}
-
-/**
- * 같은 진료가 다른 건으로 이미 청구서에 담겼거나 청구됐는가 (v3 검토 flow-1 — 같은 진료가 두 번 접수됐다).
- * 같은 병원 기록(visitId)이거나, 병원 기록이 다르다고 확인되지 않은 채 병원 이름 + 진료 종료일 + 낸 돈이 같으면 같은 진료로 본다.
- */
-function sameVisit(a: CaseRow, b: CaseRow): boolean {
-  if (a.visitId && b.visitId) return a.visitId === b.visitId;
-  // 서로 다른 카드 결제로 찾은 건은 다른 진료다
-  if (a.cardPaymentId && b.cardPaymentId && a.cardPaymentId !== b.cardPaymentId) return false;
-  const paidOf = (c: CaseRow) => [c.paid, c.foundPaid ?? null].filter((x): x is number => x !== null);
-  return normName(a.hospitalName) === normName(b.hospitalName) && a.endDate === b.endDate
-    && paidOf(a).some((x) => paidOf(b).includes(x));
-}
-function duplicateProblem(c: CaseRow, all: readonly CaseRow[], picked: ReadonlySet<string>): string | null {
-  const twin = all.find((o) => o.id !== c.id && sameVisit(c, o)
-    && (o.stage === "drafted" || o.stage === "claimed" || (o.stage === "skipped" && o.skipReason === "claimed") || picked.has(o.id)));
-  if (!twin) return null;
-  return picked.has(twin.id)
-    ? `${caseName(c)}가 두 번 골라졌어요. 같은 진료는 한 번만 청구할 수 있어요.`
-    : `${caseName(c)}는 이미 다른 청구서에 담겨 있거나 청구한 진료예요. 같은 진료는 한 번만 청구할 수 있어요.`;
-}
-
 /**
  * 청구서에 담는(담긴) 건이 모두 '이 건들만 보내면 0원'인가 (v3 5차 K1). 그렇다면 그 까닭을 말하는 글, 아니면 null.
  * 서류로 0원이 확정된 건은 청구 대상에서 빠진다(단계 skipped) — 짝 건 없이 보내 0원이 되는 건도 같은 규칙으로 청구서를 만들지 않고,
@@ -590,57 +570,102 @@ function zeroAloneProblem(b: Board, picked: readonly CaseRow[], est: (id: string
   return `${caseName(first)}는 같은 날 ${names} 건과 공제를 함께 나눠요.${withThem} 이 건만 보내면 공제를 따로 빼서 0원이라 ${verb}(${SEPARATE_RULE}). ${how}`;
 }
 
+/** 고른 진료가 작성 중인 청구서 여러 개에 나뉘어 있어 한 청구서로 고칠 수 없을 때 (6차 A12) */
+const SPLIT_DRAFTS_TEXT = "고른 진료가 작성 중인 청구서 여러 개에 나뉘어 있어요. 그 청구서를 열어 고치거나 지운 뒤 다시 골라 주세요.";
+
+/**
+ * (6차 A12) 고른 진료와 겹치는 같은 사람의 작성 중 청구서.
+ *   replace  고른 건 가운데 그 청구서에 담긴 것이 있다 → 청구서를 고른 대로 바꾼다
+ *   append   고른 건은 아무 청구서에도 없고, 고른 건만으로는 받을 돈이 없는데(이 건만 보내면 0원) 공제를 함께 나누는 같은 날 짝이 그 청구서에 있다 → 더한다
+ * 겹치지 않으면 null. 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 + conflictClaimId 를 던진다
+ */
+function draftOverlapOf(b: Board, ids: readonly string[]): { claim: ClaimRow; mode: "replace" | "append" } | null {
+  const byId = new Map(b.cases.map((c) => [c.id, c]));
+  const unsent = new Map(b.claims.filter((r) => r.state !== "sent").map((r) => [r.id, r]));
+  const conflict = (r: ClaimRow, text: string) => new AppError(text, 409, { conflictClaimId: r.id });
+  const pickedRows = ids.map((id) => byId.get(id)).filter((c): c is CaseRow => !!c);
+  const direct = [...new Set(pickedRows.filter((c) => c.stage === "drafted" && !!c.claimId && unsent.has(c.claimId)).map((c) => c.claimId!))];
+  if (direct.length > 1) throw conflict(unsent.get(direct[0])!, SPLIT_DRAFTS_TEXT);
+  if (direct.length === 1) {
+    const r = unsent.get(direct[0])!;
+    if (r.state === "sending") throw conflict(r, SENDING_TEXT);
+    return { claim: r, mode: "replace" };
+  }
+  // 고른 건만으로 받을 돈이 있거나 다른 까닭으로 담을 수 없으면 겹침이 아니다 (아래의 보통 검사가 까닭을 말한다)
+  if (!pickedRows.length || pickedRows.some((c) => stageProblem(c))) return null;
+  const trial = [...pickedRows];
+  const trialIds = new Set(trial.map((c) => c.id));
+  addPartners(b, trial, trialIds);
+  const scoped = estimateIfClaimed(b, trialIds, "(겹침)");
+  if (trial.some((c) => (scoped.get(c.id)?.estimate.high ?? 0) > 0 || scoped.get(c.id)?.reason === "held")) return null;
+  const mateClaims = [...new Set(trial.flatMap((c) => b.cases
+    .filter((m) => m.id !== c.id && !!c.groupKey && m.groupKey === c.groupKey && m.stage === "drafted" && !!m.claimId && unsent.has(m.claimId)
+      && sharesDeductible(c, m, b.policies))
+    .map((m) => m.claimId!)))];
+  if (mateClaims.length !== 1) return null;
+  const r = unsent.get(mateClaims[0])!;
+  if (r.state === "sending") throw conflict(r, SENDING_TEXT);
+  return { claim: r, mode: "append" };
+}
+
+/** 작성 중인 청구서의 건을 청구서를 만들기 전 단계로 돌린다 (청구서 행은 그대로 — draftClaim 이 같은 번호로 고쳐 쓴다). 트랜잭션 안에서 부른다 */
+function releaseDraft(subject: User, claimId: string): void {
+  const docs = docsOfUser(subject.id);
+  for (const c of casesOfUser(subject.id)) {
+    if (c.claimId !== claimId || c.stage !== "drafted") continue;
+    updateCase(c.id, { stage: "found", skipReason: null, claimId: null });
+    applyDocs({ ...c, stage: "found", claimId: null }, docs);
+  }
+  refreshStages(subject);
+}
+
 /**
  * 청구서를 만든다 (가족도 '작성까지' 허락받았으면 할 수 있다). 건은 "drafted" 가 되고 본인의 '보내기'를 기다린다.
  *   403 작성 권한 없음 · 400 고른 건이 없음 · 404 본인(subject)의 건이 아님 · 409 청구할 수 없는 단계
  *   409 MissingDocsError 서류가 모자람(.missing 에 목록)
+ * (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 그 청구서를 고쳐 돌려준다(ClaimView.revised true — draftOverlapOf). 고칠 수 없으면 409 이고
+ *   AppError.extra.conflictClaimId(API 본문의 conflictClaimId)에 그 청구서 번호가 실린다. 이미 보낸 진료를 고른 409 에도 그 청구서 번호가 실린다
  */
 export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   if (!ctx.canDraft) throw new AppError("내역 확인만 허락받은 상태라 청구서를 만들 수 없어요.", 403);
   if (!Array.isArray(caseIds)) throw new AppError("청구할 진료를 골라 주세요.");
-  const ids = [...new Set(caseIds.map((x) => String(x ?? "").trim()).filter(Boolean))];
+  let ids = [...new Set(caseIds.map((x) => String(x ?? "").trim()).filter(Boolean))];
   if (!ids.length) throw new AppError("청구할 진료를 골라 주세요.");
   const subject = ctx.subject;
+  // 멈춘 보내기를 먼저 되살핀다 — 겹치는 청구서가 '보내는 중'인지 바르게 보려고
+  recoverStaleSending(subject.id);
+  let revised: ClaimRow | null = null;
 
   const claimId = tx(() => {
     refreshStages(subject);
-    const b = loadBoard(subject);
+    let b = loadBoard(subject);
+    // 남의 건과 없는 건을 구별해 답하지 않는다
+    if (ids.some((id) => !b.cases.some((c) => c.id === id))) throw new AppError("청구할 진료를 찾지 못했어요.", 404);
+    // ── (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를 고친다 ──
+    // 고른 건이 그 청구서에 있으면 고른 대로 바꾸고(뒤로 → 해제 → 다음: 뺀 건은 받을 돈으로 돌아간다), 고른 건만으로는 받을 돈이 없고 같은 날 짝이
+    // 그 청구서에 있으면 그 청구서에 더한다. 그 청구서의 건을 잠시 풀어 아래의 같은 검사를 다시 하고, 걸리면 트랜잭션째 되돌려 청구서는 그대로 남는다.
+    // 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 와 conflictClaimId — 화면이 '그 청구서 열기'를 보인다
+    const overlap = draftOverlapOf(b, ids);
+    if (overlap) {
+      revised = overlap.claim;
+      releaseDraft(subject, overlap.claim.id);
+      if (overlap.mode === "append") ids = [...new Set([...overlap.claim.caseIds, ...ids])];
+      b = loadBoard(subject);
+    }
     const byId = new Map(b.cases.map((c) => [c.id, c]));
-    const picked = ids.map((id) => {
-      const c = byId.get(id);
-      // 남의 건과 없는 건을 구별해 답하지 않는다
-      if (!c) throw new AppError("청구할 진료를 찾지 못했어요.", 404);
-      return c;
-    });
+    const picked = ids.map((id) => byId.get(id)!);
     const pickedIds = new Set(picked.map((c) => c.id));
     for (const c of picked) {
       const problem = stageProblem(c) ?? duplicateProblem(c, b.cases, pickedIds);
-      if (problem) throw new AppError(problem, 409);
+      if (problem) throw new AppError(problem, 409, c.claimId && c.stage === "claimed" ? { conflictClaimId: c.claimId } : undefined);
     }
     // 같은 날 공제를 함께 나누는 짝 건도 청구할 수 있으면 기본으로 함께 넣는다 — 청구서는 담긴 건만으로 계산하므로 따로 보내면 공제를
     // 따로 빼서 덜 받는다(0원이 될 수 있다) (v3 3차 검토 R3-3, 이순돌 내당내과 1,150~1,320 → 0원). 사람이 빼면(removeFromDraft) 경고가 남는다.
     // 짝의 금액이 정해졌는지·고른 건이 왜 어림인지와 상관없이 넣는다 (v3 5차 L5-2·L5-3 — 전에는 고른 건이 서류로 확정됐고 짝만 어림일 때만
     // 넣어, 둘 다 실손24 경로인 짝이나 고친 금액(held) 건의 짝은 빠졌다)
-    const added = new Map<string, string>();
-    const s24Count = () => picked.filter((c) => c.route === "s24" && c.visitId).length;
-    for (const c of [...picked]) {
-      if (!c.groupKey) continue;
-      const policyOfC = b.est.get(c.id)?.policyId;
-      for (const m of b.cases) {
-        if (m.id === c.id || m.groupKey !== c.groupKey || pickedIds.has(m.id) || isDead(m) || !sharesDeductible(c, m, b.policies)) continue;
-        if (stageProblem(m) || duplicateProblem(m, b.cases, pickedIds)) continue;
-        if (b.est.get(m.id)?.policyId !== policyOfC) continue;
-        // 실손24 로 한 번에 보낼 수 있는 건수를 넘기면 넣지 않는다 (따로 보낸다는 경고가 남는다)
-        if (m.route === "s24" && m.visitId && s24Count() >= MAX_VISITS_PER_TRANSMISSION) continue;
-        const tog = new Set([...pickedIds, m.id]);
-        const fb = s24Fallback(m, b.cases, b.docs, tog);
-        if ((fb && (fb.permanent || fb.paperReady) ? fb.paperNeeds : docNeeds(m, b.cases, b.docs, tog)).missing.length) continue;
-        picked.push(m);
-        pickedIds.add(m.id);
-        ids.push(m.id);
-        added.set(m.id, c.id);
-      }
-    }
+    // 판단은 mates.addPartners 한 곳 — 건 보기의 waitMate(짝을 지금 함께 담을 수 없음)가 같은 판단을 쓴다 (6차 LOGIC-b)
+    const added = addPartners(b, picked, pickedIds);
+    for (const id of added.keys()) ids.push(id);
     if (picked.filter((c) => c.route === "s24" && c.visitId).length > MAX_VISITS_PER_TRANSMISSION) {
       throw new AppError(`실손24로는 한 번에 ${MAX_VISITS_PER_TRANSMISSION}건까지 보낼 수 있어요. 나누어 청구해 주세요.`, 409);
     }
@@ -682,7 +707,29 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     const estHigh = snaps.reduce((s, e) => s + e.high, 0);
     if (estHigh > ONLINE_CLAIM_LIMIT) throw new AppError("1,000만원이 넘는 청구는 우체국 창구에서 접수해야 해요. 진료를 나누어 청구하거나 창구를 찾아 주세요.", 409);
     const nothing = zeroAloneProblem(b, picked, (cid) => ({ high: scoped.get(cid)?.estimate.high ?? 0, held: scoped.get(cid)?.reason === "held" }), "draft");
-    if (nothing) throw new AppError(nothing, 409);
+    if (nothing) {
+      // 짝이 작성 중인 다른 청구서에 있으면 그 청구서를 알려 준다 (그 청구서를 열어 고치거나 지울 수 있게)
+      const mateClaim = b.cases.find((m) => m.stage === "drafted" && !!m.claimId && picked.some((c) => !!c.groupKey && m.groupKey === c.groupKey && m.id !== c.id))?.claimId;
+      throw new AppError(nothing, 409, mateClaim ? { conflictClaimId: mateClaim } : undefined);
+    }
+
+    if (revised) {
+      // 고친 청구서: 번호·작성한 사람·만든 때는 그대로, 담긴 건과 예상액만 바꾼다 (removeFromDraft 와 같다)
+      const r: ClaimRow = revised;
+      if (Number(setDraftCases(r.id, ids).changes) !== 1) throw new AppError(SENDING_TEXT, 409, { conflictClaimId: r.id });
+      updateClaim(r.id, {
+        estAmount: snaps.reduce((t, e) => t + e.amount, 0), estLow: snaps.reduce((t, e) => t + e.low, 0), estHigh,
+        estExact: snaps.every((e) => e.exact), caseEst, lastError: null, lastErrorAt: null,
+      });
+      patchClaimMeta(r.id, { partnersAdded: added.size ? Object.fromEntries(added) : undefined });
+      for (const c of picked) {
+        const fb = fallback.get(c.id);
+        updateCase(c.id, { stage: "drafted", skipReason: null, claimId: r.id, ...(fb?.paperReady ? { route: "paper" as const, blocked: fb.block } : {}) });
+      }
+      const rerouted = picked.filter((c) => fallback.get(c.id)?.paperReady).map((c) => c.id);
+      audit(ctx.me.id, subject.id, "claim.revise", `${r.id} cases=${ids.join(",")} was=${r.caseIds.join(",")}${rerouted.length ? ` paper=${rerouted.join(",")}` : ""}${added.size ? ` partners=${[...added.keys()].join(",")}` : ""}`);
+      return r.id;
+    }
 
     insertClaim({
       id, userId: subject.id, policyId, caseIds: ids, draftedBy: ctx.me.id, account: subject.account,
@@ -700,6 +747,18 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   });
 
   const view = viewOf(subject, claimId);
+  if (revised) {
+    // 작성한 사람과 고친 사람이 다르면 서로 알 수 있게 (removeFromDraft 와 같다)
+    const other = otherParty(ctx, revised);
+    if (other) {
+      notify(
+        other, "claim", `${ctx.me.name} 님이 준비해 둔 청구서를 고쳤어요`,
+        `이제 ${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 뺀 진료는 '받을 돈'에 다시 보여요.`,
+        other === subject.id ? "/claims" : "/family",
+      );
+    }
+    return { ...view, revised: true };
+  }
   if (ctx.me.id !== subject.id) {
     notify(
       subject.id, "claim", `${ctx.me.name} 님이 청구서를 준비했어요`,
@@ -1437,6 +1496,13 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
           });
         }
       }
+      // (6차 A10) 이상 신호가 붙은 건: 보험사가 저절로 지급하지 않고 담당자가 원본으로 확인한다(모의 — 자동 거절 없음)
+      const odd = b.anomalies.get(c.id);
+      if (odd) {
+        const text = `${head}: ${odd.why}`;
+        flags.push(text);
+        holds.push({ reason: "anomaly", kind: odd.kind, hospitalName: c.hospitalName, date: c.date, text });
+      }
       // 같은 날 공제를 함께 나누는 짝 건을 이 청구에 넣지 않았다 — 이 건에서 공제를 따로 뺐다 (R3-3)
       const apart = apartPartners(b, c, together, true);
       if (apart.length) {
@@ -1475,13 +1541,14 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
     // 서류는 다 읽었다. 그래도 고친 금액 때문에 담당자가 산정할 건(held)이 있으면 금액은 확정이 아니다 (R4-6) — 읽기 상태(done)와 따로 본다
     const docsDone = cases.length > 0 && cases.every((c) => c.confirmed) && !claimDocs.some((d) => d.readState !== "done");
     const heldAny = holds.some((h) => h.reason === "amount_changed");
+    const anomalyAny = holds.some((h) => h.reason === "anomaly");
     const allExact = docsDone && !heldAny;
     updateClaim(r.id, {
       estAmount: payable, estLow: snaps.reduce((s, e) => s + e.low, 0), estHigh: snaps.reduce((s, e) => s + e.high, 0), estExact: allExact,
       caseEst, reviewState: docsDone ? "done" : "partial", reviewError: null, leaseOwner: null, leaseUntil: null,
     });
     return {
-      payable, allExact, docsDone, heldAny, read: claimDocs.filter((d) => d.source === "s24" && d.readState === "done").length, total: r.reviewTotal, flags: review.flags, review,
+      payable, allExact, docsDone, heldAny, anomalyAny, read: claimDocs.filter((d) => d.source === "s24" && d.readState === "done").length, total: r.reviewTotal, flags: review.flags, review,
       failed: claimDocs.filter((d) => d.readState === "failed").length,
       estLow: snaps.reduce((s, e) => s + e.low, 0), estHigh: snaps.reduce((s, e) => s + e.high, 0),
       heldMismatch: heldKinds.every((k) => k === "mismatch"),
@@ -1506,6 +1573,9 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
     ? `받은 서류 ${result.confirmable}장을 확인하면 바로 심사가 이어져요. 그대로 두면 보험사 담당자가 원본을 확인해요(모의). `
       + (result.allExact ? `예상 지급액은 약 ${won(result.payable)}이에요.${cut}`
         : `금액을 확정하지 못한 진료가 있어 아직 어림이에요 — 예상 지급액은 ${rangeIs(result.estLow, result.estHigh)}`)
+    : result.anomalyAny && !result.heldAny && result.docsDone
+    // (6차 A10) 이상 신호가 붙은 진료가 있으면 담당자가 원본으로 확인한 뒤 지급한다 — 금액을 지급액처럼 말하지 않는다
+    ? `${staffWhy(0, result.review.holds ?? [])} 보험사 담당자가 원본으로 확인한 뒤 지급해요(모의). 그동안 따로 하실 일은 없어요.`
     : result.heldAny && result.docsDone
     // 고친 금액은 담당자가 병원 기록으로 산정한다 — 어림 합계를 지급액처럼 말하지 않는다 (R4-6)
     ? `${result.heldMismatch ? "고친 영수증 금액이 찾을 때의 낸 돈과 달라" : "사람이 고친 영수증 금액이 있어"}, 보험사 담당자가 병원 기록으로 확인한 뒤 지급해요(모의). 그동안 따로 하실 일은 없어요.`

@@ -4,10 +4,13 @@
  *   ci_cases   미청구 건 (계약의 GapCase + 청구이음만 아는 보조 열)
  *   ci_docs    서류 보관함 (계약의 CaseDoc + 이미지·지문·판독 결과). 우체국보험 수신단의 대역이기도 하다
  *   ci_claims  청구서 (계약의 Claim + 예상 금액 범위·서류 검토 진행)
+ *   ci_notices 한 번만 보내는 알림의 기록 (6차 A04·A14r)
+ *   ci_unreachable  찾기에서 진료내역을 조회하지 못한 병원 · ci_claim_meta 청구서 덧정보 (6차에 요청 중 DDL 에서 옮김)
+ *   ci_anomalies 건마다의 이상 신호 (6차 A10 — 같은 진료 두 번·고친 병원 정보·등록되지 않은 기관의 큰 금액)
  *
  * 다른 시스템(병원·실손24·마이데이터·우체국보험)의 테이블은 읽지 않는다. 필요한 것은 그 모듈의 함수로 받는다.
  */
-import { run, type DbModule } from "../db";
+import type { DbModule } from "../db";
 
 const SCHEMA = `
 CREATE TABLE ci_cases (
@@ -101,32 +104,33 @@ CREATE TABLE ci_notices (
   key TEXT PRIMARY KEY, userId TEXT NOT NULL, kind TEXT NOT NULL, refId TEXT NOT NULL, day TEXT NOT NULL, at TEXT NOT NULL
 );
 CREATE INDEX ci_notices_by_ref ON ci_notices (kind, refId);
-`;
 
-/**
- * 찾기에서 진료내역을 조회하지 못한 병원 (사람마다, 새로 찾을 때마다 갈아 끼움 — view.ts saveUnreachable/unreachableOf).
- * 이미 만들어진 시연 DB 에도 붙도록 IF NOT EXISTS 로 두고 쓰기 전에 만든다. 그래서 tables(초기화 때 DELETE)에 넣지 않고 seed 에서 비운다.
- */
-export const UNREACHABLE_TABLE = `CREATE TABLE IF NOT EXISTS ci_unreachable (
+-- 찾기에서 진료내역을 조회하지 못한 병원 (사람마다, 새로 찾을 때마다 갈아 끼움 — view.ts saveUnreachable/unreachableOf).
+-- 찾기를 마친 뒤에도 첫 화면이 '이 병원의 진료는 빠졌을 수 있어요'를 알릴 수 있게 남겨 둔다.
+-- (6차 LOGIC-b) 전에는 '이미 만들어진 시연 DB 에도 붙도록' 쓰고 읽을 때마다 '없으면 만들기' 문장을 돌렸다 — 요청마다 DDL 이 돌았다.
+-- 이제 모듈 스키마에 들고 DB 판(db.ts VERSION 9)을 올려 옛 DB 는 새로 만든다
+CREATE TABLE ci_unreachable (
   userId TEXT NOT NULL, hospitalId TEXT NOT NULL, hospitalName TEXT NOT NULL, reason TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (userId, hospitalId)
-)`;
+);
 
-/**
- * 청구서 덧정보 (claimId → JSON — store.ts ClaimMeta: 보내기 시작 표시, 보낼 때의 어림 범위, 읽지 못함·알림 표시).
- * ci_unreachable 과 같은 까닭으로 IF NOT EXISTS 로 두고 쓰기 전에 만든다(이미 만들어진 시연 DB 에도 붙도록). seed 에서 비운다.
- */
-export const CLAIM_META_TABLE = `CREATE TABLE IF NOT EXISTS ci_claim_meta (claimId TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}')`;
+-- 청구서 덧정보 (claimId → JSON — store.ts ClaimMeta: 보내기 시작 표시, 보낼 때의 어림 범위, 읽지 못함 표시, 저절로 함께 넣은 짝 건).
+-- ci_unreachable 과 같은 까닭으로 6차에 모듈 스키마로 옮겼다(요청 중 DDL 0)
+CREATE TABLE ci_claim_meta (claimId TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}');
+
+-- (6차 A10) 건마다의 이상 신호 (@/lib/ai/anomaly 의 판정을 claims/anomaly.ts refreshAnomalies 가 서류 확인·새 건·찾기 뒤에 다시 정해 갈아 끼운다).
+-- kind: same_visit · receipt_reused · duplicate_suspect · id_edited · unregistered_high / mateId: 같은 진료로 보이는 다른 건 /
+-- inTotal 0: 짝 가운데 의심 쪽이라 받을 돈 합계에서 뺀다(합계에 한 번만) / at: 처음 신호가 붙은 때(시연 시계).
+-- 본인 알림은 ci_notices 'anomaly:<건>' 로 한 번만. 청구되면 서류 검토 결과의 holds(reason 'anomaly')로 보험사 담당자 확인(모의)
+CREATE TABLE ci_anomalies (
+  caseId TEXT PRIMARY KEY, userId TEXT NOT NULL, kind TEXT NOT NULL, why TEXT NOT NULL, mateId TEXT, inTotal INTEGER NOT NULL DEFAULT 1, at TEXT NOT NULL
+);
+CREATE INDEX ci_anomalies_by_user ON ci_anomalies (userId);
+`;
 
 export const CLAIMS_MODULE: DbModule = {
   name: "claims",
-  tables: ["ci_cases", "ci_docs", "ci_claims", "ci_notices"],
+  tables: ["ci_cases", "ci_docs", "ci_claims", "ci_notices", "ci_unreachable", "ci_claim_meta", "ci_anomalies"],
   schema: SCHEMA,
-  // 시드는 없다. 처음 만들 때와 시연 초기화 때 조회하지 못한 병원 기록만 비운다
-  seed: () => {
-    run(UNREACHABLE_TABLE);
-    run("DELETE FROM ci_unreachable");
-    run(CLAIM_META_TABLE);
-    run("DELETE FROM ci_claim_meta");
-  },
+  // 시드는 없다 — 처음엔 비어 있고, 가입자가 '찾기'를 눌러야 채워진다. 시연 초기화(resetDemo)는 tables 를 모두 비운다
 };

@@ -227,20 +227,24 @@ export interface ClaimReview {
    *   unconfirmed: 서류로 금액을 정하지 못해 어림으로 남은 진료
    *   amount_changed: 청구인이 판독한 금액을 고쳤고, 고친 금액이 찾을 때의 낸 돈(카드 결제액 등)과 다르거나
    *     견줄 결제 기록이 없거나 급여·비급여 나눔만 옮겼음 (v3 5차 검토 L5-1)
+   *   anomaly: (6차 A10) 청구이음이 붙인 이상 신호 — 같은 진료가 두 번 잡혔을 수 있음 · 고친 병원 정보가 등록된 병원과 맞지 않음 ·
+   *     등록되지 않은 병원의 큰 금액. kind 에 그 종류(same_visit · receipt_reused · duplicate_suspect · id_edited · unregistered_high). 자동 거절은 없다
    * text: 접수 화면에 그대로 보일 한 줄. hospitalName·date: 어느 진료인지 (담당자 확인이 원본 기록을 찾을 때 쓴다)
    */
   holds?: ReviewHold[];
 }
 
 export interface ReviewHold {
-  reason: "doc_review" | "unconfirmed" | "amount_changed";
+  reason: "doc_review" | "unconfirmed" | "amount_changed" | "anomaly";
   hospitalName: string;
   date: string;
   text: string;
+  /** (6차 A10) reason 'anomaly' 의 종류 (없으면 생략) */
+  kind?: string;
 }
 
 const REVIEW_STATES: readonly string[] = ["complete", "partial", "unreadable"];
-const HOLD_REASONS: readonly string[] = ["doc_review", "unconfirmed", "amount_changed"];
+const HOLD_REASONS: readonly string[] = ["doc_review", "unconfirmed", "amount_changed", "anomaly"];
 
 function cleanReview(r: ClaimReview): ClaimReview {
   const wrong = () => bad("서류 검토 결과의 모양이 올바르지 않아요.");
@@ -265,7 +269,10 @@ function cleanReview(r: ClaimReview): ClaimReview {
         if (!Array.isArray(r.holds)) throw wrong();
         return r.holds.map((h) => {
           if (!h || !HOLD_REASONS.includes(h.reason) || typeof h.text !== "string") throw wrong();
-          return { reason: h.reason, hospitalName: String(h.hospitalName ?? ""), date: String(h.date ?? ""), text: h.text };
+          return {
+            reason: h.reason, hospitalName: String(h.hospitalName ?? ""), date: String(h.date ?? ""), text: h.text,
+            ...(typeof h.kind === "string" && h.kind ? { kind: h.kind } : {}),
+          };
         });
       })(),
     } : {}),
@@ -541,18 +548,22 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
     if (!m) throw new AppError("받은 서류의 원본 기록을 찾지 못했어요.", 409);
     return m;
   });
-  // 사진 서류로 낸 진료 가운데 청구서의 금액을 믿을 수 없는 것 (R3-1 고친 금액 · R3-3 어림): 병원 기록을 찾아 함께 산정한다 (모의)
+  // 사진 서류로 낸 진료 가운데 청구서의 금액을 믿을 수 없는 것 (R3-1 고친 금액 · R3-3 어림 · 6차 A10 이상 신호): 병원 기록을 찾아 함께 산정한다 (모의)
   const review = row.review ? (JSON.parse(row.review) as ClaimReview) : null;
   const heldKey = new Set((review?.holds ?? []).filter((h) => h.reason !== "doc_review").map((h) => `${h.hospitalName}|${h.date}`));
   const user = getUser(row.userId);
+  // (6차 A10) 같은 원본 진료가 먼저 접수된 다른 청구에 이미 있으면 이 청구에서는 지급하지 않는다 — 두 번 지급 0 (담당자 확인 경로 포함)
+  const earlier = user ? visitsInEarlierClaims(row, user) : new Map<string, string>();
+  const dupOf = new Map<number, string>();
   const s24Visits = new Set(models.map((m) => m.visit.id));
   const looked = new Map<number, ReturnType<typeof buildDoc>>();
   cases.forEach((c, k) => {
     if (c.visitId && s24Visits.has(c.visitId)) return;
-    if (c.estimate != null && !heldKey.has(`${c.hospitalName}|${c.date}`)) return;
     const h = findHospitalByName(c.hospitalName);
     const v = h && user ? visitsOfPatient(user).find((x) => (c.visitId ? x.id === c.visitId : x.hospitalId === h.id && (x.date === c.date || x.endDate === c.date))
       && !s24Visits.has(x.id)) : undefined;
+    if (v && earlier.has(v.id)) { dupOf.set(k, earlier.get(v.id)!); return; }
+    if (c.estimate != null && !heldKey.has(`${c.hospitalName}|${c.date}`)) return;
     const m = v ? recordOf(v.id, docTypesOf(v.id)) : null;
     looked.set(k, m);
     if (m) models.push(m);
@@ -592,6 +603,15 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
     const v = m.visit;
     const r = results.get(v.id)!;
     const head = `${m.hospital.name} ${v.date} ${KIND_TEXT[v.kind] ?? v.kind}`;
+    // (6차 A10) 실손24 로 받은 진료라도 먼저 접수된 다른 청구에 이미 있으면 지급하지 않는다
+    const dupReceipt = earlier.get(v.id);
+    if (dupReceipt) {
+      lines.push({ label: `${head} — 다른 접수 건(${dupReceipt})에 이미 있는 진료 (지급에서 뺌)`, amount: 0 });
+      flags.push(`${head}: 같은 진료가 먼저 접수된 다른 접수 건(${dupReceipt})에 이미 있어 이번 지급에서 뺐어요(모의).`);
+      const i = cases.findIndex((c, k) => !used.has(k) && (c.visitId ? c.visitId === v.id : c.hospitalName === m.hospital.name && c.date === v.date));
+      if (i >= 0) used.add(i);
+      continue;
+    }
     for (const l of r.estimate.lines) lines.push({ label: `${head} · ${l.label}`, amount: l.amount });
     payable += r.estimate.amount;
     for (const x of tags.get(v.id)!.reasons) flags.push(`${head}: 보상 제외로 본 항목 — ${x.label} ${won(x.amount)}`);
@@ -606,6 +626,11 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
   cases.forEach((c, k) => {
     if (used.has(k)) return;
     const head = `${c.hospitalName} ${c.date} ${KIND_TEXT[c.kind] ?? c.kind}`;
+    if (dupOf.has(k)) {
+      lines.push({ label: `${head} — 다른 접수 건(${dupOf.get(k)})에 이미 있는 진료 (지급에서 뺌)`, amount: 0 });
+      flags.push(`${head}: 같은 진료가 먼저 접수된 다른 접수 건(${dupOf.get(k)})에 이미 있어 이번 지급에서 뺐어요(모의).`);
+      return;
+    }
     if (looked.has(k)) {
       lines.push({ label: `${head} — 병원 진료비 내역을 찾지 못한 진료 (지급에서 뺌)`, amount: 0 });
       flags.push(`${head}: 병원 진료비 내역을 확인하지 못해 이번 지급에서 뺐어요. 서류를 다시 받아야 해요(모의).`);
@@ -624,4 +649,105 @@ function staffAssess(row: ClaimRow): Omit<StaffCheck, "at"> {
   flags.push("연간 한도 누계는 이 청구 안의 진료만 보고 셌어요(모의 규칙).");
   flags.push("모의 산식으로 계산한 금액이에요. 실제 지급액은 약관과 심사 결과에 따라 달라질 수 있어요.");
   return { payable, lines, flags, caseAmounts };
+}
+
+/**
+ * (6차 A10) 이 접수 건보다 먼저 접수된 같은 계약자의 다른 접수 건에 담긴 원본 진료(병원 기록 id) → 그 접수번호.
+ * 실손24 전송 기록의 진료, 청구서에 적힌 진료 번호, 사진 서류로 낸 진료는 병원 이름·진료일로 찾은 병원 기록을 본다 (staffAssess 와 같은 찾기).
+ * 먼저 접수된 쪽이 그 진료의 지급을 갖는다 — 같은 진료가 두 청구에 담겨도 두 번 지급하지 않는다 (모의 규칙)
+ */
+function visitsInEarlierClaims(row: ClaimRow, user: NonNullable<ReturnType<typeof getUser>>): Map<string, string> {
+  const out = new Map<string, string>();
+  const visits = visitsOfPatient(user);
+  const earlier = all<ClaimRow>(
+    "SELECT * FROM ins_claims WHERE userId = ? AND rowid < (SELECT rowid FROM ins_claims WHERE receiptNo = ?) ORDER BY rowid", row.userId, row.receiptNo,
+  );
+  for (const o of earlier) {
+    const t = o.transmissionNo ? getTransmission(o.transmissionNo) : undefined;
+    for (const it of t?.items ?? []) if (!out.has(it.visitId)) out.set(it.visitId, o.receiptNo);
+    for (const c of JSON.parse(o.cases) as ClaimSubmission["cases"]) {
+      const h = c.visitId ? null : findHospitalByName(c.hospitalName);
+      const id = c.visitId ?? (h ? visits.find((x) => x.hospitalId === h.id && (x.date === c.date || x.endDate === c.date))?.id : undefined);
+      if (id && !out.has(id)) out.set(id, o.receiptNo);
+    }
+  }
+  return out;
+}
+
+// ───────────────────────── 접수 건 점검표 (6차 A10) ─────────────────────────
+
+/** 접수 건 화면의 점검 한 줄 — ok 가 거짓이면 담당자가 볼 것이다 */
+export interface ClaimCheck {
+  id: "same_visit" | "anomaly" | "amount" | "source" | "transmission";
+  label: string;
+  ok: boolean;
+  note: string;
+}
+
+const normText = (s: string) => s.replace(/\s+/g, "");
+
+/**
+ * 접수 건 하나와 점검표 (가상 보험사 접수 화면이 그린다 — PLAT 계약 'claimDetail().checks'). 접수 건이 없으면 undefined.
+ *   same_visit    같은 진료(병원·진료일·낸 돈 또는 진료 번호)나 같은 서류(지문)가 같은 계약자의 다른 접수 건에도 있나
+ *   anomaly       청구이음이 넘긴 이상 신호 (같은 진료 두 번 · 고친 병원 정보 · 등록되지 않은 병원의 큰 금액)
+ *   amount        서류 금액과 카드 결제·병원 기록 — 사람이 고친 금액이 있으면 거짓
+ *   source        서류 출처: 실손24 전송(병원 전산 원본) · 올린 사진 · 사람이 고친 값
+ *   transmission  실손24 로 보낸 진료가 실손24 전송 기록에 모두 있나 (전송이 없는 청구는 해당 없음 — 참)
+ * 읽기만 한다. 자동 거절은 없다 — 거짓인 줄은 담당자 확인(모의)에서 본다.
+ */
+export function claimDetail(receiptNo: string, now: Date = new Date()): { claim: InboxRow; checks: ClaimCheck[] } | undefined {
+  const r = receiptNo ? get<ClaimRow>("SELECT * FROM ins_claims WHERE receiptNo = ?", receiptNo) : undefined;
+  if (!r) return undefined;
+  const claim = toInboxRow(r, now);
+  const holds = claim.review?.holds ?? [];
+  const cases = claim.cases;
+  const t = r.transmissionNo ? getTransmission(r.transmissionNo) : undefined;
+  const sentVisits = new Set((t?.items ?? []).map((it) => it.visitId));
+  const key = (c: ClaimSubmission["cases"][number]) => `${normText(c.hospitalName)}|${c.date}|${c.paid}`;
+  const mineKeys = new Set(cases.map(key));
+  const mineVisits = new Set([...cases.map((c) => c.visitId).filter((x): x is string => !!x), ...sentVisits]);
+  const mineDocs = new Set(claim.docs.map((d) => d.sha256).filter(Boolean));
+  const others = all<ClaimRow>("SELECT * FROM ins_claims WHERE userId = ? AND receiptNo <> ? ORDER BY rowid", r.userId, r.receiptNo);
+  const hits = others.filter((o) => {
+    const ot = o.transmissionNo ? getTransmission(o.transmissionNo) : undefined;
+    return (JSON.parse(o.cases) as ClaimSubmission["cases"]).some((c) => mineKeys.has(key(c)) || (!!c.visitId && mineVisits.has(c.visitId)))
+      || (ot?.items ?? []).some((it) => mineVisits.has(it.visitId))
+      || (JSON.parse(o.docs) as ClaimSubmission["docs"]).some((d) => !!d.sha256 && mineDocs.has(d.sha256));
+  });
+  const odd = holds.filter((h) => h.reason === "anomaly");
+  const changed = holds.filter((h) => h.reason === "amount_changed");
+  const s24Docs = claim.docs.filter((d) => d.source === "s24").length;
+  const photoDocs = claim.docs.length - s24Docs;
+  const editedIds = odd.filter((h) => h.kind === "id_edited").length;
+  const s24Cases = cases.filter((c) => !!c.visitId);
+  const missing = s24Cases.filter((c) => !sentVisits.has(c.visitId!));
+  const checks: ClaimCheck[] = [
+    {
+      id: "same_visit", label: "같은 진료·서류가 다른 접수 건에도 있나", ok: hits.length === 0,
+      note: hits.length
+        ? `같은 진료(병원·진료일·낸 돈 또는 진료 번호)나 같은 서류가 접수번호 ${hits.map((o) => o.receiptNo).join(", ")}에도 있어요 — 담당자가 원본으로 한 번만 지급해요(모의)`
+        : "같은 계약자의 다른 접수 건과 겹치는 진료·서류가 없어요",
+    },
+    {
+      id: "anomaly", label: "청구이음이 넘긴 이상 신호", ok: odd.length === 0,
+      note: odd.length ? odd.map((h) => h.text).join(" / ") : "같은 진료 두 번 · 고친 병원 정보 · 등록되지 않은 병원의 큰 금액 신호가 없어요",
+    },
+    {
+      id: "amount", label: "서류 금액과 카드 결제·병원 기록", ok: changed.length === 0,
+      note: changed.length ? changed.map((h) => h.text).join(" / ") : "사람이 고친 영수증 금액이 없어요 (서류에서 읽은 금액 그대로)",
+    },
+    {
+      id: "source", label: "서류 출처 (병원 전산 원본 · 사진 · 사람이 고친 값)", ok: changed.length === 0 && editedIds === 0 && !holds.some((h) => h.reason === "doc_review"),
+      note: `실손24 전송(병원 전산 원본) ${s24Docs}장 · 올린 사진 ${photoDocs}장`
+        + (changed.length ? ` · 사람이 고친 금액 ${changed.length}건` : "") + (editedIds ? ` · 사람이 고친 병원 정보 ${editedIds}건` : "")
+        + (holds.some((h) => h.reason === "doc_review") ? " · 확인이 필요한 서류가 있음" : ""),
+    },
+    {
+      id: "transmission", label: "실손24 전송 기록과 청구 진료", ok: missing.length === 0,
+      note: !r.transmissionNo ? "실손24 전송 없이 사진 서류만 낸 청구예요"
+        : missing.length ? `전송 기록에 없는 진료: ${missing.map((c) => `${c.hospitalName} ${c.date}`).join(", ")}`
+          : `실손24 로 보낸 진료 ${s24Cases.length}건이 전송 기록과 모두 맞아요`,
+    },
+  ];
+  return { claim, checks };
 }

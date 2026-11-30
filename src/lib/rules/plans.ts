@@ -136,7 +136,16 @@ export const PLAN_LABEL: Record<PlanKey, string> = {
   gen4: "4세대 실손 (2021년 7월 이후 가입)",
   senior: "노후실손",
   simple: "유병력자 간편실손",
+  gen5: "5세대 실손 (청구이음이 아직 계산하지 않아요)",
 };
+
+/**
+ * (6차 A18) 청구이음이 계산하는 판인가. 5세대 실손(gen5)은 산식을 확인하지 않아 계산하지 않는다 — 그 계약의 진료는
+ * SkipReason "plan_not_modeled"('아직 계산하지 않아요 — 보험사에 확인')로 보인다. 1세대(2009년 9월 이전)는 계약 자료에 판이 없어 여기 오지 않는다
+ */
+export const isModeledPlan = (plan: PlanKey): boolean => plan !== "gen5";
+/** 계산하지 않는 판의 규격에 붙는 말 */
+export const NOTE_NOT_MODELED = "5세대 실손은 청구이음이 아직 계산하지 않아요. 받을 보험금은 보험사에 확인해 주세요.";
 
 /** 표준형/선택형으로 갈리는 판 */
 export const hasVariant = (plan: PlanKey) => plan === "gen2b" || plan === "gen2c" || plan === "gen3";
@@ -290,6 +299,10 @@ function build(plan: PlanKey, variant: Variant | null): PlanSpec {
         notes: [NOTE_SENIOR_ORDER, NOTE_SENIOR_RIDER],
         caveats: [NOTE_SENIOR_ORDER],
       };
+    case "gen5":
+      // (6차 A18) 계산하지 않는 판 — 화면(계약 이름)·도우미가 규격을 물어도 멈추지 않게 4세대의 숫자를 자리만 채워 둔다.
+      // 이 판의 진료는 board 가 plan_not_modeled 로 건너뛰므로 이 숫자로 예상 보험금을 내지 않는다(estimateCases 도 막는다)
+      return { ...build("gen4", null), plan, label: PLAN_LABEL.gen5, confidence: "low", notes: [NOTE_NOT_MODELED], caveats: [NOTE_NOT_MODELED] };
     case "simple":
       // 유병력자 실손: 자기부담 30%, 입원 max(10만원, 30%), 통원 max(2만원, 30%), 처방조제 미보장 (금융위 보도자료)
       return {
