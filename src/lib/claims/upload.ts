@@ -9,7 +9,9 @@
  */
 import { createHash } from "node:crypto";
 import sharp, { type Metadata } from "sharp";
-import { AppError, audit, getUser, notify, type Ctx } from "../core";
+import { AppError, audit, getUser, type Ctx } from "../core";
+// 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
+import { notify } from "./notice";
 import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
 import { fixJosa, josa, won } from "../format";
@@ -29,17 +31,26 @@ import {
 } from "./board";
 import { receivedConfirmBlock, reviewReceivedAgain } from "./claim";
 import {
-  casesOfUser, deleteCase, docsOfUser, dropDocImage, getCase, getDoc, getDocImage, insertCase, insertDoc, updateDoc,
+  casesOfUser, deleteCase, docByTicket, docsOfUser, dropDocImage, failStaleUpload, getCase, getDoc, getDocImage, hasDocImage, holdsDocLease, inflightUploads,
+  insertCase, insertDoc, setDocImage, staleUploads, updateDoc,
   type CaseRow, type DocRow, type StoredParsed,
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
-import { readProgress, withReadSlot, type ReadProgress } from "./gate";
+import {
+  assertGateOpen, MAX_PER_PERSON, noteTicket, openTicket, queuedAhead, readProgress, ticketInfo, validTicket, withReadSlot, type ReadProgress,
+} from "./gate";
+import { heartbeat, leaseEnd, processToken } from "./jobs";
 
 export type UploadSource = "photo" | "app";
 
 export interface UploadOptions {
   /** 이 건의 서류로 올린다. 서류에 적힌 병원·날짜가 그 건과 다르면 서류에 적힌 대로 맞는 건을 찾는다 */
   caseId?: string;
+  /**
+   * (6차 A05) 판독을 기다리지 않는다 — startUpload 가 받자마자 { queued: { ticket, docId, queued } } 를 돌려주고, 결과는 uploadProgress 로 묻는다.
+   * 표(ticket)를 주지 않으면 만들어 준다. uploadDoc 은 이 값과 상관없이 결과를 기다린다
+   */
+  async?: boolean;
   /**
    * (R2-16) 화면이 만든 표(8~64자의 영문·숫자·-·_). 주면 판독을 기다리는 동안 uploadProgress(ctx, ticket) 로
    * '차례를 기다려요'·'서류를 읽고 있어요'를 물을 수 있다. 모양이 맞지 않으면 쓰지 않는다(올리기는 그대로 된다)
@@ -520,7 +531,11 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
     }
   }
   if (j.status !== "rejected") {
-    for (const old of j.supersedes) updateDoc(old.id, { status: "rejected", issues: ["새로 올린 서류로 바꿨어요"], reviewFields: [] });
+    for (const old of j.supersedes) {
+      updateDoc(old.id, { status: "rejected", issues: ["새로 올린 서류로 바꿨어요"], reviewFields: [] });
+      // 바꾼 옛 사진도 보관하지 않는다 (6차 A05)
+      dropDocImage(old.id, subject.id);
+    }
   } else if (wanted) {
     // 쓸 수 없는 서류도 어느 건에 올리려던 것인지는 남겨, 그 건의 화면에서 사유를 볼 수 있게 한다
     caseId = wanted.id;
@@ -531,8 +546,8 @@ function settle(subject: User, docId: string, docType: DocType | "unknown", p: S
     hospitalId: j.hospital?.id ?? null, hospitalName: j.hospitalName, receiptNo: j.receiptNo, rxNo: j.rxNo, chartNo: j.chartNo,
     periodStart: j.periodStart, periodEnd: j.periodEnd,
   });
-  // 남의 서류로 거부한 사진과 판독 결과는 보관하지 않는다 (가질 까닭이 없는 남의 건강정보다). 사유와 지문만 남긴다
-  if (j.status === "rejected" && j.issues[0]?.startsWith(OTHER_PERSON)) dropDocImage(docId, subject.id);
+  // 거부한 사진과 판독 결과는 보관하지 않는다 — 남의 서류뿐 아니라 쓸 수 없는 서류·같은 서류도 (6차 A05 · ENG-04). 사유와 지문만 남긴다
+  if (j.status === "rejected") dropDocImage(docId, subject.id);
 
   // 서류가 붙은 건(과 떼어 낸 건)의 금액을 다시 뽑고, 묶음·단계를 다시 정한다
   const touched = new Set([caseId, prevCaseId, ...j.supersedes.map((d) => d.caseId)].filter((x): x is string => !!x));
@@ -737,12 +752,42 @@ async function stripMetadata(image: Buffer, meta: Metadata): Promise<Buffer> {
   return s.toBuffer();
 }
 
+/** (6차 A05) 받은 올리기 — 판독은 뒤에서 돈다. queued: 받을 때 내 앞에 기다리던 사진 수 */
+export interface UploadQueued {
+  ticket: string;
+  docId: string;
+  queued: number;
+}
+
 /**
- * 서류 이미지 한 장을 올린다. source: "photo" 종이를 찍은 사진 / "app" 병원 앱에서 받은 이미지.
- * 읽지 못했거나 남의 서류·중복·카드 전표여도 예외를 던지지 않고 doc.status "rejected" 와 사유를 돌려준다
- * (올린 사실과 사유가 보관함에 남는다). 권한이 없으면 403, 이미지가 아니면 400, 고른 건이 없으면 404.
+ * (6차 A05) 올리기를 받은 결과.
+ *   result: 판독 전에 끝난 올리기(같은 사진 — '이미 올린 서류')의 결과. 화면은 지금처럼 바로 보여 주면 된다
+ *   queued: 받았고 판독은 뒤에서 돈다. wait() 는 판독이 끝난 뒤의 결과(UploadResult) — 기다리는 쪽(uploadDoc·지금 화면의 올리기)이 쓴다
  */
-export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, opts: UploadOptions = {}): Promise<UploadResult> {
+export type UploadStart = { result: UploadResult } | { queued: UploadQueued; wait: () => Promise<UploadResult> };
+
+/** 한 사람의 대기 상한을 넘었을 때의 말 (429) */
+export const TOO_MANY_TEXT = `지금 읽고 있는 서류가 ${MAX_PER_PERSON}장이에요. 다 읽은 뒤에 다음 장을 올려 주세요(한 사람이 한꺼번에 기다릴 수 있는 장수 — 모의 규칙).`;
+/** 판독 중에 서버가 멈춰(리스가 끝나) 끝낸 올리기의 사유 */
+export const STALE_UPLOAD_TEXT = "읽는 중에 서버가 멈춰 이 사진을 읽지 못했어요. 사진을 다시 올려 주세요";
+const READING_TEXT = "서류를 읽는 중이에요";
+const SAME_PHOTO_TEXT = "이미 올린 서류예요 (같은 사진). 다시 올리지 않아도 돼요";
+
+/** 판독이 끝난 올리기의 붙인 결과 — 표에 적어 진행표가 결과를 돌려줄 때 쓴다. lost: 리스를 잃어 결과를 쓰지 않았다(DB 의 기록을 본다) */
+type Outcome = { placed: { caseId: string | null; created: boolean; notice: string | null } } | { lost: true };
+
+const newTicket = () => `up-${crypto.randomUUID()}`;
+
+/**
+ * 서류 이미지 한 장을 받는다 (6차 A05 — 판독은 기다리지 않는다). source: "photo" 종이를 찍은 사진 / "app" 병원 앱에서 받은 이미지.
+ *
+ * 판독 전에 알 수 있는 것은 바로 답한다: 권한 403 · 사진이 아님·너무 작음/큼 400 · 고른 건 없음 404 · 대기열이 가득 참 503 ·
+ * 한 사람의 대기 상한(MAX_PER_PERSON) 429 — 이때는 보관함에 남기지 않는다. 같은 사진은 판독 없이 '이미 올린 서류'(result) — 이미지는 저장하지 않는다.
+ * 그 밖에는 서류를 '읽는 중'(readState pending, 이미지 없음)으로 넣고 이 프로세스의 리스로 판독을 뒤에서 돌린다. 판독해야 아는 거부
+ * (남의 서류·카드 전표·종류 모름·같은 영수증)는 판독 결과로 온다 — 예외가 아니라 doc.status "rejected" 와 사유.
+ * 위치(GPS)·기기 정보 지우기(stripMetadata)도 판독 차례가 온 뒤에 한다(문 안) — 그전에는 원본을 메모리에만 둔다.
+ */
+export async function startUpload(ctx: Ctx, image: Buffer, source: UploadSource, opts: UploadOptions = {}): Promise<UploadStart> {
   needDraft(ctx);
   if (source !== "photo" && source !== "app") throw new AppError("서류의 출처가 올바르지 않아요.");
   if (!Buffer.isBuffer(image) || image.length === 0) throw new AppError("올릴 사진이 없어요.");
@@ -768,75 +813,190 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
     throw new AppError(`사진이 너무 커요 (${meta.width}×${meta.height}). 휴대전화로 찍은 보통 크기의 사진으로 올려 주세요.`);
   }
 
-  // 같은 사진인지는 올린 그대로의 지문으로 가린다. 보관·판독은 위치(GPS)·기기 정보를 지운 사본으로 한다
+  // 같은 사진인지는 올린 그대로의 지문으로 가린다. 보관·판독은 위치(GPS)·기기 정보를 지운 사본으로 한다(판독 차례에 만든다)
   const sha = sha256Hex(image);
-  let kept: Buffer;
-  try {
-    kept = await stripMetadata(image, meta);
-  } catch {
-    throw new AppError("사진 파일을 열 수 없어요. 다시 찍어 올려 주세요.");
-  }
+  const ticket = validTicket(opts.ticket) ? opts.ticket : opts.async ? newTicket() : null;
+  const owner = processToken();
   const base = {
-    caseId: null, userId: subject.id, uploadedBy: ctx.me.id, source, image: kept, mime, sha256: sha, confidence: 0,
+    caseId: wanted?.id ?? null, userId: subject.id, uploadedBy: ctx.me.id, source, image: Buffer.alloc(0), mime, sha256: sha, confidence: 0,
     hospitalId: null, hospitalName: null, receiptNo: null, rxNo: null, chartNo: null, periodStart: null, periodEnd: null,
-    claimId: null, transferSha256: null, readState: "done" as const, reviewFields: [] as FieldKey[],
+    claimId: null, transferSha256: null, reviewFields: [] as FieldKey[], parsed: null, ticket,
   };
-
-  // 같은 이미지를 또 올렸으면 읽을 것도 없다
-  const twin = docsOfUser(subject.id).find((d) => d.sha256 === sha && d.status !== "rejected");
-  if (twin) {
+  const accepted = tx(() => {
+    // 같은 이미지를 또 올렸으면 읽을 것도 없다 — 지문과 사유만 남기고 이미지는 저장하지 않는다 (ENG-04: 같은 사진 20번이 20장 모두 저장됐다)
+    const twin = docsOfUser(subject.id).find((d) => d.sha256 === sha && d.status !== "rejected");
+    if (twin) {
+      const doc = insertDoc({ ...base, docType: twin.docType, status: "rejected", readState: "done", issues: [SAME_PHOTO_TEXT] });
+      audit(ctx.me.id, subject.id, "doc.upload", `${doc.id} ${doc.docType} rejected duplicate-image`);
+      return { dup: true as const, id: doc.id };
+    }
+    // 대기열이 가득 찼거나 이 사람이 이미 여러 장을 기다리면 받지 않는다 (보관함에 남기지 않는다)
+    assertGateOpen();
+    if (inflightUploads(subject.id) >= MAX_PER_PERSON) throw new AppError(TOO_MANY_TEXT, 429);
+    // 읽는 동안에는 어느 건에도 붙이지 않는다 — 판독 결과로 붙일 건을 정한다(settle). 그동안 건의 단계·금액에 끼지 않는다
     const doc = insertDoc({
-      ...base, caseId: wanted?.id ?? null, docType: twin.docType, status: "rejected", parsed: null,
-      issues: ["이미 올린 서류예요 (같은 사진). 다시 올리지 않아도 돼요"],
+      ...base, caseId: null, docType: "unknown", status: "review", readState: "pending", issues: [READING_TEXT], leaseOwner: owner, leaseUntil: leaseEnd(),
     });
-    audit(ctx.me.id, subject.id, "doc.upload", `${doc.id} ${doc.docType} rejected duplicate-image`);
-    return resultOf(ctx, doc.id, { caseId: null, created: false, notice: null });
-  }
-
-  let parsed: ParsedDoc;
-  try {
-    // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (R2-16, gate.ts)
-    parsed = await withReadSlot(subject.id, opts.ticket ?? null, () => readDocument(kept));
-  } catch (e) {
-    // 기다리는 사진이 너무 많으면(503) 보관함에 남기지 않고 그대로 알린다
-    if (e instanceof AppError) throw e;
-    // 읽다가 난 오류를 삼키지 않는다: 보관함에 실패로 남기고 사유를 돌려준다
-    console.error("서류 판독 실패", e);
-    const doc = insertDoc({
-      ...base, caseId: wanted?.id ?? null, docType: "unknown", status: "rejected", parsed: null,
-      issues: ["서류를 읽는 중에 문제가 생겼어요. 잠시 뒤에 다시 올려 주세요"],
-    });
-    audit(ctx.me.id, subject.id, "doc.upload", `${doc.id} unknown rejected read-error`);
-    return resultOf(ctx, doc.id, { caseId: null, created: false, notice: null });
-  }
-  const assessed = assessDoc(parsed);
-  const { lines: _lines, ...stored } = parsed;
-
-  const out = tx(() => {
-    // 읽는 동안(몇 초) 다른 요청이 같은 사진을 올렸을 수 있어 다시 본다
-    const others = docsOfUser(subject.id);
-    const again = others.find((d) => d.sha256 === sha && d.status !== "rejected");
-    const j = judge(subject, stored.docType, stored, assessed, others);
-    if (again) { j.status = "rejected"; j.issues = ["이미 올린 서류예요 (같은 사진). 다시 올리지 않아도 돼요"]; j.reviewFields = []; j.supersedes = []; }
-    const doc = insertDoc({
-      ...base, docType: stored.docType, status: j.status, issues: j.issues, reviewFields: j.reviewFields, parsed: stored,
-      confidence: parsed.confidence,
-    });
-    // 고른 건이 그사이 청구서에 담겼을 수도 있으니 다시 읽는다
-    const target = wanted ? getCase(wanted.id, subject.id) ?? null : null;
-    const placed = settle(subject, doc.id, stored.docType, stored, j, target, null);
-    audit(ctx.me.id, subject.id, "doc.upload", `${doc.id} ${stored.docType} ${j.status} source=${source} conf=${parsed.confidence} case=${placed.caseId ?? "-"}${placed.created ? " new" : ""}`);
-    return { id: doc.id, placed };
+    return { dup: false as const, id: doc.id };
   });
-  return resultOf(ctx, out.id, out.placed);
+  if (accepted.dup) return { result: resultOf(ctx, accepted.id, { caseId: null, created: false, notice: null }) };
+
+  const docId = accepted.id;
+  const queued = queuedAhead();
+  openTicket(ticket, subject.id, docId);
+  const job = readUpload({ ctx, docId, image, meta, sha, source, wanted, ticket, owner });
+  // 기다리는 쪽이 없어도 실패가 처리되지 않은 채 남지 않게 한다 (readUpload 는 오류를 결과로 바꿔 두지만 한 번 더)
+  job.catch((e) => console.error("서류 판독 작업 실패", docId, e));
+  return {
+    queued: { ticket: ticket ?? "", docId, queued },
+    wait: async () => resultOfOutcome(ctx, docId, await job),
+  };
+}
+
+/** 판독을 마친 뒤의 결과: 붙인 결과가 있으면 그것으로, 리스를 잃었으면(멈춘 사이 다른 프로세스가 끝냄) DB 의 기록으로 */
+function resultOfOutcome(ctx: Ctx, docId: string, outcome: Outcome): UploadResult {
+  if ("placed" in outcome) return resultOf(ctx, docId, outcome.placed);
+  const doc = getDoc(docId, ctx.subject.id);
+  if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
+  return resultOf(ctx, docId, { caseId: doc.status === "rejected" ? null : doc.caseId, created: false, notice: null });
 }
 
 /**
- * (R2-16) 올리기 요청에 함께 보낸 표의 판독 진행 상황 — '차례를 기다려요 (앞에 2장)' · '서류를 읽고 있어요' · '다 읽었어요'.
- * 지금 보고 있는 가입자(ctx.subject)의 표만 보인다. 모르는 표면 null
+ * 받은 올리기를 판독하고 판정해 저장한다 (뒤에서 돈다). 판독 차례를 기다리는 동안에도 이 프로세스의 리스를 늘린다(jobs.heartbeat).
+ * 결과는 아직 그 서류의 리스를 쥐고 있을 때만 쓴다 — 멈춘 사이 tick 이 '다시 올려 주세요'로 끝냈으면 버린다.
  */
-export function uploadProgress(ctx: Ctx, ticket: string): ReadProgress | null {
-  return readProgress(ctx.subject.id, String(ticket ?? ""));
+async function readUpload(job: {
+  ctx: Ctx; docId: string; image: Buffer; meta: Metadata; sha: string; source: UploadSource; wanted: CaseRow | null; ticket: string | null; owner: string;
+}): Promise<Outcome> {
+  const { ctx, docId, sha, source, wanted, ticket, owner } = job;
+  const subject = ctx.subject;
+  const stop = heartbeat(owner);
+  try {
+    let kept: Buffer | null = null;
+    let parsed: ParsedDoc | null = null;
+    let failure: string | null = null;
+    try {
+      // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (R2-16, gate.ts). 받을 때 한도를 이미 보았다(admitted)
+      const read = await withReadSlot(subject.id, ticket, async () => {
+        let copy: Buffer;
+        try {
+          copy = await stripMetadata(job.image, job.meta);
+        } catch {
+          return { copy: null, parsed: null, failure: "사진 파일을 열 수 없어요. 다시 찍어 올려 주세요" };
+        }
+        return { copy, parsed: await readDocument(copy), failure: null };
+      }, { admitted: true });
+      kept = read.copy;
+      parsed = read.parsed;
+      failure = read.failure;
+    } catch (e) {
+      // 읽다가 난 오류를 삼키지 않는다: 보관함에 실패로 남기고 사유를 돌려준다
+      console.error("서류 판독 실패", e);
+      failure = "서류를 읽는 중에 문제가 생겼어요. 잠시 뒤에 다시 올려 주세요";
+    }
+
+    const outcome: Outcome = tx((): Outcome => {
+      // 멈춘 사이 다른 프로세스가 끝냈거나(리스가 끝남), 시연 자료를 처음으로 돌렸으면 쓰지 않는다
+      if (!holdsDocLease(docId, owner)) return { lost: true };
+      if (failure || !parsed || !kept) {
+        // 쓸 수 없는 서류도 어느 건에 올리려던 것인지는 남긴다 (그 건의 화면에서 사유를 볼 수 있게 — settle 과 같다)
+        updateDoc(docId, {
+          caseId: wanted?.id ?? null, docType: "unknown", status: "rejected", readState: "done",
+          issues: [failure ?? "서류를 읽는 중에 문제가 생겼어요. 잠시 뒤에 다시 올려 주세요"], leaseOwner: null, leaseUntil: null,
+        });
+        audit(ctx.me.id, subject.id, "doc.upload", `${docId} unknown rejected read-error`);
+        return { placed: { caseId: null, created: false, notice: null } };
+      }
+      const assessed = assessDoc(parsed);
+      const { lines: _lines, ...stored } = parsed;
+      // 읽는 동안(몇 초) 다른 요청이 같은 사진을 올렸을 수 있어 다시 본다
+      const others = docsOfUser(subject.id).filter((d) => d.id !== docId);
+      const again = others.find((d) => d.sha256 === sha && d.status !== "rejected");
+      const j = judge(subject, stored.docType, stored, assessed, others);
+      if (again) { j.status = "rejected"; j.issues = [SAME_PHOTO_TEXT]; j.reviewFields = []; j.supersedes = []; }
+      updateDoc(docId, { docType: stored.docType, confidence: parsed.confidence, readState: "done", leaseOwner: null, leaseUntil: null });
+      // 고른 건이 그사이 청구서에 담겼을 수도 있으니 다시 읽는다
+      const target = wanted ? getCase(wanted.id, subject.id) ?? null : null;
+      const placed = settle(subject, docId, stored.docType, stored, j, target, null);
+      // 쓸 수 있는 서류만 이미지를 보관한다 (거부된 서류는 settle 이 판독 결과까지 지웠다)
+      if (getDoc(docId, subject.id)?.status !== "rejected") setDocImage(docId, subject.id, kept);
+      audit(ctx.me.id, subject.id, "doc.upload", `${docId} ${stored.docType} ${j.status} source=${source} conf=${parsed.confidence} case=${placed.caseId ?? "-"}${placed.created ? " new" : ""}`);
+      return { placed };
+    });
+    noteTicket(ticket, subject.id, outcome);
+    return outcome;
+  } catch (e) {
+    // 저장하다 난 오류(DB 잠김 등): 리스가 끝나면 tick 이 '다시 올려 주세요'로 끝낸다. 진행표에는 끝났다고 알린다
+    console.error("서류 판정 저장 실패", docId, e);
+    noteTicket(ticket, subject.id, { lost: true });
+    return { lost: true };
+  } finally {
+    stop();
+  }
+}
+
+/**
+ * 서류 이미지 한 장을 올리고 판독이 끝날 때까지 기다려 결과를 돌려준다 (지금 화면과 시연 단추가 쓰는 길 — startUpload 를 기다린 것과 같다).
+ * 읽지 못했거나 남의 서류·중복·카드 전표여도 예외를 던지지 않고 doc.status "rejected" 와 사유를 돌려준다
+ * (올린 사실과 사유가 보관함에 남는다). 권한이 없으면 403, 이미지가 아니면 400, 고른 건이 없으면 404, 대기 상한 429, 대기열이 가득 차면 503.
+ */
+export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, opts: UploadOptions = {}): Promise<UploadResult> {
+  const out = await startUpload(ctx, image, source, opts);
+  return "result" in out ? out.result : out.wait();
+}
+
+/** (6차 A05) 진행표: 판독 단계와, 끝났으면 그 결과(올리기 응답과 같은 UploadResult) */
+export interface UploadProgress extends ReadProgress {
+  /** 이 표로 올린 서류 (표로 올린 것이 아니면 null) */
+  docId: string | null;
+  /** 판독이 끝났으면 결과, 아니면 null */
+  result: UploadResult | null;
+}
+
+/**
+ * (R2-16 · 6차 A05) 올리기 요청에 함께 보낸 표의 판독 진행 상황 — '차례를 기다려요 (앞에 2장)' · '서류를 읽고 있어요' · '다 읽었어요'와,
+ * 다 읽었으면 그 결과(result). 지금 보고 있는 가입자(ctx.subject)의 표만 보인다. 모르는 표면 null.
+ * 이 프로세스가 모르는 표(다른 프로세스가 받은 올리기, 서버가 다시 뜸)는 보관함에 적어 둔 표로 찾는다.
+ */
+export function uploadProgress(ctx: Ctx, ticket: string): UploadProgress | null {
+  const t = String(ticket ?? "");
+  const p = readProgress(ctx.subject.id, t);
+  const info = ticketInfo(ctx.subject.id, t);
+  if (p && info) {
+    const outcome = info.outcome as Outcome | undefined;
+    // 판독 자리는 끝났지만 결과를 아직 쓰는 중이면 '읽고 있어요'로 둔다 (결과 없이 '다 읽었어요'가 보이지 않게)
+    if (p.phase === "done" && info.docId && !outcome) return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: info.docId, result: null };
+    const result = p.phase === "done" && info.docId && outcome ? resultOfOutcome(ctx, info.docId, outcome) : null;
+    return { ...p, docId: info.docId, result };
+  }
+  if (!validTicket(t)) return null;
+  const doc = docByTicket(t, ctx.subject.id);
+  if (!doc) return p ? { ...p, docId: null, result: null } : null;
+  if (doc.readState === "pending") return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: doc.id, result: null };
+  return { phase: "done", ahead: 0, label: "다 읽었어요", docId: doc.id, result: resultOfOutcome(ctx, doc.id, { lost: true }) };
+}
+
+/**
+ * (6차 A05) 판독 중에 서버가 멈춰(리스가 끝나) 결과가 오지 않는 올리기를 '다시 올려 주세요'로 끝낸다 — settleDueClaims 가 부른다.
+ * 그 사이 원본 사진은 메모리에만 있었으므로 이어 읽을 수 없다. 끝낸 장수를 돌려준다
+ */
+export function recoverStaleUploads(now: Date = new Date()): number {
+  const t = now.getTime();
+  const touched = new Set<string>();
+  let n = 0;
+  for (const d of staleUploads(t)) {
+    tx(() => {
+      if (!failStaleUpload(d.id, t, STALE_UPLOAD_TEXT)) return;
+      n++;
+      touched.add(d.userId);
+      audit("system", d.userId, "doc.upload.stale", d.id);
+    });
+  }
+  for (const userId of touched) {
+    const u = getUser(userId);
+    if (u) refreshStages(u);
+  }
+  return n;
 }
 
 // ───────────────────────── 사람이 고치기 ─────────────────────────
@@ -1194,7 +1354,13 @@ export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView |
   let gone = false;
   tx(() => {
     // 누가 지웠는지 남긴다 — 가족이 지운 서류를 본인이 직접 지운 것처럼 보이지 않게
-    updateDoc(doc.id, { status: "rejected", issues: [helper ? `${ctx.me.name} 님이 지운 서류예요` : "본인이 지운 서류예요"], reviewFields: [] });
+    updateDoc(doc.id, {
+      status: "rejected", issues: [helper ? `${ctx.me.name} 님이 지운 서류예요` : "본인이 지운 서류예요"], reviewFields: [],
+      // 아직 읽는 중인 올린 사진을 지우면 읽기도 그만둔다 — 리스를 놓아 판독이 끝나도 결과를 쓰지 않게 (6차 A05)
+      ...(doc.readState === "pending" ? { readState: "done" as const, leaseOwner: null, leaseUntil: null } : {}),
+    });
+    // '지웠어요'가 사실이 되게 이미지와 판독 결과를 지운다 — 지문과 사유만 남는다 (6차 A05 · ENG-04: 지운 서류의 이미지가 그대로 내려받아졌다)
+    dropDocImage(doc.id, subject.id);
     if (c) {
       dropEmptyUploadCases(subject, new Set([c.id]));
       gone = !getCase(c.id, subject.id);
@@ -1233,13 +1399,18 @@ export function looseDocs(ctx: Ctx): DocDetail[] {
     .map(toDetail);
 }
 
-/** 서류의 원본 이미지. 지금 보고 있는 사람의 서류가 아니면 404 */
+/**
+ * 서류의 원본 이미지. 지금 보고 있는 사람의 서류가 아니면 404.
+ * 지운·거부·중복 서류와 아직 읽는 중인 서류는 이미지를 보관하지 않아 404 (6차 A05 · ENG-04 — 전에는 지운 서류의 이미지가 그대로 내려받아졌다)
+ */
 export function docImage(ctx: Ctx, docId: string): { image: Buffer; mime: string } {
-  const img = getDocImage(String(docId ?? ""), ctx.subject.id);
-  if (!img) throw new AppError("그 서류를 찾지 못했어요.", 404);
-  // 다른 분의 서류로 거부한 사진은 보관하지 않는다 (settle 참고)
-  if (!img.image.length) throw new AppError("다른 분의 서류라 사진을 보관하지 않았어요.", 404);
-  return img;
+  const id = String(docId ?? "");
+  const doc = getDoc(id, ctx.subject.id);
+  if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
+  if (doc.status === "rejected" || !hasDocImage(id, ctx.subject.id)) {
+    throw new AppError(doc.readState === "pending" ? "아직 읽는 중이라 사진을 보여 드릴 수 없어요." : "지웠거나 쓸 수 없는 서류라 사진을 보관하지 않았어요.", 404);
+  }
+  return getDocImage(id, ctx.subject.id)!;
 }
 
 // ───────────────────────── 시연 편의 (실제 제도가 아님) ─────────────────────────

@@ -1,4 +1,5 @@
-import { uploadDoc } from "@/lib/claims";
+import { NextResponse } from "next/server";
+import { startUpload, type UploadQueued } from "@/lib/claims";
 import { AppError } from "@/lib/core";
 import { handler } from "@/lib/http";
 
@@ -41,16 +42,44 @@ async function readForm(req: Request): Promise<FormData | null> {
   return new Response(Buffer.concat(chunks), { headers }).formData().catch(() => null);
 }
 
+/** 판독을 기다리지 않는 응답을 원하는가 — 'Prefer: respond-async'(RFC 7240) 또는 ?async=1 */
+const wantsAsync = (req: Request) =>
+  /(^|[,\s])respond-async\b/i.test(req.headers.get("prefer") ?? "") || new URL(req.url).searchParams.get("async") === "1";
+
 /**
  * 서류 사진 한 장 올리기 (multipart/form-data).
  *   image   사진 파일 (PNG·JPEG·WebP, 10MB 이하)
  *   caseId  어느 진료 건의 서류인지 (없으면 서류에 적힌 병원·날짜로 맞는 건을 찾거나 새 건을 만든다)
  *   source  "photo"(기본, 종이를 찍은 사진) | "app"(병원 앱에서 받은 이미지)
- *   ticket  (선택) 화면이 만든 표 — 판독을 기다리는 동안 GET /api/docs/progress?ticket= 로 진행을 묻는다
- * 동시에 읽는 사진이 많아 기다리는 줄이 넘치면 503 과 '잠시 뒤에 다시 올려 주세요'.
- * 남의 서류·중복·카드 전표·읽지 못한 사진은 오류가 아니라 doc.status "rejected" 와 사유로 돌아온다.
+ *   ticket  (선택) 화면이 만든 표 — 판독을 기다리는 동안 GET /api/docs/progress?ticket= 로 진행과 결과를 묻는다
+ *
+ * 응답 (6차 A05 · ENG-02):
+ *   판독 전에 알 수 있는 것은 바로 — 400(사진 아님·크기) · 404(고른 건 없음) · 413(10MB 초과) · 429(한 사람이 이미 3장을 기다림, 모의 규칙)
+ *     · 503(대기열이 가득 참) · 200 같은 사진('이미 올린 서류' — doc.status "rejected", 이미지는 저장하지 않음)
+ *   요청 머리 'Prefer: respond-async'(또는 ?async=1)면 판독을 기다리지 않고 202 { ticket, docId, queued }(queued = 내 앞에 기다리던 장수).
+ *     결과(아래 200 과 같은 모양)는 GET /api/docs/progress?ticket= 의 progress.result 로 온다.
+ *   머리가 없으면 지금 화면과 같게 판독을 기다려 200 과 결과(UploadResult) — 화면이 202 를 쓰게 바뀔 때까지의 호환 길이다.
+ * 남의 서류·같은 영수증·카드 전표·읽지 못한 사진처럼 판독해야 아는 것은 오류가 아니라 결과의 doc.status "rejected" 와 사유로 온다.
  */
-export const POST = handler(async (ctx, req: Request) => {
+export async function POST(req: Request) {
+  // handler() 는 JSON 200 만 돌려주므로, 받은 올리기(202)는 handler 가 로그인·권한·오류를 처리한 뒤 따로 실어 보낸다 (docs/[id]/image 와 같은 방식)
+  let accepted: UploadQueued | null = null;
+  const res = await handler(async (ctx, r: Request) => {
+    const out = await upload(ctx, r);
+    if ("queued" in out) {
+      accepted = out.queued;
+      return { ok: true };
+    }
+    return out.result;
+  })(req);
+  const queued = accepted as UploadQueued | null;
+  if (!res.ok || !queued) return res;
+  const reply = NextResponse.json(queued, { status: 202 });
+  reply.headers.set("Cache-Control", "private, no-store");
+  return reply;
+}
+
+async function upload(ctx: Parameters<Parameters<typeof handler>[0]>[0], req: Request): Promise<{ queued: UploadQueued } | { result: unknown }> {
   // 본문을 읽기 전에 밝힌 크기부터 본다. formData() 는 본문을 통째로 메모리에 올리므로, 크기를 나중에 보면
   // 어차피 거절할 400MB 요청이 서버 메모리를 600MB 넘게 늘렸다 (v3 검토 access-6)
   const declared = Number(req.headers.get("content-length") ?? 0);
@@ -73,5 +102,10 @@ export const POST = handler(async (ctx, req: Request) => {
   // 판독 대기 표 (v3 2차 검토 R2-16): 화면이 이 표로 /api/docs/progress 에 '차례를 기다려요'를 묻는다. 모양이 틀리면 본체가 쓰지 않는다
   const ticket = form.get("ticket");
   if (ticket !== null && (typeof ticket !== "string" || ticket.length > 64)) throw new AppError("진행 표가 올바르지 않아요.");
-  return uploadDoc(ctx, image, source, { ...(caseId ? { caseId } : {}), ...(ticket ? { ticket } : {}) });
-});
+  const async = wantsAsync(req);
+  const out = await startUpload(ctx, image, source, { ...(caseId ? { caseId } : {}), ...(ticket ? { ticket } : {}), ...(async ? { async } : {}) });
+  if ("result" in out) return { result: out.result };
+  // 호환 길: 판독을 기다려 결과를 준다
+  if (!async) return { result: await out.wait() };
+  return { queued: out.queued };
+}

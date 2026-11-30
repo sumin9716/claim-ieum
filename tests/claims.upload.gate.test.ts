@@ -1,6 +1,9 @@
 /**
  * 청구이음 — 동시 판독 제한 (v3 2차 검토 R2-16).
  * 판독(readDocument)을 '끝내라고 할 때까지 끝나지 않는' 가짜로 바꿔, 몇 장이 동시에 읽히는지 센다.
+ *
+ * (6차 A05) 한 사람이 동시에 기다릴 수 있는 장수가 3장(MAX_PER_PERSON, 모의 규칙)이 되어, 여러 장을 한꺼번에 올리는 시험은
+ * 여러 사람이 나눠 올리게 바꿨다 — 기대(동시에 두 장, 나머지는 차례, 대기열 한도 503)는 그대로다. 한 사람의 상한은 tests/claims.upload.async.test.ts.
  */
 import sharp from "sharp";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +13,7 @@ vi.mock("@/lib/ocr", async (orig) => {
   return { ...real, readDocument: vi.fn() };
 });
 
-import { READ_CONCURRENCY, READ_QUEUE_MAX, uploadDoc, uploadProgress } from "@/lib/claims";
+import { MAX_PER_PERSON, READ_CONCURRENCY, READ_QUEUE_MAX, uploadDoc, uploadProgress } from "@/lib/claims";
 import { readGateStats, resetReadGatePeak } from "@/lib/claims/gate";
 import { AppError, getUser, type Ctx } from "@/lib/core";
 import { resetDemo } from "@/lib/db";
@@ -21,6 +24,10 @@ const self = (id: string): Ctx => {
   const u = getUser(id)!;
   return { me: u, subject: u, delegation: null, canDraft: true, canSend: true };
 };
+/** 가상 인물 여덟 명 — 한 사람이 MAX_PER_PERSON 장까지만 기다릴 수 있으니 여러 장은 나눠 올린다 */
+const PEOPLE = ["u_kim", "u_lee", "u_jung", "u_han", "u_parkms", "u_park", "u_choi", "u_yoon"];
+/** i 번째 장을 올릴 사람: 한 사람에 MAX_PER_PERSON 장씩 차례로 */
+const who = (i: number) => self(PEOPLE[Math.floor(i / MAX_PER_PERSON)]);
 /** 읽을 수 없는 서류(종류 모름) — 판정은 '쓸 수 없음'이지만 판독 단계는 다 지난다 */
 const unknownDoc = (): ParsedDoc => ({
   docType: "unknown", typeConfidence: 0, kind: null, fields: {}, rows: [], drugs: [], checks: [], confidence: 10,
@@ -71,14 +78,16 @@ describe("R2-16 — 동시에 읽는 사진 수를 제한한다", () => {
   it("다섯 장을 한꺼번에 올려도 동시에 읽는 것은 두 장, 나머지는 '차례를 기다려요'", async () => {
     expect(READ_CONCURRENCY).toBe(2);
     const reads = holdReads();
+    // 김영자 3장 + 이순돌 2장 (한 사람의 대기 상한 3장 — 6차 A05)
+    const ctxOf = (i: number) => who(i);
     const ctx = self("u_kim");
     const images = await Promise.all([1, 2, 3, 4, 5].map(() => photo()));
     const tickets = images.map((_, i) => `ticket-gate-${i}-abcdef`);
-    const all = images.map((img, i) => uploadDoc(ctx, img, "photo", { ticket: tickets[i] }));
+    const all = images.map((img, i) => uploadDoc(ctxOf(i), img, "photo", { ticket: tickets[i] }));
 
     await until(() => reads.reading === 2 && readGateStats().waiting === 3);
     expect(reads.reading).toBe(2);
-    const phases = tickets.map((t) => uploadProgress(ctx, t));
+    const phases = tickets.map((t, i) => uploadProgress(ctxOf(i), t));
     expect(phases.filter((p) => p?.phase === "reading")).toHaveLength(2);
     const waiting = phases.filter((p) => p?.phase === "waiting");
     expect(waiting).toHaveLength(3);
@@ -87,6 +96,7 @@ describe("R2-16 — 동시에 읽는 사진 수를 제한한다", () => {
     expect(waiting.map((p) => p!.ahead).sort()).toEqual([0, 1, 2]);
     // 다른 가입자는 남의 표를 볼 수 없다
     expect(uploadProgress(self("u_lee"), tickets[0])).toBeNull();
+    expect(uploadProgress(ctx, tickets[4])).toBeNull();
     // 모르는 표·모양이 틀린 표
     expect(uploadProgress(ctx, "ticket-none-000000")).toBeNull();
     expect(uploadProgress(ctx, "x")).toBeNull();
@@ -103,7 +113,7 @@ describe("R2-16 — 동시에 읽는 사진 수를 제한한다", () => {
     expect(results.every((r) => r.doc.status === "rejected")).toBe(true);
     expect(reads.max).toBe(2);
     expect(readGateStats()).toMatchObject({ active: 0, waiting: 0, peak: 2 });
-    expect(tickets.map((t) => uploadProgress(ctx, t)?.phase)).toEqual(["done", "done", "done", "done", "done"]);
+    expect(tickets.map((t, i) => uploadProgress(ctxOf(i), t)?.phase)).toEqual(["done", "done", "done", "done", "done"]);
   });
 
   it("판독이 실패해도 자리를 돌려준다 (다음 사진이 막히지 않는다)", async () => {
@@ -119,16 +129,20 @@ describe("R2-16 — 동시에 읽는 사진 수를 제한한다", () => {
 
   it(`기다리는 사진이 ${READ_QUEUE_MAX}장을 넘으면 더 받지 않고 503 — 보관함에 남기지 않는다`, async () => {
     const reads = holdReads();
-    const ctx = self("u_kim");
     const n = READ_CONCURRENCY + READ_QUEUE_MAX;
+    // 여러 사람이 나눠 올린다 (한 사람 3장까지 — 6차 A05). 23번째 장을 올리는 사람은 아직 한 장만 기다린다(상한이 아니라 대기열 한도에 걸린다)
+    expect(PEOPLE.length * MAX_PER_PERSON).toBeGreaterThan(n);
     const images = await Promise.all(Array.from({ length: n + 1 }, () => photo()));
-    const first = images.slice(0, n).map((img) => uploadDoc(ctx, img, "photo"));
+    const first = images.slice(0, n).map((img, i) => uploadDoc(who(i), img, "photo"));
     await until(() => reads.reading === READ_CONCURRENCY && readGateStats().waiting === READ_QUEUE_MAX, 10_000);
+    const last = who(n);
+    const docsBefore = (await import("@/lib/db")).all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_docs")[0].n;
     let err: unknown = null;
-    try { await uploadDoc(ctx, images[n], "photo"); } catch (e) { err = e; }
+    try { await uploadDoc(last, images[n], "photo"); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(AppError);
     expect((err as AppError).status).toBe(503);
     expect((err as AppError).message).toContain("잠시 뒤에 다시");
+    expect((await import("@/lib/db")).all<{ n: number }>("SELECT COUNT(*) AS n FROM ci_docs")[0].n).toBe(docsBefore);
     while ((await Promise.race([Promise.all(first).then(() => true), tick().then(() => false)])) === false) reads.releaseAll();
     expect((await Promise.all(first))).toHaveLength(n);
     expect(reads.max).toBe(READ_CONCURRENCY);

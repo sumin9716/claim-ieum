@@ -6,10 +6,13 @@
  *
  *   찾기      findGaps(ctx)
  *   보기      casesOf(userId) · caseView(ctx, caseId) · summaryFor(userId)
- *   서류      uploadDoc · uploadProgress · confirmDoc · removeDoc · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
+ *   서류      uploadDoc(판독까지 기다림) · startUpload(받자마자 돌려줌 — 6차 A05) · uploadProgress(진행과 결과) · confirmDoc · removeDoc
+ *             · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
  *             PAID_MISMATCH_REASONS(금액이 다른 까닭)
  *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
  *   청구서    draftClaim · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
+ *   때가 된 일 settleDueClaims(now?) — 지급·담당자 확인 알림, 멈춘 검토·보내기·올리기, 기한 D-30/14/7, 미전송 재알림 (6차 A04·A14r)
+ *   알림 문구  noticeProblem(text) — 링크·전화번호·계좌번호가 있으면 무엇인지 (6차 A14r)
  *
  * 접근 통제: ctx 를 받는 함수는 언제나 ctx.subject 의 자료만 다룬다(남의 건·서류·청구서는 404).
  * userId 를 받는 함수(casesOf · claimsOf · summaryFor)는 호출자가 ctx.subject.id 를 넘겨야 한다.
@@ -20,16 +23,22 @@ export {
   type CaseView, type CaseDocView, type NextAction, type Summary, type Unreachable, type PremiumView, type BelowRough,
 } from "./view";
 export {
-  uploadDoc, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, looseDocs,
+  uploadDoc, startUpload, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, looseDocs, TOO_MANY_TEXT, STALE_UPLOAD_TEXT,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
   type UploadSource, type UploadOptions, type DemoOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
+  type UploadStart, type UploadQueued, type UploadProgress,
 } from "./upload";
 export {
   draftClaim, sendClaim, discardDraft, removeFromDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
   READ_ATTEMPTS, SENDING_STALE_SEC,
   type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs,
 } from "./claim";
-export { READ_CONCURRENCY, READ_QUEUE_MAX, type ReadProgress, type ReadPhase } from "./gate";
+export { READ_CONCURRENCY, READ_QUEUE_MAX, MAX_PER_PERSON, type ReadProgress, type ReadPhase } from "./gate";
+export {
+  settleDueClaims, DEADLINE_NOTICE_DAYS, UNSENT_REMIND_AFTER_DAYS, UNSENT_REMIND_EVERY_DAYS, UNSENT_REMIND_MAX, type SettleResult,
+} from "./due";
+export { noticeProblem } from "./notice";
+export { LEASE_MS, RENEW_MS } from "./jobs";
 export { zeroText, PAID_MISMATCH_REASONS, type PaidMismatchReason, type PaidReasonRecord, type CaseEst } from "./board";
 export { tagOf, TAG_LABEL, type TagHit } from "./tags";
 export type { ExcludedWhy, CaseEstSnap, ReviewState, StoredParsed, ClaimState } from "./store";

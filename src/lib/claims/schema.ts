@@ -61,11 +61,18 @@ CREATE TABLE ci_docs (
   -- pending: 받았지만 아직 읽지 않음 / done: 읽음 / failed: 읽다가 실패
   readState TEXT NOT NULL DEFAULT 'done',
   -- 읽은 값을 사람이 마지막으로 확인·수정한 사용자 (본인 또는 가족). 확인한 적이 없으면 NULL
-  confirmedBy TEXT
+  confirmedBy TEXT,
+  -- (6차 A04·A05) 이 서류를 지금 읽고 있는 프로세스의 표와 리스가 끝나는 실제 시각(epoch ms). readState 'pending' + 살아 있는 리스 = 읽는 중.
+  -- 리스가 끝난 서류는 다른 프로세스가 이어받는다(전송받은 서류) 또는 '다시 올려 주세요'로 끝낸다(올린 사진 — jobs.ts)
+  leaseOwner TEXT, leaseUntil INTEGER,
+  -- (6차 A05) 올릴 때 화면이 보낸(또는 서버가 만든) 판독 대기표 — 다른 프로세스가 진행을 물어도 결과를 찾을 수 있게
+  ticket TEXT
 );
 CREATE INDEX ci_docs_by_user ON ci_docs (userId, createdAt);
 CREATE INDEX ci_docs_by_case ON ci_docs (caseId);
 CREATE INDEX ci_docs_by_sha ON ci_docs (userId, sha256);
+CREATE INDEX ci_docs_by_claim ON ci_docs (claimId);
+CREATE INDEX ci_docs_by_ticket ON ci_docs (ticket);
 
 CREATE TABLE ci_claims (
   id TEXT PRIMARY KEY, userId TEXT NOT NULL, policyId TEXT NOT NULL, caseIds TEXT NOT NULL,
@@ -82,9 +89,18 @@ CREATE TABLE ci_claims (
   reviewState TEXT NOT NULL DEFAULT 'none',
   reviewTotal INTEGER NOT NULL DEFAULT 0, reviewDone INTEGER NOT NULL DEFAULT 0, reviewError TEXT,
   -- 마지막으로 보내기에 실패한 사유 (다시 보내 성공하면 지운다)
-  lastError TEXT, lastErrorAt TEXT
+  lastError TEXT, lastErrorAt TEXT,
+  -- (6차 A04) 서류 검토를 돌리고 있는 프로세스의 표와 리스가 끝나는 실제 시각(epoch ms). 리스를 조건부 UPDATE 로 잡은 실행 하나만 검토를 돈다
+  leaseOwner TEXT, leaseUntil INTEGER
 );
 CREATE INDEX ci_claims_by_user ON ci_claims (userId, createdAt);
+
+-- (6차 A04·A14r) 한 번만 보내야 하는 알림의 기록. key 가 이미 있으면 보내지 않는다(INSERT … ON CONFLICT DO NOTHING 이 1행일 때만 알림) —
+-- 같은 순간 두 프로세스가 settle 해도 알림은 한 번. key 예: 'staff:<청구서>' · 'deadline:<건>:30' · 'remind:<청구서>:<날짜>'
+CREATE TABLE ci_notices (
+  key TEXT PRIMARY KEY, userId TEXT NOT NULL, kind TEXT NOT NULL, refId TEXT NOT NULL, day TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE INDEX ci_notices_by_ref ON ci_notices (kind, refId);
 `;
 
 /**
@@ -104,7 +120,7 @@ export const CLAIM_META_TABLE = `CREATE TABLE IF NOT EXISTS ci_claim_meta (claim
 
 export const CLAIMS_MODULE: DbModule = {
   name: "claims",
-  tables: ["ci_cases", "ci_docs", "ci_claims"],
+  tables: ["ci_cases", "ci_docs", "ci_claims", "ci_notices"],
   schema: SCHEMA,
   // 시드는 없다. 처음 만들 때와 시연 초기화 때 조회하지 못한 병원 기록만 비운다
   seed: () => {

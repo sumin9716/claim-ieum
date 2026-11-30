@@ -136,8 +136,8 @@ describe("R3-4 — 시연 단추로 올려도 '차례를 기다려요'를 물을
     findGaps(kim);
     ocr.mode = "hold";
     ocr.fallback = unknownDoc();
-    // 앞의 두 장이 판독 자리를 다 쓴다
-    const busy = [uploadDoc(kim, await blank(), "photo"), uploadDoc(kim, await blank(), "photo")];
+    // 앞의 두 장이 판독 자리를 다 쓴다 — 다른 사람들이 올린 것으로 한다(6차 A05: 한 사람이 동시에 기다릴 수 있는 장수는 3장. 김영자는 아래 세 장을 올린다)
+    const busy = [uploadDoc(self("u_lee"), await blank(), "photo"), uploadDoc(self("u_jung"), await blank(), "photo")];
     await until(() => ocr.held.length === 2);
 
     const paperCase = casesOf("u_kim").find((c) => c.open && c.route === "paper" && c.hospitalId)!;
@@ -164,7 +164,8 @@ describe("R3-4 — 시연 단추로 올려도 '차례를 기다려요'를 물을
     findGaps(kim);
     ocr.mode = "hold";
     ocr.fallback = unknownDoc();
-    const busy = [uploadDoc(kim, await blank(), "photo"), uploadDoc(kim, await blank(), "photo")];
+    // 판독 자리를 채우는 두 장은 다른 사람이 올린다 (6차 A05 — 한 사람의 대기 상한 3장)
+    const busy = [uploadDoc(self("u_lee"), await blank(), "photo"), uploadDoc(self("u_jung"), await blank(), "photo")];
     await until(() => ocr.held.length === 2);
     const paperCase = casesOf("u_kim").find((c) => c.open && c.route === "paper" && c.hospitalId)!;
     const appCase = casesOf("u_kim").find((c) => c.open && c.hospitalId && getHospital(c.hospitalId)?.hasApp && demoTypes(kim, c.id).length)!;

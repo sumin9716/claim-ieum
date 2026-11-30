@@ -5,7 +5,17 @@
 import { createHash } from "node:crypto";
 import { deflateSync, crc32 } from "node:zlib";
 import sharp from "sharp";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * (6차 A05) 거부된 서류는 이미지를 보관하지 않게 되어, EXIF 시험의 빈 흰 사진(진짜 판독으로는 '쓸 수 없는 서류')으로는 보관된 이미지를 볼 수 없다.
+ * 그 두 시험만 판독기를 '김영자 K1 영수증을 읽은 것'으로 바꿔 서류가 보관되게 한다(그 밖의 시험은 진짜 판독 그대로). 기대는 그대로다.
+ */
+const ocrSwitch = vi.hoisted(() => ({ fake: null as unknown }));
+vi.mock("@/lib/ocr", async (orig) => {
+  const real = await orig<typeof import("@/lib/ocr")>();
+  return { ...real, readDocument: async (image: Buffer) => (ocrSwitch.fake ? JSON.parse(JSON.stringify(ocrSwitch.fake)) : real.readDocument(image)) };
+});
 import {
   casesOf, caseView, confirmDoc, demoDocTypes, docDetail, docImage, findGaps, removeDoc, tagOf, uploadDoc,
 } from "@/lib/claims";
@@ -95,7 +105,10 @@ const k1Case = () => {
   return casesOfUser("u_kim").find((c) => c.hospitalName === "수성튼튼정형외과의원" && c.date === "2024-01-12")!;
 };
 
-beforeEach(() => resetDemo());
+beforeEach(() => {
+  resetDemo();
+  ocrSwitch.fake = null;
+});
 
 describe("access-1 — 사람이 고친 금액을 찾을 때의 금액과 견준다", () => {
   /** reviewFields 가 공단부담금 하나뿐인 영수증 (나머지 금액은 또렷하게 읽혀 검산까지 맞았다) */
@@ -221,7 +234,9 @@ describe("access-7 — 올린 사진의 위치·기기 정보(EXIF)를 지우고
     const original = await sharp({ create: { width: 640, height: 900, channels: 3, background: "#ffffff" } })
       .jpeg().withExif({ IFD0: { Make: "TestPhone", Model: "GPS-Cam" } }).toBuffer();
     expect(original.includes(Buffer.from("TestPhone"))).toBe(true);
+    ocrSwitch.fake = { ...receipt(), lines: [] };
     const r = await uploadDoc(self("u_kim"), original, "photo");
+    expect(r.doc.status).not.toBe("rejected");
     const { image, mime } = docImage(self("u_kim"), r.doc.id);
     expect(mime).toBe("image/jpeg");
     expect(image.includes(Buffer.from("TestPhone"))).toBe(false);
@@ -238,7 +253,9 @@ describe("access-7 — 올린 사진의 위치·기기 정보(EXIF)를 지우고
   it("PNG 의 글 조각(tEXt)도 지운다", async () => {
     const png = await sharp({ create: { width: 640, height: 900, channels: 3, background: "#ffffff" } })
       .png().withMetadata({ exif: { IFD0: { Make: "TestPhone" } } }).toBuffer();
+    ocrSwitch.fake = { ...receipt(), lines: [] };
     const r = await uploadDoc(self("u_kim"), png, "photo");
+    expect(r.doc.status).not.toBe("rejected");
     const { image } = docImage(self("u_kim"), r.doc.id);
     expect(image.includes(Buffer.from("TestPhone"))).toBe(false);
   });

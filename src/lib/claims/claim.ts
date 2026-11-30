@@ -8,7 +8,9 @@
  * 금액을 확정하고, 그 결과를 접수 건에 '서류 검토 결과'로 붙인다. 화면은 기다리지 않고 진행 상황(읽은 장수/전체)만 본다.
  */
 import { createHash } from "node:crypto";
-import { AppError, activeDelegation, audit, getUser, helpersOf, notify, type Ctx } from "../core";
+import { AppError, activeDelegation, audit, getUser, helpersOf, type Ctx } from "../core";
+// 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
+import { notify } from "./notice";
 import { demoNow, today, tx } from "../db";
 import { josa, koDate, won } from "../format";
 import {
@@ -25,10 +27,12 @@ import {
   SEPARATE_RULE, SEPARATE_TEXT, sharesDeductible, strField, usableDoc, zeroText, ZERO_TEXTS, type AmountHoldKind, type AmountHoldRecord, type Board, type CaseEst,
 } from "./board";
 import {
-  bumpReviewDone, casesOfUser, claimMeta, claimTransition, claimsAwaitingReview, deleteDraftClaim, docsOfClaim, docsOfUser, getClaimRow,
-  getDocImage, insertClaim, insertDoc, patchClaimMeta, sendingClaimsOf, setDraftCases, updateCase, updateClaim, updateDoc,
+  casesOfUser, claimMeta, claimTransition, claimsOfUser, claimsToResume, deleteDraftClaim, docsOfClaim, docsOfUser, failReviewLease, finishDocRead,
+  freeReceivedDocs, getClaimRow, getDocImage, holdsReviewLease, insertClaim, insertDoc, markPaidNotified, noticeDays, patchClaimMeta, recordNotice, sendingClaimsOf,
+  setDraftCases, syncReviewDone, takeDocLease, takeReviewLease, updateCase, updateClaim, updateDoc,
   type CaseEstSnap, type CaseRow, type ClaimRow, type DocRow, type ReviewState,
 } from "./store";
+import { heartbeat, leaseEnd, processToken } from "./jobs";
 import { belowRoughOf, belowRoughText, premiumNotice, rangeIs, rangeText, s24Fallback, type BelowRough, type PremiumView } from "./view";
 
 // ───────────────────────── 보기 ─────────────────────────
@@ -90,6 +94,8 @@ export interface ClaimView extends Claim {
   };
   /** 지급 완료일 때의 지급액 (그 전에는 null) */
   paidAmount: number | null;
+  /** (6차 A04) 지급된 때(시연 시계). 지급 전이면 null — 지급 알림의 시각과 같다 */
+  paidAt: string | null;
   /** 실제 절차라면 지급될 기한 (접수 후 3영업일). 보내기 전이면 null */
   payDue: string | null;
   /** 지난번 보내기에 실패한 사유 (없으면 null) */
@@ -288,7 +294,10 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     })()
     : null;
   const failedDocs = b.docs.filter((d) => d.claimId === r.id && d.readState === "failed").length;
-  const { estLow: rowLow, estHigh: rowHigh, estExact: rowExact, caseEst: _caseEst, reviewState, reviewTotal, reviewDone, reviewError, lastError, lastErrorAt: _at, state, ...claim } = r;
+  const {
+    estLow: rowLow, estHigh: rowHigh, estExact: rowExact, caseEst: _caseEst, reviewState, reviewTotal, reviewDone, reviewError, lastError, lastErrorAt: _at, state,
+    leaseOwner: _owner, leaseUntil: _until, ...claim
+  } = r;
   const sendingNow = state === "sending";
   const waiting = waitingOf(r, received, failedDocs, b);
   // 담당자가 정해 지급했으면 청구서의 금액도 지급액이다 (L5-8)
@@ -312,8 +321,10 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     cases,
     s24Cases: cases.filter((c) => c.route === "s24").length,
     paperCases: cases.filter((c) => c.route === "paper").length,
-    review: { state: reviewState, total: reviewTotal, done: reviewDone, error: reviewError, result: received?.review ?? null },
+    // 진행 수는 읽기가 끝난 서류 수라 전체를 넘지 않는다 — 그래도 화면에는 넘게 보이지 않게 한 번 더 막는다 (ENG-01)
+    review: { state: reviewState, total: reviewTotal, done: Math.min(reviewDone, reviewTotal), error: reviewError, result: received?.review ?? null },
     paidAmount: received?.paidAmount ?? null,
+    paidAt: received?.paidAt ?? null,
     nothingPaid: status === "paid" && received?.paidAmount === 0 ? { title: NOTHING_PAID_TITLE, why: nothingWhy(received) } : null,
     payDue: received?.payDue ?? null,
     lastError,
@@ -407,51 +418,92 @@ function viewOf(user: User, claimId: string): ClaimView {
 
 /**
  * 그 사람의 청구서 전부: 작성 중(본인 보내기 대기)인 것과 보낸 것, 최근 것부터.
- * 보낸 청구가 지급 완료가 되면 한 번만 본인과 가족에게 알린다. 서버가 다시 떠서 멈춘 서류 검토가 있으면 이어서 읽는다.
+ * 보기 전에 그 사람의 '때가 된 일'(settleClaimsFor — 지급·담당자 확인 알림, 멈춘 검토·보내기)을 한다. 서버 안 주기와 내부 tick(settleDueClaims)도
+ * 같은 함수를 부르므로, 화면을 열지 않아도 알림이 가고 화면을 열어도 두 번 가지 않는다 (6차 A04 · ENG-08).
  */
 export function claimsOf(userId: string): ClaimView[] {
   const user = getUser(userId);
   if (!user) return [];
-  recoverStaleSending(user.id);
-  resumeReviews(user.id);
-  const b = loadBoard(user);
   const now = new Date();
-  return b.claims.map((r) => {
+  settleClaimsFor(user, now);
+  const b = loadBoard(user);
+  return b.claims.map((r) => toView(b, r, now));
+}
+
+const whereOf = (v: Pick<ClaimView, "cases">) =>
+  v.cases.length > 1 ? `${v.cases[0].hospitalName} 등 ${v.cases.length}건` : v.cases[0]?.hospitalName ?? "청구하신 진료";
+
+/**
+ * 한 사람의 보낸 청구에서 때가 된 일을 한다 (6차 A04 — settleDueClaims 와 화면 조회가 함께 쓰는 한 곳):
+ *   ① 보내는 중에 멈춘 청구서 되살핌 ② 리스가 끝났거나 줄에서 사라진 서류 검토 다시 시작
+ *   ③ 지급 완료 알림(본인·연결된 가족) — paidNotified 를 조건부 UPDATE(0 → 1)로 바꾼 호출만 보낸다. 알림 시각은 실제 지급 시각
+ *   ④ 담당자 확인으로 넘어간 알림 — 알림 기록(ci_notices 'staff:<청구서>')을 처음 남긴 호출만 보낸다
+ * 같은 순간 두 프로세스가 불러도 알림은 한 번이다(조건부 쓰기와 알림을 한 트랜잭션에 둔다).
+ */
+export function settleClaimsFor(user: User, now: Date = new Date()): { paid: number; notified: number; resumed: number } {
+  const out = { paid: 0, notified: 0, resumed: 0 };
+  recoverStaleSending(user.id);
+  out.resumed = resumeReviews(user.id, now);
+  // 알릴 것이 있을 만한 청구서만 우체국보험에 묻는다 (지급 알림 전이거나 담당자 확인 중)
+  const due = claimsOfUser(user.id).filter((r) => {
+    if (r.state !== "sent" || !r.receiptNo) return false;
+    const got = insurerClaim(r.receiptNo, now);
+    return !!got && ((got.status === "paid" && !r.paidNotified) || (got.staffCheck === "needed" && !noticeDays("staff", r.id).length));
+  });
+  if (!due.length) return out;
+  const b = loadBoard(user);
+  for (const d of due) {
+    const r = b.claims.find((c) => c.id === d.id);
+    if (!r) continue;
     const v = toView(b, r, now);
     // 지급 알림은 한 번만, 서류 검토 결과의 지급액으로 보낸다. 우체국보험은 실손24 서류를 다 읽은 검토 결과가 붙기 전에는
     // '심사 중'에 머문다(insurer). 그래도 이쪽에서 검토가 아직 도는 중이면 어림 금액이 나가지 않게 기다린다 (v3 검토 money-4·flow-2)
     const reviewing = r.reviewState === "queued" || r.reviewState === "running";
-    if (v.status === "paid" && !r.paidNotified && v.paidAmount !== null && !reviewing) {
-      updateClaim(r.id, { paidNotified: 1 });
-      v.paidNotified = 1;
+    if (v.status === "paid" && v.paidAmount !== null && !reviewing) {
       const amount = v.paidAmount;
-      const where = v.cases.length > 1 ? `${v.cases[0].hospitalName} 등 ${v.cases.length}건` : v.cases[0]?.hospitalName ?? "청구하신 진료";
-      if (v.nothingPaid) {
-        // 들어온 돈이 없는데 '보험금 0원이 들어왔어요 … 계좌로 지급됐어요'라고 하지 않는다 — 심사가 끝났고 왜 0원인지 말한다 (v3 5차 검토 L5-6)
-        const body = `${where}: ${v.nothingPaid.why} 모의 심사라 실제 결과는 아니에요.`;
-        notify(user.id, "paid", v.nothingPaid.title, body, "/claims");
-        for (const h of helpersOf(user.id)) notify(h.delegateId, "paid", `${user.name} 님의 청구 ${v.nothingPaid.title}`, body, "/family");
-      } else {
-        notify(user.id, "paid", `보험금 ${josa(won(amount), "이/가")} 들어왔어요`, `${where}의 보험금이 ${r.account} 계좌로 지급됐어요. 모의 심사라 실제 지급은 아니에요.`, "/claims");
-        for (const h of helpersOf(user.id)) {
-          notify(h.delegateId, "paid", `${user.name} 님의 보험금이 지급됐어요`, `${where}, ${josa(won(amount), "이/가")} 본인 계좌로 들어갔어요. 모의 심사라 실제 지급은 아니에요.`, "/family");
+      const where = whereOf(v);
+      const at = v.paidAt ?? undefined;
+      const sent = tx(() => {
+        if (!markPaidNotified(r.id)) return 0;
+        let n = 0;
+        if (v.nothingPaid) {
+          // 들어온 돈이 없는데 '보험금 0원이 들어왔어요 … 계좌로 지급됐어요'라고 하지 않는다 — 심사가 끝났고 왜 0원인지 말한다 (v3 5차 검토 L5-6)
+          const body = `${where}: ${v.nothingPaid.why} 모의 심사라 실제 결과는 아니에요.`;
+          notify(user.id, "paid", v.nothingPaid.title, body, "/claims", at);
+          n++;
+          for (const h of helpersOf(user.id)) { notify(h.delegateId, "paid", `${user.name} 님의 청구 ${v.nothingPaid.title}`, body, "/family", at); n++; }
+        } else {
+          // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 6차 A14r 알림 문구 규칙). 어느 계좌인지는 청구 내역 화면에 있다
+          notify(user.id, "paid", `보험금 ${josa(won(amount), "이/가")} 들어왔어요`, `${where}의 보험금이 본인 명의 계좌로 지급됐어요. 모의 심사라 실제 지급은 아니에요.`, "/claims", at);
+          n++;
+          for (const h of helpersOf(user.id)) {
+            notify(h.delegateId, "paid", `${user.name} 님의 보험금이 지급됐어요`, `${where}, ${josa(won(amount), "이/가")} 본인 계좌로 들어갔어요. 모의 심사라 실제 지급은 아니에요.`, "/family", at);
+            n++;
+          }
         }
-      }
+        return n;
+      });
+      if (sent) { out.paid++; out.notified += sent; }
     }
     // 받은 서류를 읽지 못해 담당자 확인으로 넘어가면 한 번 알린다 — 왜 지급이 멈췄는지 알 수 있게 (v3 2차 검토 R2-2)
-    if (v.staffCheck === "needed" && !claimMeta(r.id).staffNotified) {
-      patchClaimMeta(r.id, { staffNotified: true });
-      const where = v.cases.length > 1 ? `${v.cases[0].hospitalName} 등 ${v.cases.length}건` : v.cases[0]?.hospitalName ?? "청구하신 진료";
+    if (v.staffCheck === "needed") {
+      const where = whereOf(v);
       const failed = v.waitingForReview?.failedDocs ?? 0;
       const body = `${where}: ${staffWhy(failed, v.review.result?.holds ?? [])} 우체국보험 담당자가 원본 서류로 확인한 뒤 지급해요`
         + "(모의 — 실제로는 보통 며칠 걸려요). "
         + (v.waitingForReview?.what === "confirm" ? "'청구 내역'에서 서류를 확인하면 바로 심사가 이어져요."
           : failed > 0 ? "'청구 내역'에서 다시 읽기를 누를 수도 있어요." : "'청구 내역'에서 진행을 볼 수 있어요.");
-      notify(user.id, "claim", "보험사 담당자가 원본 서류를 확인해요", body, "/claims");
-      for (const h of helpersOf(user.id)) notify(h.delegateId, "claim", `${user.name} 님의 청구를 보험사 담당자가 확인해요`, body, "/family");
+      const sent = tx(() => {
+        if (!recordNotice(`staff:${r.id}`, user.id, "staff", r.id, today(now))) return 0;
+        notify(user.id, "claim", "보험사 담당자가 원본 서류를 확인해요", body, "/claims");
+        let n = 1;
+        for (const h of helpersOf(user.id)) { notify(h.delegateId, "claim", `${user.name} 님의 청구를 보험사 담당자가 확인해요`, body, "/family"); n++; }
+        return n;
+      });
+      out.notified += sent;
     }
-    return v;
-  });
+  }
+  return out;
 }
 
 /** 청구서 하나. 지금 보고 있는 사람(ctx.subject)의 청구서가 아니면 404 */
@@ -651,7 +703,8 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   if (ctx.me.id !== subject.id) {
     notify(
       subject.id, "claim", `${ctx.me.name} 님이 청구서를 준비했어요`,
-      `${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 확인하고 보내기만 누르시면 돼요. 보험금은 본인 계좌(${subject.account})로 들어와요.`,
+      // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 6차 A14r 알림 문구 규칙). 청구서 화면에 본인 계좌가 보인다
+      `${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 확인하고 보내기만 누르시면 돼요. 보험금은 본인 명의 계좌로만 들어와요.`,
       "/claims",
     );
   }
@@ -870,9 +923,9 @@ function sentResult(subject: User, r: ClaimRow): SendResult {
 // ── 보내는 중 표시 ──
 // 이 프로세스가 지금 보내고 있는 청구서와 이 프로세스의 표. 서버가 보내는 중에 죽으면 청구서가 sending 에 남는데,
 // 다음에 볼 때 '이 프로세스가 보내는 중이 아니고 (같은 프로세스가 잡았거나) 오래됐으면' 멈춘 것으로 보고 되살핀다.
-const gs = globalThis as unknown as { __claimIeumSending?: Set<string>; __claimIeumProcess?: string };
+// 프로세스의 표는 jobs.processToken — 서류 검토의 리스와 같은 표다 (6차 A04)
+const gs = globalThis as unknown as { __claimIeumSending?: Set<string> };
 const sending = () => (gs.__claimIeumSending ??= new Set());
-const processToken = () => (gs.__claimIeumProcess ??= `p${process.pid}-${crypto.randomUUID().slice(0, 8)}`);
 /**
  * 이만큼(실제 시각) 지나도 보내는 중이면 다른 프로세스가 잡은 잠금이라도 멈춘 것으로 본다.
  * 정만복 13건(서류 26장)을 보내는 데 시험 부하에서 10초쯤 걸린다 — 넉넉히 90초 (모의 규칙)
@@ -1090,6 +1143,9 @@ async function sendLocked(ctx: Ctx, claimId: string): Promise<SendResult> {
 }
 
 // ───────────────────────── 전송받은 서류 검토 (백그라운드) ─────────────────────────
+//
+// 누가 검토를 도는가는 DB 의 리스로 정한다 (6차 A04 · ENG-01 — jobs.ts). 이 프로세스의 작업 줄은 '이 프로세스가 해 볼 순서'일 뿐이고,
+// 줄에 오른 청구서도 리스를 잡지 못하면(다른 프로세스가 살아 있는 리스로 돌고 있으면) 아무것도 하지 않고 넘어간다.
 
 interface JobState {
   /** 작업을 한 줄로 세운 사슬 — 청구서 하나씩 차례로 */
@@ -1108,19 +1164,21 @@ const READ_CONCURRENCY = 2;
  */
 export const READ_ATTEMPTS = 2;
 
-function enqueueReview(claimId: string): void {
+/** 이 프로세스의 작업 줄에 세운다. 이미 줄에 있으면 세우지 않는다. 세웠으면 true. 리스는 차례가 왔을 때 잡는다 */
+function enqueueReview(claimId: string): boolean {
   const state = jobs();
-  if (state.active.has(claimId)) return;
+  if (state.active.has(claimId)) return false;
+  // 표는 지금 잡아 둔다 — 차례가 왔을 때 이 프로세스의 표로 리스를 잡는다
+  const owner = processToken();
   state.active.add(claimId);
   state.chain = state.chain
-    .then(() => runReview(claimId))
+    .then(() => runReview(claimId, owner))
     .catch((e) => {
-      // 작업이 실패해도 접수는 그대로다. 실패를 적어 두고 화면에 드러낸다
+      // 작업이 실패해도 접수는 그대로다. 실패를 적어 두고 화면에 드러낸다 — 아직 이 프로세스가 리스를 쥐고 있을 때만 (다른 프로세스가 이어받았으면 그쪽의 일이다)
       console.error("서류 검토 작업 실패", claimId, e);
       try {
         const r = getClaimRow(claimId);
-        if (r) {
-          updateClaim(claimId, { reviewState: "failed", reviewError: e instanceof Error ? e.message : String(e) });
+        if (r && failReviewLease(claimId, owner, e instanceof Error ? e.message : String(e))) {
           notify(r.userId, "ocr", "받은 서류를 다 읽지 못했어요", "접수는 그대로 돼 있어요. 금액 확정이 늦어질 수 있어요. '청구 내역'에서 다시 읽기를 눌러 주세요.", "/claims");
         }
       } catch (inner) {
@@ -1128,6 +1186,7 @@ function enqueueReview(claimId: string): void {
       }
     })
     .finally(() => { state.active.delete(claimId); });
+  return true;
 }
 
 /** 줄 서 있는 서류 검토 작업이 모두 끝날 때까지 기다린다 (테스트와 스크립트용) */
@@ -1139,9 +1198,14 @@ export async function flushJobs(): Promise<void> {
   } while (seen !== jobs().chain);
 }
 
-/** 서버가 다시 떠서 줄에서 사라진 작업을 다시 세운다 (받은 서류는 보관함에 있어 이어서 읽을 수 있다) */
-function resumeReviews(userId: string): void {
-  for (const r of claimsAwaitingReview(userId)) enqueueReview(r.id);
+/**
+ * 서류 검토를 (다시) 시작해야 하는 청구서를 이 프로세스의 줄에 세운다: 대기 중이거나, 리스가 끝났다(돌던 프로세스가 멈췄다).
+ * 다른 프로세스가 살아 있는 리스로 읽고 있는 청구서는 세우지 않는다 (ENG-01). 새로 세운 수를 돌려준다
+ */
+function resumeReviews(userId: string, now: Date = new Date()): number {
+  let n = 0;
+  for (const r of claimsToResume(userId, now.getTime())) if (enqueueReview(r.id)) n++;
+  return n;
 }
 
 /**
@@ -1172,8 +1236,11 @@ export function retryReview(ctx: Ctx, claimId: string): ClaimView {
       409,
     );
   }
-  for (const d of again) updateDoc(d.id, { readState: "pending", status: "review", issues: ["받은 서류를 읽는 중이에요"] });
-  updateClaim(r.id, { reviewState: "queued", reviewDone: Math.max(0, r.reviewTotal - again.length), reviewError: null });
+  tx(() => {
+    for (const d of again) updateDoc(d.id, { readState: "pending", status: "review", issues: ["받은 서류를 읽는 중이에요"], leaseOwner: null, leaseUntil: null });
+    updateClaim(r.id, { reviewState: "queued", reviewError: null, leaseOwner: null, leaseUntil: null });
+    syncReviewDone(r.id);
+  });
   enqueueReview(r.id);
   return viewOf(ctx.subject, r.id);
 }
@@ -1197,10 +1264,10 @@ export function reviewReceivedAgain(claimId: string): void {
   finishReview(claimId, true);
 }
 
-/** 전송받은 서류 한 장을 읽어 보관함의 기록을 채운다 */
-async function readReceived(d: DocRow, subject: User): Promise<void> {
+/** 전송받은 서류 한 장을 읽어 보관함에 쓸 기록을 만든다 (쓰기는 리스를 확인하며 runReview 가 한다). 이미지가 없으면 null */
+async function readReceived(d: DocRow, subject: User): Promise<Partial<DocRow> | null> {
   const img = getDocImage(d.id, d.userId);
-  if (!img) return;
+  if (!img) return null;
   const parsed = await readDocument(img.image);
   const a = assessDoc(parsed);
   const { lines: _lines, ...stored } = parsed;
@@ -1221,51 +1288,68 @@ async function readReceived(d: DocRow, subject: User): Promise<void> {
   });
   const asDate = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? v : null);
   const start = asDate(strField(stored, "periodStart")), end = asDate(strField(stored, "periodEnd"));
-  updateDoc(d.id, {
+  return {
     status, issues, reviewFields, parsed: stored, confidence: parsed.confidence, readState: "done",
     receiptNo: strField(stored, "receiptNo"), rxNo: strField(stored, "rxNo"), chartNo: strField(stored, "chartNo"),
     periodStart: start, periodEnd: end ?? start,
-  });
+  };
 }
 
-async function runReview(claimId: string): Promise<void> {
+/**
+ * 받은 서류를 읽는다 — owner(프로세스 표)가 이 청구서의 검토 리스를 잡았을 때만 (6차 A04 · ENG-01).
+ * 서류도 한 장씩 리스로 잡아(takeDocLease) 같은 프로세스의 두 일꾼이나 다른 프로세스가 같은 장을 함께 읽지 않는다.
+ * 읽은 결과는 아직 그 장의 리스를 쥐고 있을 때만 쓴다(finishDocRead) — 멈췄다 깨어난 프로세스의 늦은 결과는 버린다.
+ * 진행 수는 읽기가 끝난 서류 수로 센다(syncReviewDone). 리스를 잃으면 검토를 끝맺지 않고 물러난다(이어받은 쪽이 끝맺는다).
+ */
+async function runReview(claimId: string, owner: string): Promise<void> {
   const r = getClaimRow(claimId);
   if (!r || r.state !== "sent") return;
   const subject = getUser(r.userId);
   if (!subject) return;
-  updateClaim(claimId, { reviewState: "running" });
-  const queue = docsOfClaim(claimId).filter((d) => d.readState === "pending");
-  let next = 0;
-  let failed = 0;
-  // 한 장씩 기다리며 읽는다 — 서버가 다른 요청을 받을 틈이 생긴다
-  const worker = async () => {
-    while (next < queue.length) {
-      const d = queue[next++];
-      // 읽다가 실패하면 그 자리에서 한 번 더 읽는다(자동 다시 읽기). 그래도 실패하면 '읽지 못함'으로 둔다 (v3 2차 검토 R2-2)
-      let error: unknown = null;
-      for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
-        try {
-          await readReceived(d, subject);
-          error = null;
-          break;
-        } catch (e) {
-          error = e;
-          console.error(`전송받은 서류 판독 실패 (${attempt + 1}/${READ_ATTEMPTS})`, d.id, e);
-          if (!getClaimRow(claimId)) return;
+  if (!takeReviewLease(claimId, owner, Date.now(), leaseEnd())) return;
+  const stop = heartbeat(owner);
+  let lost = false;
+  try {
+    // 한 장씩 기다리며 읽는다 — 서버가 다른 요청을 받을 틈이 생긴다
+    const worker = async () => {
+      for (;;) {
+        if (!holdsReviewLease(claimId, owner)) { lost = true; return; }
+        const now = Date.now();
+        const d = freeReceivedDocs(claimId, now).find((x) => takeDocLease(x.id, owner, now, leaseEnd(now)));
+        if (!d) return;
+        // 읽다가 실패하면 그 자리에서 한 번 더 읽는다(자동 다시 읽기). 그래도 실패하면 '읽지 못함'으로 둔다 (v3 2차 검토 R2-2)
+        let patch: Partial<DocRow> | null = null;
+        let error: unknown = null;
+        for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+          try {
+            patch = await readReceived(d, subject);
+            error = null;
+            break;
+          } catch (e) {
+            error = e;
+            console.error(`전송받은 서류 판독 실패 (${attempt + 1}/${READ_ATTEMPTS})`, d.id, e);
+            if (!getClaimRow(claimId)) return;
+          }
         }
+        // 그사이 시연 데이터를 처음으로 돌렸으면(청구서가 사라졌으면) 멈춘다
+        if (!getClaimRow(claimId)) return;
+        const out: Partial<DocRow> = error || !patch
+          ? { readState: "failed", status: "review", issues: [`서류를 읽는 중에 문제가 생겼어요 (${error instanceof Error ? error.message : String(error ?? "이미지가 없어요")})`.slice(0, 200)] }
+          : patch;
+        if (!finishDocRead(d.id, owner, out)) {
+          // 이 장의 리스를 잃었다(멈춘 사이 다른 프로세스가 이어받음) — 이 결과는 버린다
+          if (!holdsReviewLease(claimId, owner)) { lost = true; return; }
+          continue;
+        }
+        syncReviewDone(claimId);
       }
-      if (error) {
-        failed++;
-        updateDoc(d.id, { readState: "failed", status: "review", issues: [`서류를 읽는 중에 문제가 생겼어요 (${error instanceof Error ? error.message : String(error)})`.slice(0, 200)] });
-      }
-      // 그사이 시연 데이터를 처음으로 돌렸으면(청구서가 사라졌으면) 멈춘다
-      if (!getClaimRow(claimId)) return;
-      bumpReviewDone(claimId);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, queue.length) }, worker));
-  if (!getClaimRow(claimId)) return;
-  finishReview(claimId, true, failed);
+    };
+    await Promise.all(Array.from({ length: READ_CONCURRENCY }, worker));
+    if (lost || !getClaimRow(claimId)) return;
+    finishReview(claimId, true, 0, owner);
+  } finally {
+    stop();
+  }
 }
 
 /** 채워지지 않은 '부드러운' 서류 요건을 검토 결과의 한 줄로 (보완 요청 단계가 없는 시연임을 함께 밝힌다) */
@@ -1279,8 +1363,9 @@ function softNeedText(need: { id: DocRequirementId; label: string }): string {
 /**
  * 서류로 금액을 확정해 접수 건에 '서류 검토 결과'를 붙이고 청구서의 예상액을 고친다.
  * announce: 전송받은 서류를 읽은 뒤라면 본인과 가족에게 알린다.
+ * owner: 서류 검토 작업(runReview)이 부를 때의 프로세스 표 — 아직 그 리스를 쥐고 있을 때만 끝맺고 리스를 놓는다 (6차 A04).
  */
-function finishReview(claimId: string, announce: boolean, failedDocs = 0): void {
+function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner: string | null = null): void {
   const r = getClaimRow(claimId);
   if (!r || r.state !== "sent" || !r.receiptNo) return;
   const subject = getUser(r.userId);
@@ -1289,6 +1374,8 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0): void 
   // 지난번에 붙인 검토 결과 (처음이면 없음) — 다시 읽어도 결과가 같으면 알림을 또 보내지 않으려고
   const before = insurerClaim(r.receiptNo)?.review ?? null;
   const result = tx(() => {
+    // 리스를 잃었으면(다른 프로세스가 이어받았으면) 끝맺지 않는다 — 이어받은 쪽이 끝맺는다
+    if (owner && !holdsReviewLease(claimId, owner)) return null;
     // 읽은 서류에서 건의 금액·세부 항목을 뽑는다 (보낸 건의 단계는 바뀌지 않는다)
     const docs = docsOfUser(subject.id);
     let unnamed = 0;
@@ -1391,7 +1478,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0): void 
     const allExact = docsDone && !heldAny;
     updateClaim(r.id, {
       estAmount: payable, estLow: snaps.reduce((s, e) => s + e.low, 0), estHigh: snaps.reduce((s, e) => s + e.high, 0), estExact: allExact,
-      caseEst, reviewState: docsDone ? "done" : "partial", reviewError: null,
+      caseEst, reviewState: docsDone ? "done" : "partial", reviewError: null, leaseOwner: null, leaseUntil: null,
     });
     return {
       payable, allExact, docsDone, heldAny, read: claimDocs.filter((d) => d.source === "s24" && d.readState === "done").length, total: r.reviewTotal, flags: review.flags, review,
@@ -1403,7 +1490,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0): void 
     };
   });
 
-  if (!announce) return;
+  if (!result || !announce) return;
   audit("system", subject.id, "claim.review", `${r.id} payable=${result.payable} exact=${result.allExact} docs=${result.read}/${result.total}`);
   // 다시 읽어도 금액과 서류별 결과가 그대로면 같은 알림을 또 보내지 않는다 (v3 검토 flow-7)
   if (before && before.payable === result.payable && JSON.stringify(before.docs) === JSON.stringify(result.review.docs)) return;

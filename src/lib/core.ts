@@ -21,11 +21,12 @@ export const age = (u: User) => ageOn(u.birth, today());
 export const policiesOf = (userId: string) => all<Policy>("SELECT * FROM policies WHERE userId = ?", userId);
 
 // ── 알림 · 감사 기록 ─────────────────────────────────────
-export function notify(userId: string, kind: string, title: string, body: string, href: string) {
+/** at: 알림에 적을 시각(시연 시계 ISO). 생략하면 지금 — 지급 알림처럼 일이 일어난 때를 적을 때만 준다 (6차 A04) */
+export function notify(userId: string, kind: string, title: string, body: string, href: string, at?: string) {
   run(
     "INSERT INTO notifications (userId,kind,title,body,href,createdAt) VALUES (?,?,?,?,?,?)",
     // 화면에 보이는 시각은 시연 시계(날짜는 today(), 시각은 실제)로 — 접수·전송 시각과 같은 날짜가 되게
-    userId, kind, title, body, href, demoNow().toISOString(),
+    userId, kind, title, body, href, at ?? demoNow().toISOString(),
   );
 }
 export const notificationsFor = (userId: string) =>
@@ -193,8 +194,9 @@ export function decideDelegation(actor: User, id: string, action: string, scope?
       if (granted !== d.scope) audit(actor.id, d.seniorId, "delegation.scope", `${id} ${d.scope}→${granted}`);
       notify(
         d.delegateId, "delegation",
-        // 거절이면 이름을 알리지 않는다 — 번호만 아는 낯선 사람에게 이름이 드러나지 않게
-        action === "approve" ? `${actor.name} 님이 허락했어요` : `${maskPhone(actor.phone)} 번호로 보낸 요청이 거절됐어요`,
+        // 거절이면 이름을 알리지 않는다 — 번호만 아는 낯선 사람에게 이름이 드러나지 않게.
+        // 가린 번호도 넣지 않는다 — 알림에는 전화번호·계좌번호·링크를 넣지 않는다(6차 A14r 알림 문구 규칙). 어느 요청인지는 가족 화면에 가린 번호로 보인다
+        action === "approve" ? `${actor.name} 님이 허락했어요` : "보낸 가족 연결 요청이 거절됐어요",
         action === "approve"
           ? granted === "claim" ? "이제 보험금 내역을 함께 보고 청구서 작성을 도울 수 있어요." : "이제 보험금 내역을 함께 볼 수 있어요."
           : "필요하면 직접 연락해 다시 요청해 주세요.",

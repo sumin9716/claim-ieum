@@ -335,6 +335,11 @@ export interface InboxRow extends ClaimSubmission {
    * 사진 서류만 낸 건(보내기 전에 이미 읽어 금액을 정한 건)은 검토 결과가 없으면 청구서의 예상액이다. 지급 전이면 null
    */
   paidAmount?: number | null;
+  /**
+   * (6차 A04) 지급된 때(시연 시계). 지급 전이면 null. 담당자가 확인해 지급했으면 그 시각, 아니면 '접수 + 60초'와 지급해도 되는
+   * 검토 결과가 붙은 때 가운데 늦은 쪽. 청구이음의 지급 알림은 이 시각을 적는다 — 알림을 보낸 때(누가 화면을 연 때)가 아니라
+   */
+  paidAt?: string | null;
   /** 실제 절차라면 지급될 기한 (접수 후 3영업일) */
   payDue?: string;
   /**
@@ -410,11 +415,24 @@ function toInboxRow(r: ClaimRow, now: Date): InboxRow {
     review: status === "paid" ? paidWording(review, !!staff) : review, reviewedAt: r.reviewedAt,
     // 지급액: 담당자 확인 > 서류 검토 결과 > (사진 서류만 낸 건) 청구서의 금액. 어림 금액(null·범위)으로는 지급하지 않는다
     paidAmount: status !== "paid" ? null : staff ? staff.payable : review ? review.payable : r.estAmount ?? 0,
+    paidAt: status !== "paid" ? null : paidAtOf(r, staff),
     payDue: payDueDate(r.receivedAt),
     waitingForReview: waiting,
     staffCheck,
     staff,
   };
+}
+
+/**
+ * 지급된 때 (시연 시계): 담당자 확인이면 그 시각. 아니면 접수(시연 시계) + PAID_AFTER_SEC 와 검토 결과가 붙은 때 가운데 늦은 쪽 —
+ * 지급해도 되는 검토 결과(reviewSettled)가 붙기 전에는 지급되지 않으므로 마지막으로 붙은 결과가 지급을 연 때다.
+ * (경과 시간은 실제 시각 clockAt 으로 재지만, 시연 시계와 실제 시각의 차이는 접수 순간의 차이(receivedAt − clockAt)와 같다)
+ */
+function paidAtOf(r: ClaimRow, staff: StaffCheck | null): string {
+  if (staff) return staff.at;
+  const byTime = Date.parse(r.receivedAt) + PAID_AFTER_SEC * 1000;
+  const reviewed = r.reviewedAt ? Date.parse(r.reviewedAt) : NaN;
+  return new Date(Number.isFinite(reviewed) ? Math.max(byTime, reviewed) : byTime).toISOString();
 }
 
 /** 검토 결과의 합계 줄 이름: 지급 전 '지급 예정액 합계', 지급 뒤 '지급액 합계' (담당자 확인 줄과 같은 말 — R3-5). 저장된 결과는 바꾸지 않는다 */

@@ -174,13 +174,15 @@ describe("access-4 — 전화번호만으로 이름·사용자 번호가 드러�
     expect(delegationsOf("u_yoon").some((d) => d.id === b.id)).toBe(false);
   });
 
-  it("거절 알림에는 어르신 이름 대신 가린 번호가 간다", () => {
+  it("거절 알림에는 어르신 이름이 가지 않는다 — 가린 번호도 넣지 않는다(6차 A14r 알림 문구 규칙: 전화번호 0)", () => {
     const yoon = getUser("u_yoon")!, han = getUser("u_han")!;
     const id = requestDelegation(yoon, han.phone, "손녀", "view");
     decideDelegation(han, id, "reject");
     const n = notificationsFor("u_yoon")[0];
-    expect(n.title).toBe(`${maskPhone(han.phone)} 번호로 보낸 요청이 거절됐어요`);
+    // 예전 기대: `${maskPhone(han.phone)} 번호로 보낸 요청이 거절됐어요` — 알림에 (가린) 전화번호를 넣지 않게 바꿨다. 어느 요청인지는 가족 화면에 가린 번호로 보인다
+    expect(n.title).toBe("보낸 가족 연결 요청이 거절됐어요");
     expect(`${n.title} ${n.body}`).not.toContain(han.name);
+    expect(`${n.title} ${n.body}`).not.toContain(maskPhone(han.phone));
   });
 
   it("번호는 하이픈이 없어도 같은 사람을 찾고, 본인 번호로는 요청할 수 없다", () => {
