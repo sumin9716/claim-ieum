@@ -35,7 +35,7 @@ export interface EvalCase {
   make(): Promise<{ image: Buffer; ext: "png" | "jpg" }>;
 }
 
-/** 촬영 시드. 통합 테스트(tests/ocr.integration.test.ts)가 쓰는 1~27 과 겹치지 않게 골랐다 — 엔진을 맞출 때 본 사진이 아니다 */
+/** 촬영 시드. 통합 테스트(tests/ocr.integration*.test.ts)가 쓰는 1~27 과 겹치지 않게 골랐다 — 엔진을 맞출 때 본 사진이 아니다 */
 export const PHOTO_SEEDS: readonly number[] = (() => {
   // EVAL_PHOTO_SEEDS="303,404": 판독 규칙을 고칠 때 본 사진(101·202)과 다른 시드로 찍어, 맞춘 표본과 재는 표본을 나눠 볼 때 쓴다
   const env = (process.env.EVAL_PHOTO_SEEDS ?? "").split(",").map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x > 0);

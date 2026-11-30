@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "node e2e/run.mjs",
-    "eval:ocr": "node --experimental-strip-types scripts/eval-ocr.mts"
+    "eval:ocr": "node --experimental-strip-types scripts/eval-ocr.mts",
+    "eval:gaps": "node --experimental-strip-types scripts/eval-gaps.mts",
+    "eval:assistant": "node --experimental-strip-types scripts/eval-assistant.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
