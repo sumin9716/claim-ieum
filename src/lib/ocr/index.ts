@@ -20,6 +20,13 @@ import { blobsOf, preprocess } from "./preprocess";
 import { readRegions } from "./read";
 
 export { terminateOcr } from "./engine";
+export { precheckPhoto, PRECHECK_LIMITS, type Precheck, type PrecheckReason } from "./precheck";
+
+/**
+ * (6차 A11 → A09) 사람이 확인할 항목이 환자 이름 하나뿐인가 — 화면이 '김영자 님 서류가 맞나요? [맞아요][아니에요]' 한 번 누르기로
+ * 보낼 수 있다(자동 통과는 하지 않는다 — 형제·자매 서류 위험). 청구이음 쪽 확인 항목(등록 기관 이름 등)을 더한 뒤의 목록을 넘긴다
+ */
+export const isNameOnly = (reviewFields: readonly string[]) => reviewFields.length === 1 && reviewFields[0] === "patientName";
 
 /** 판독 좌표계의 그림 (회색조). 읽은 칸의 위치(bbox)는 이 그림 기준이다 */
 export interface ViewImage {

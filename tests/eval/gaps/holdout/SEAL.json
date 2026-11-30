@@ -1,0 +1,16 @@
+{
+  "holdA": {
+    "seed": "claim-ieum/eval-gaps/holdout-A/2026-11-30",
+    "today": "2026-11-27",
+    "persons": 8,
+    "sha256": "15590cf5180c231e90106082b385f95f6c3812ffcdc2758dd2d8c71e4231fb98",
+    "sealedAt": "2026-11-30"
+  },
+  "holdB": {
+    "seed": "claim-ieum/eval-gaps/holdout-B/2026-11-30",
+    "today": "2027-05-20",
+    "persons": 8,
+    "sha256": "907b5ccbffef61bb90b525c301cd0e7638eed67ef866f61cf07b2751cc526f93",
+    "sealedAt": "2026-11-30"
+  }
+}
