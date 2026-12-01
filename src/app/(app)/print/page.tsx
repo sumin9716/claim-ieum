@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PrintButton } from "@/components/cases/PrintButton";
 import {
-  DOC_WHERE, INPATIENT_DEADLINE, KIND_LABEL, MAY_NOT_PAY_TITLE, estimateText, periodText, rangeWon,
+  DOC_WHERE, INPATIENT_DEADLINE, KIND_LABEL, MAY_NOT_PAY_TITLE, estimateText, periodText, rangeWon, shownName, suspectOf,
 } from "@/components/cases/text";
 import { casesOf, summaryFor, type CaseView } from "@/lib/claims";
 import { today } from "@/lib/db";
@@ -16,13 +16,18 @@ import { requireCtx } from "@/lib/session";
 function docsOf(c: CaseView): { where: string | null; docs: { label: string; where: string | null }[] } {
   // 창구에서 처음부터 달라고 할 서류(본체 CaseView.counterDocs) — 받는 곳은 그 병원·약국 창구 한 곳
   if (c.counterDocs.length) {
-    const where = c.kind === "pharmacy" ? `${c.hospitalName} 약국 창구` : `${c.hospitalName} 원무과(수납 창구)`;
+    // (FIX-2 · 재검증 ADV-01) 사람이 고친 이름(등록되지 않은 병원)은 받는 곳 줄에 다시 옮기지 않는다 — 제목 줄에 꼬리표와 함께 한 번만
+    const where = c.kind === "pharmacy"
+      ? `${c.nameEdited ? "그" : c.hospitalName} 약국 창구`
+      : `${c.nameEdited ? "그 병원" : c.hospitalName} 원무과(수납 창구)`;
     return { where, docs: c.counterDocs.map((d) => ({ label: d.label, where: null })) };
   }
   return { where: null, docs: c.missing.map((m) => ({ label: m.label, where: DOC_WHERE[m.anyOf[0]] })) };
 }
 
 function todo(c: CaseView): string {
+  // (6차 검증 ADV-02) 같은 진료로 보이는 건이 하나 더 있는 건(중복 의심)은 '보내기만 하면 돼요'라고 하지 않는다
+  if (c.nextAction === "send" && suspectOf(c)) return "같은 진료로 보이는 건이 하나 더 있어요 — 청구이음에서 먼저 확인해 주세요.";
   if (c.nextAction === "send" && !c.waitMate) {
     return c.route === "s24" ? "병원이 실손24로 서류를 보내요 — 청구이음에서 청구서를 만들고 본인이 '보내기'만 누르면 돼요." : "서류가 다 있어요 — 청구서를 만들고 본인이 '보내기'를 누르면 돼요.";
   }
@@ -66,7 +71,8 @@ export default async function PrintPage() {
             const { where, docs } = docsOf(c);
             return (
               <li key={c.id} className="print-item">
-                <h2>{i + 1}. {c.hospitalName} <span className="muted">({KIND_LABEL[c.kind]})</span></h2>
+                {/* (FIX-2 · 재검증 ADV-01) 사람이 고친 이름은 다른 화면처럼 '(직접 고친 이름 — 확인 전)'과 함께 */}
+                <h2>{i + 1}. {shownName(c)} <span className="muted">({KIND_LABEL[c.kind]})</span></h2>
                 <dl>
                   <dt>진료</dt><dd>{periodText(c.date, c.endDate, koDate)}{c.dept ? ` · ${c.dept}` : ""}</dd>
                   <dt>기한</dt>

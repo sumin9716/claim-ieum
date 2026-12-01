@@ -53,6 +53,10 @@ export default async function MyInfo() {
           <>
             <p><strong>{dayOf(c.revokedAt)}에 조회 동의를 거뒀어요.</strong> 찾아 둔 진료와 준비 중이던 청구서·서류 사진은 지웠어요.</p>
             {c.keptClaims > 0 && <p>이미 보낸 청구 {c.keptClaims}건은 보험사 기록이라 그대로 두었고, 지급까지 진행돼요. <Link href="/claims">청구 내역 보기</Link></p>}
+            {/* (6차 검증 ADV-09) '이미 다른 곳에서 청구했어요' 표시는 원본 진료 열쇠와 표시만 남겼다 — 다시 찾아도 받을 돈으로 잡히지 않는다 */}
+            {c.elsewhereMarked > 0 && (
+              <p>{`다른 곳에서 청구했다고 알려 주신 ${c.elsewhereMarked}건은 그 표시만 남겨 두었어요(모의 규칙). 다시 찾아도 그 진료는 받을 돈으로 잡히지 않고, 진료 화면에서 되돌릴 수 있어요.`}</p>
+            )}
             <p>다시 찾으려면 처음 화면에서 세 가지 조회에 다시 동의해 주세요. 처음부터 다시 찾아요.</p>
             <Link className="btn primary" href="/home">처음 화면으로</Link>
           </>
@@ -74,6 +78,10 @@ export default async function MyInfo() {
             <li>
               <strong>이미 보낸 청구{c.keptClaims ? ` ${c.keptClaims}건은` : "는"}</strong> 보험사 기록이라 그대로 두고, <strong>지급까지 진행돼요.</strong>
             </li>
+            {/* (6차 검증 ADV-09) 사용자가 밝힌 청구 사실은 표시만 남긴다 — 다시 찾을 때 같은 진료가 두 번 청구되지 않게 */}
+            {c.elsewhereMarked > 0 && (
+              <li>{`다른 곳에서 청구했다고 알려 주신 ${c.elsewhereMarked}건은 같은 진료가 다시 받을 돈으로 잡히지 않도록 그 표시만 남겨요(모의 규칙).`}</li>
+            )}
             <li>가족 연결은 그대로예요. 연결된 가족에게 알려 드려요.</li>
             <li>다시 동의하면 처음부터 다시 찾아요.</li>
           </ul>

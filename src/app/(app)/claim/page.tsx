@@ -3,7 +3,7 @@ import { FreshOnBack } from "@/components/Actions";
 import { ClaimBuilder, type PickCase } from "@/components/flow/ClaimBuilder";
 import { Box, NeedSenior } from "@/components/flow/Parts";
 import { docNames, rangeText } from "@/components/flow/text";
-import { canSendNow } from "@/components/cases/text";
+import { canSendNow, suspectOf } from "@/components/cases/text";
 import { casesOf, claimsOf, summaryFor, type CaseView } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
 import { requireCtx } from "@/lib/session";
@@ -13,6 +13,8 @@ import "../../flow.css";
 function whyNot(v: CaseView): string {
   // (6차) 혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없다 — 본체가 준 까닭 그대로
   if (v.waitMate) return v.waitMate;
+  // (6차 검증 ADV-02) 중복 의심 건 — 진료 화면의 '확인해 주세요'를 거쳐 따로 청구한다
+  if (suspectOf(v)) return "같은 진료로 보이는 건이 하나 더 있어 받을 돈으로 세지 않았어요. 진료 화면에서 먼저 확인해 주세요.";
   if (v.mayNotPay && v.nextAction === "need_docs") return `받지 못할 수도 있는 진료예요. ${v.mayNotPay.askFirst ?? v.mayNotPay.why}`;
   if (v.nextAction === "review") return "올린 서류에 확인할 곳이 있어요.";
   if (v.missing.length) return v.route === "s24" ? "병원이 보내 주지 않는 서류가 더 필요해요." : "서류를 사진으로 올려야 해요.";
@@ -25,15 +27,20 @@ const basisOf = (v: CaseView) => {
   return b ? { source: b.source, text: b.text } : undefined;
 };
 
-function toPick(v: CaseView, inDraft: string | null = null): PickCase {
+/**
+ * asked: 주소(?cases=)에 이 건만 적어 왔다 — 진료 화면의 '확인했어요 — 이 건만 따로 청구서 준비하기'를 거친 중복 의심 건은 고를 수 있다 (6차 검증 ADV-02).
+ * 그래도 짝과 함께 고르면 본체(draftClaim)가 의심 건을 빼고 담는다
+ */
+function toPick(v: CaseView, inDraft: string | null = null, asked = false): PickCase {
+  const selectable = canSendNow(v) || (asked && suspectOf(v) && v.nextAction === "send" && !v.waitMate);
   // 담당자 확인으로 넘긴 영수증(held)도 함께 간다 — 보내기 화면(/claim/[id])·접수함과 같은 장수를 말하게 (R3-1, v3 5차 검토 D5-4)
   const uploaded = v.docs.filter((d) => (d.status === "ok" || d.held) && d.source !== "s24");
   return {
     id: v.id, hospitalName: v.hospitalName, date: v.date, endDate: v.endDate, kind: v.kind, route: v.route, paid: v.paid,
     low: v.estimate.low, high: v.estimate.high, exact: v.estimate.exact, daysLeft: v.daysLeft, urgent: v.urgent,
     // 바로 보낼 수 있는 건만 고를 수 있다 — 같은 날 짝 건을 기다리는 건(waitMate)은 혼자 담으면 0원이라 빼고 까닭을 보인다 (6차)
-    selectable: canSendNow(v),
-    why: canSendNow(v) ? null : whyNot(v),
+    selectable,
+    why: selectable ? null : whyNot(v),
     missing: [...new Set(v.missing.map((m) => m.label))],
     s24Docs: docNames(v.s24DocTypes),
     uploaded: uploaded.length,
@@ -68,11 +75,13 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
   const drafts = claims.filter((c) => c.waitingForOwner);
   // (6차 A12) 주소에 적힌(= 이 화면에서 골랐던) 진료가 이미 작성 중 청구서에 들어 있으면 다시 고를 수 있게 둔다 — '뒤로' 와서 하나를 빼고
   // '다음'을 누르면 본체(draftClaim)가 새로 만들지 않고 그 청구서를 고친다(409 없이). 보내는 중인 청구서의 건은 두지 않는다
-  const editable = new Map(drafts.filter((c) => !c.sending).map((c) => [c.id, c]));
+  // (FIX-2 · 재검증 REV-N2) 지금 보는 사람(ctx.me)이 만든 청구서만 — 다른 사람이 만든 청구서는 본체가 409 로 고치지 않으므로(ADV-04)
+  // 여기서 '준비해 둔 청구서에 있어요'로 다시 고르게 두면 2단계가 '고쳐요'라고 한 뒤 거절한다. 그 청구서는 아래 안내(DraftNotice)로 보인다
+  const editable = new Map(drafts.filter((c) => !c.sending && c.draftedBy === ctx.me.id).map((c) => [c.id, c]));
   const inDraft = ctx.canDraft
     ? all.filter((v) => !v.open && v.stage === "drafted" && v.claimId && editable.has(v.claimId) && want.includes(v.id) && v.nextAction === "send")
     : [];
-  const open = [...all.filter((v) => v.open).map((v) => toPick(v)), ...inDraft.map((v) => toPick(v, v.claimId))];
+  const open = [...all.filter((v) => v.open).map((v) => toPick(v, null, want.length === 1 && want[0] === v.id)), ...inDraft.map((v) => toPick(v, v.claimId))];
   // (6차 A12) 주소에 적힌 진료가 이미 보낸 청구에 있으면 — 보낸 뒤 '뒤로' 왔다 — 낡은 '보낼 수 있어요' 대신 '이미 보냈어요 — 진행 보기'
   const sentIds = [...new Set(all.filter((v) => want.includes(v.id) && v.stage === "claimed" && v.claimId).map((v) => v.claimId!))];
   const sent = sentIds.map((id) => claims.find((c) => c.id === id)).filter((c): c is NonNullable<typeof c> => !!c);
@@ -85,7 +94,7 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
         <FreshOnBack renderId={crypto.randomUUID()} />
         <h1>청구서 준비</h1>
         {sentNotice}
-        {drafts.length > 0 && <DraftNotice drafts={drafts} isOwner={isOwner} ownerName={subject.name} />}
+        {drafts.length > 0 && <DraftNotice drafts={drafts} isOwner={isOwner} ownerName={subject.name} meId={ctx.me.id} />}
         {summary?.linked ? (
           <Box kind="good" title="지금은 새로 청구할 진료가 없어요">
             <p>병원에 다녀오신 뒤 처음 화면에서 ‘찾기’를 다시 누르면 새 진료를 찾아 드려요.</p>
@@ -114,7 +123,7 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
     <>
       <FreshOnBack renderId={crypto.randomUUID()} />
       {sentNotice}
-      {waitingOthers.length > 0 && <DraftNotice drafts={waitingOthers} isOwner={isOwner} ownerName={subject.name} />}
+      {waitingOthers.length > 0 && <DraftNotice drafts={waitingOthers} isOwner={isOwner} ownerName={subject.name} meId={ctx.me.id} />}
       <ClaimBuilder
         cases={open}
         preselected={preselected}
@@ -125,10 +134,16 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
   );
 }
 
-function DraftNotice({ drafts, isOwner, ownerName }: { drafts: { id: string; cases: { hospitalName: string }[]; estLow: number; estHigh: number }[]; isOwner: boolean; ownerName: string }) {
+function DraftNotice({ drafts, isOwner, ownerName, meId }: {
+  drafts: { id: string; cases: { hospitalName: string }[]; estLow: number; estHigh: number; draftedBy: string; draftedByName: string }[];
+  isOwner: boolean; ownerName: string; meId: string;
+}) {
   const d = drafts[0];
+  // (FIX-2 · 재검증 REV-N2) 다른 사람이 준비한 청구서면 누가 준비했는지 말한다 — 그 진료는 이 화면에서 다시 고를 수 없고, 그 청구서를 열어 고치거나 보낸다
+  const byOther = d.draftedBy !== meId;
   return (
     <Box kind="warn" icon="📄" title={isOwner ? "보내기를 기다리는 청구서가 있어요" : `${ownerName} 님의 보내기를 기다리는 청구서가 있어요`}>
+      {byOther && <p>{d.draftedByName} 님이 준비한 청구서예요. 그 청구서에 담긴 진료는 여기서 다시 고를 수 없어요.</p>}
       <p>{d.cases.length}건 · {rangeText(d.estLow, d.estHigh)}{drafts.length > 1 ? ` 외 ${drafts.length - 1}개` : ""}</p>
       <p><Link className="f-link" href={`/claim/${d.id}`}>{isOwner ? "확인하고 보내기" : "준비한 내용 보기"}</Link></p>
     </Box>

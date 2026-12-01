@@ -167,6 +167,16 @@
 /* (6차 A03) 동의 칸은 큰 글씨에서 위아래 여백을 줄여 보내기 단추가 첫 화면 안에 들게 */
 .card.f-consent { padding-top: 10px; padding-bottom: 8px; }
 .f-confirm { padding-top: 10px; padding-bottom: 10px; }
+/* (6차 검증 P2·KNOWN-A03) 보내기 전 요약과 동의 칸은 고른 글씨 크기(1rem — 130% 면 20.8px) 그대로. 본문(1.125rem)보다 한 단계 작게 해
+   큰 글씨·폭 360px 에서도 요약 → 동의 칸 → 단추가 첫 화면 안에 든다. 동의 이름표는 한 줄, 전문은 단추 바로 아래(.f-consent-full) */
+.f-confirm, .f-consent .check { font-size: 1rem; }
+.f-confirm p { margin: 1px 0; }
+.f-consent .check { padding: 4px 0; min-height: 44px; }
+.f-consent-full { margin-top: 14px; }
+.f-consent-full ul { margin: 4px 0; }
+.f-consent-full li { margin: 4px 0; }
+/* 가족이 준비한 청구서: 단계 표시 대신 누가 준비했는지 한 줄 */
+.f-who { margin: 4px 0 0; font-size: 1rem; font-weight: 600; color: var(--brand); }
 /* 청구서 단계 제목은 큰 글씨에서도 한 줄 (단계 표시가 이미 어디인지 말한다) */
 h1.f-top { font-size: min(1.6rem, 25px); }
 

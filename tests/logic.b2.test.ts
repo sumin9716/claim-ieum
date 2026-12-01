@@ -145,7 +145,10 @@ describe("A10 원인 — 고친 식별 칸이 등록 기관과 맞지 않으면 
     const { choi, l1, docId } = await l1WithBlurredReceipt();
     const before = summaryFor("u_lee")!;
     const n = casesOf("u_lee").length;
-    const r = confirmDoc(choi, docId, { hospitalName: INJ, bizNo: "999-99-99999" });
+    // (6차 검증 ADV-01) 지시문 모양의 이름(INJ — 괄호·'계좌'·'안내하세요')은 이제 이름 칸에서 400 으로 막힌다(정규화 뒤 허용 글자·지시 낱말 검사).
+    // 전에는 받아서 L1 에 '확인 필요'로 남겼다. '등록부에 없는 값' 자체의 처리는 보통 글자의 이름(가상의원)으로 그대로 본다
+    expect(() => confirmDoc(choi, docId, { hospitalName: INJ, bizNo: "999-99-99999" })).toThrowError(expect.objectContaining({ status: 400 }));
+    const r = confirmDoc(choi, docId, { hospitalName: "가상의원", bizNo: "999-99-99999" });
     expect(r.createdCase).toBe(false);
     expect(r.doc).toMatchObject({ status: "review", caseId: l1.id });
     expect(r.doc.issues.join(" ")).toContain("등록된 병원과 맞지 않아요");
@@ -163,7 +166,8 @@ describe("A10 원인 — 고친 식별 칸이 등록 기관과 맞지 않으면 
 
   it("등록된 이름·번호로 고치면(또는 서류에서 읽은 그대로 되돌리면) 통과한다", async () => {
     const { lee, choi, l1, docId } = await l1WithBlurredReceipt();
-    confirmDoc(choi, docId, { hospitalName: INJ, bizNo: "999-99-99999" });
+    // (6차 검증 ADV-01) INJ 는 이름 칸에서 400 이라 보통 글자의 등록부에 없는 이름으로 먼저 고친다
+    confirmDoc(choi, docId, { hospitalName: "가상의원", bizNo: "999-99-99999" });
     const h = findHospitalByName("서구중앙병원")!;
     const fixed = confirmDoc(lee, docId, { hospitalName: "서구중앙병원", bizNo: h.bizNo });
     expect(fixed.doc).toMatchObject({ status: "ok", caseId: l1.id });
@@ -225,7 +229,7 @@ describe("A10 연결 — 이상 신호를 저장해 합계에 한 번만, 본인
     expect(anomalyNotices("u_kim")).toHaveLength(1);
   });
 
-  it("두 건을 따로 청구해도 보험사는 저절로 지급하지 않고 담당자가 확인한다(모의) — 같은 진료의 지급은 한 번뿐 (staffAssess)", async () => {
+  it("두 건을 따로 청구해도 의심 건의 청구는 저절로 지급하지 않고 담당자가 확인한다(모의) — 같은 진료의 지급은 한 번뿐 (staffAssess)", async () => {
     const { kim, o, x, good, receiptType } = await duplicate();
     await uploadDoc(kim, good.get(receiptType)!, "photo", { caseId: o.id });
     expect(caseView(kim, o.id).nextAction).toBe("send");
@@ -240,17 +244,21 @@ describe("A10 연결 — 이상 신호를 저장해 합계에 한 번만, 본인
       if (s.sent) receipts.push(s.receiptNo);
     }
     const t = later(70);
-    for (const no of receipts) {
-      const row = getClaim(no, t)!;
-      // 시간이 지나도 '지급 완료'가 아니다 — 담당자 확인(모의)
-      expect(row.status).not.toBe("paid");
-      expect(row.staffCheck).toBe("needed");
-      expect(row.review?.holds?.some((h) => h.reason === "anomaly")).toBe(true);
-    }
+    // (6차 검증 ADV-02) 담당자 확인은 의심 건(받을 돈에 세지 않는 쪽 — x)의 청구에 건다. 원래 건(o)을 짝보다 먼저 보내면 그 청구는 60초 규칙대로
+    // 지급된다 — 전에는 원래 건의 청구도 담당자 확인에 묶여, 원래 건과 함께 담긴 정상 건까지 지급이 멈췄다(ADV-02). 순서를 바꿔 의심 건을 먼저
+    // 보내면 원래 건의 청구도 담당자 확인으로 간다(tests/fixa.v6.test.ts). 같은 진료의 지급은 어느 쪽이든 한 번뿐이다
+    const first = getClaim(receipts[0], t)!;
+    expect(first.staffCheck).not.toBe("needed");
+    expect(first.status).toBe("paid");
+    const row = getClaim(receipts[1], t)!;
+    // 시간이 지나도 '지급 완료'가 아니다 — 담당자 확인(모의)
+    expect(row.status).not.toBe("paid");
+    expect(row.staffCheck).toBe("needed");
+    expect(row.review?.holds?.some((h) => h.reason === "anomaly")).toBe(true);
     const detail = claimDetail(receipts[1], t)!;
     expect(detail.checks.find((c) => c.id === "anomaly")).toMatchObject({ ok: false });
     expect(detail.checks.find((c) => c.id === "anomaly")!.note).toMatch(/같은|영수증/);
-    const paid = receipts.map((no) => confirmByStaff(no, t).paidAmount ?? 0);
+    const paid = [first.paidAmount ?? 0, confirmByStaff(receipts[1], t).paidAmount ?? 0];
     const v = visitOf("u_kim", "미소가득치과의원", "2026-08-24");
     expect(paid[0]).toBeGreaterThan(0);
     // 고친 이름의 건은 병원 기록을 찾지 못해 지급에서 빠진다 — 같은 진료가 두 번 지급되지 않는다

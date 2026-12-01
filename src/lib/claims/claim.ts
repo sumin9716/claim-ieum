@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { AppError, activeDelegation, audit, getUser, helpersOf, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
-import { notify } from "./notice";
+import { noticeName, notify } from "./notice";
 import { demoNow, today, tx } from "../db";
 import { josa, koDate, won } from "../format";
 import {
@@ -34,13 +34,15 @@ import {
 } from "./store";
 import { heartbeat, leaseEnd, processToken } from "./jobs";
 import { addPartners, caseName, duplicateProblem, s24Fallback, stageProblem } from "./mates";
-import { belowRoughOf, belowRoughText, premiumNotice, rangeIs, rangeText, type BelowRough, type PremiumView } from "./view";
+import { belowRoughOf, belowRoughText, mayNotPayFor, premiumNotice, rangeIs, rangeText, type BelowRough, type PremiumView } from "./view";
 
 // ───────────────────────── 보기 ─────────────────────────
 
 export interface ClaimCaseView {
   id: string;
   hospitalName: string;
+  /** (6차 검증 ADV-01) 등록된 기관 id — 없으면 hospitalName 은 사진에서 읽거나 사람이 고친 이름이다(알림에는 옮기지 않는다) */
+  hospitalId: string | null;
   date: string;
   endDate: string;
   kind: VisitKind;
@@ -74,10 +76,21 @@ export interface ClaimView extends Claim {
   /** 가족이 작성했는가 */
   draftedByOther: boolean;
   /**
+   * (6차 검증 ADV-04) 작성 중에 마지막으로 담긴 진료를 바꾼 사람(이 진료 빼기 · 뒤로 → 다시 고르기)과 그 이름. 바꾼 적이 없으면 null.
+   * 보내기 화면은 본인이 아닌 사람이 고쳤으면 '○○ 님이 고쳤어요'를 단추 위에 보인다
+   */
+  revisedBy: string | null;
+  revisedByName: string | null;
+  /**
    * (6차 A12) draftClaim 이 새 청구서를 만들지 않고, 고른 진료와 겹치는 같은 사람의 작성 중 청구서를 고쳐 돌려줬으면 true (그 응답에만 있다).
    * 화면은 '준비해 둔 청구서를 고쳤어요'라고 말하면 된다
    */
   revised?: boolean;
+  /**
+   * (6차 검증 ADV-02) draftClaim 이 고른 건 가운데 빼고 담은 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)과 그 까닭
+   * ('같은 진료로 보이는 1건은 빼고 담았어요 — 확인해 주세요'). 그 응답에만 있고, 뺀 것이 없으면 없다. 뺀 건은 '받을 돈' 목록에 그대로 남는다
+   */
+  excluded?: { caseId: string; why: string }[];
   sentByName: string | null;
   /** 예상 금액의 범위. estExact 면 estLow = estHigh = estAmount */
   estLow: number;
@@ -289,7 +302,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     const heldDoc = b.docs.find((d) => d.caseId === id && isLive(d) && isHeld(d));
     const hold = heldDoc ? amountHoldOf(heldDoc.parsed) : null;
     return [{
-      id, hospitalName: c.hospitalName, date: c.date, endDate: c.endDate, kind: c.kind, route: c.route,
+      id, hospitalName: c.hospitalName, hospitalId: c.hospitalId, date: c.date, endDate: c.endDate, kind: c.kind, route: c.route,
       // 견줄 결제 기록이 없는 건(L5-1)은 찾을 때의 낸 돈이 없다 — 어림에 쓴 서류에서 읽은 금액을 보인다
       paid: hold ? hold.found ?? hold.ocrReceipt ?? c.paid : c.paid, heldPaid: hold && !staffPaid ? hold.receipt : null, estimate,
       belowRough: staffPaid ? null : belowRoughOf(c, estimate, sentEst?.[id]),
@@ -328,6 +341,8 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     sending: sendingNow,
     draftedByName: nameOf(r.draftedBy)!,
     draftedByOther: r.draftedBy !== r.userId,
+    revisedBy: claimMeta(r.id).revisedBy ?? null,
+    revisedByName: nameOf(claimMeta(r.id).revisedBy ?? null),
     sentByName: nameOf(r.sentBy),
     estLow, estHigh, estExact,
     cases,
@@ -359,7 +374,11 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
 /** 작성 중인 청구서를 보낼 수 없는 까닭 (K1 — 담긴 건이 모두 '이 건만 보내면 0원'). 보낼 수 있으면 null */
 function sendBlockOf(b: Board, r: ClaimRow): string | null {
   const cases = r.caseIds.map((id) => b.cases.find((c) => c.id === id)).filter((c): c is CaseRow => !!c);
-  return zeroAloneProblem(b, cases, (id) => ({ high: r.caseEst[id]?.high ?? b.est.get(id)?.estimate.high ?? 0, held: b.est.get(id)?.reason === "held" }), "send");
+  // 중복 의심 건은 청구서에 0원으로 적지만(draftSnap) 담당자가 정한다 — 고친 금액(held)처럼 막지 않는다 (6차 검증 ADV-02)
+  return zeroAloneProblem(b, cases, (id) => ({
+    high: r.caseEst[id]?.high ?? b.est.get(id)?.estimate.high ?? 0,
+    held: b.est.get(id)?.reason === "held" || cases.some((c) => c.id === id && suspectIn(b, c)),
+  }), "send");
 }
 
 /** 고친 금액 때문에 담당자에게 넘기는 진료의 짧은 말 (R3-1) */
@@ -442,8 +461,9 @@ export function claimsOf(userId: string): ClaimView[] {
   return b.claims.map((r) => toView(b, r, now));
 }
 
+/** 알림 글의 '어디' — 병원 이름은 등록 기관의 것만, 아니면 '등록되지 않은 병원' (6차 검증 ADV-01) */
 const whereOf = (v: Pick<ClaimView, "cases">) =>
-  v.cases.length > 1 ? `${v.cases[0].hospitalName} 등 ${v.cases.length}건` : v.cases[0]?.hospitalName ?? "청구하신 진료";
+  v.cases.length > 1 ? `${noticeName(v.cases[0])} 등 ${v.cases.length}건` : v.cases[0] ? noticeName(v.cases[0]) : "청구하신 진료";
 
 /**
  * 한 사람의 보낸 청구에서 때가 된 일을 한다 (6차 A04 — settleDueClaims 와 화면 조회가 함께 쓰는 한 곳):
@@ -541,6 +561,27 @@ export class MissingDocsError extends AppError {
 }
 
 const KIND_LABEL: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
+
+/** (6차 검증 ADV-02) 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심)인가 — 끝난 건은 아니다 (view.isSuspect 와 같은 판단) */
+function suspectIn(b: Board, c: Pick<CaseRow, "id" | "stage" | "skipReason">): boolean {
+  const a = b.anomalies.get(c.id);
+  return !!a && !a.inTotal && !isDead(c);
+}
+
+/**
+ * 청구서에 적는 건의 예상액 (draftClaim·removeFromDraft 가 함께 쓴다). 이 청구서에 담는 건만으로 계산한 금액(e)에서
+ *   (6차 검증 P6) '받지 못할 수도 있어요' 건은 건 보기와 같이 작은 쪽(low·amount)을 0원으로 — 어림일 때만 (view.mayNotPayFor)
+ *   (6차 검증 ADV-02) 중복 의심 건은 0원으로 센다 — 받을 돈 합계에 세지 않는 건이라 청구서에서도 같은 진료를 두 번 세지 않는다.
+ *     보내면 보험사 담당자가 원본으로 확인해 정한다(모의) — 0원이라고 청구서를 막지는 않는다(sendBlockOf · zeroAloneProblem 의 held 와 같게)
+ */
+function draftSnap(b: Board, c: CaseRow, e: Pick<Estimate, "amount" | "low" | "high" | "exact">): CaseEstSnap {
+  if (suspectIn(b, c)) return { amount: 0, low: 0, high: 0, exact: false };
+  if (!e.exact && mayNotPayFor(b, c)) return { amount: 0, low: 0, high: e.high, exact: false };
+  return { amount: e.amount, low: e.low, high: e.high, exact: e.exact };
+}
+
+/** (6차 검증 ADV-02) 다른 건과 함께 골라 빼고 담은 중복 의심 건의 까닭 */
+const EXCLUDED_TEXT = (n: number) => `같은 진료로 보이는 ${n}건은 빼고 담았어요 — 확인해 주세요. 그 건은 '받을 돈' 목록에 그대로 있어요.`;
 /**
  * 청구서에 담는(담긴) 건이 모두 '이 건들만 보내면 0원'인가 (v3 5차 K1). 그렇다면 그 까닭을 말하는 글, 아니면 null.
  * 서류로 0원이 확정된 건은 청구 대상에서 빠진다(단계 skipped) — 짝 건 없이 보내 0원이 되는 건도 같은 규칙으로 청구서를 만들지 않고,
@@ -579,7 +620,7 @@ const SPLIT_DRAFTS_TEXT = "고른 진료가 작성 중인 청구서 여러 개�
  *   append   고른 건은 아무 청구서에도 없고, 고른 건만으로는 받을 돈이 없는데(이 건만 보내면 0원) 공제를 함께 나누는 같은 날 짝이 그 청구서에 있다 → 더한다
  * 겹치지 않으면 null. 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 + conflictClaimId 를 던진다
  */
-function draftOverlapOf(b: Board, ids: readonly string[]): { claim: ClaimRow; mode: "replace" | "append" } | null {
+function draftOverlapOf(ctx: Ctx, b: Board, ids: readonly string[]): { claim: ClaimRow; mode: "replace" | "append" } | null {
   const byId = new Map(b.cases.map((c) => [c.id, c]));
   const unsent = new Map(b.claims.filter((r) => r.state !== "sent").map((r) => [r.id, r]));
   const conflict = (r: ClaimRow, text: string) => new AppError(text, 409, { conflictClaimId: r.id });
@@ -589,6 +630,7 @@ function draftOverlapOf(b: Board, ids: readonly string[]): { claim: ClaimRow; mo
   if (direct.length === 1) {
     const r = unsent.get(direct[0])!;
     if (r.state === "sending") throw conflict(r, SENDING_TEXT);
+    if (r.draftedBy !== ctx.me.id) throw conflict(r, otherDraftText(r));
     return { claim: r, mode: "replace" };
   }
   // 고른 건만으로 받을 돈이 있거나 다른 까닭으로 담을 수 없으면 겹침이 아니다 (아래의 보통 검사가 까닭을 말한다)
@@ -605,8 +647,17 @@ function draftOverlapOf(b: Board, ids: readonly string[]): { claim: ClaimRow; mo
   if (mateClaims.length !== 1) return null;
   const r = unsent.get(mateClaims[0])!;
   if (r.state === "sending") throw conflict(r, SENDING_TEXT);
+  if (r.draftedBy !== ctx.me.id) throw conflict(r, otherDraftText(r));
   return { claim: r, mode: "append" };
 }
+
+/**
+ * (6차 검증 ADV-04) 다른 사람이 만든 작성 중 청구서와 겹칠 때의 409 글. 고르기 화면의 '뒤로 → 다음'으로는 만든 사람만 그 청구서를 고친다 —
+ * 전에는 가족이 본인이 만든(그리고 본인이 내용을 보고 동의한) 청구서를 조용히 바꿨고, 본인은 본 것과 다른 청구를 보냈다(toctou).
+ * 바꾸려면 그 청구서를 열어 '이 진료 빼기'(고친 사람이 남고 상대에게 알림)나 지우기를 한다
+ */
+const otherDraftText = (r: Pick<ClaimRow, "draftedBy">) =>
+  `${nameOf(r.draftedBy) ?? "다른 분"} 님이 준비해 둔 청구서에 담긴 진료예요. 그 청구서를 열어 고치거나 지운 뒤 다시 골라 주세요.`;
 
 /** 작성 중인 청구서의 건을 청구서를 만들기 전 단계로 돌린다 (청구서 행은 그대로 — draftClaim 이 같은 번호로 고쳐 쓴다). 트랜잭션 안에서 부른다 */
 function releaseDraft(subject: User, claimId: string): void {
@@ -635,6 +686,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   // 멈춘 보내기를 먼저 되살핀다 — 겹치는 청구서가 '보내는 중'인지 바르게 보려고
   recoverStaleSending(subject.id);
   let revised: ClaimRow | null = null;
+  let excluded: { caseId: string; why: string }[] = [];
 
   const claimId = tx(() => {
     refreshStages(subject);
@@ -645,7 +697,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     // 고른 건이 그 청구서에 있으면 고른 대로 바꾸고(뒤로 → 해제 → 다음: 뺀 건은 받을 돈으로 돌아간다), 고른 건만으로는 받을 돈이 없고 같은 날 짝이
     // 그 청구서에 있으면 그 청구서에 더한다. 그 청구서의 건을 잠시 풀어 아래의 같은 검사를 다시 하고, 걸리면 트랜잭션째 되돌려 청구서는 그대로 남는다.
     // 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 와 conflictClaimId — 화면이 '그 청구서 열기'를 보인다
-    const overlap = draftOverlapOf(b, ids);
+    const overlap = draftOverlapOf(ctx, b, ids);
     if (overlap) {
       revised = overlap.claim;
       releaseDraft(subject, overlap.claim.id);
@@ -653,6 +705,13 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
       b = loadBoard(subject);
     }
     const byId = new Map(b.cases.map((c) => [c.id, c]));
+    // (6차 검증 ADV-02) 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)을 다른 건과 함께 골랐으면 빼고 담는다 — 짝과 한 청구서에
+    // 담겨 같은 진료가 두 번 세지고, 청구 전체(정상 건 포함)가 담당자 확인에 묶였다. 의심 건만 따로 고르면 그대로 만든다(그 청구서만 담당자 확인)
+    const odd = ids.filter((id) => byId.has(id) && suspectIn(b, byId.get(id)!));
+    if (odd.length && odd.length < ids.length) {
+      excluded = odd.map((caseId) => ({ caseId, why: EXCLUDED_TEXT(odd.length) }));
+      ids = ids.filter((id) => !odd.includes(id));
+    }
     const picked = ids.map((id) => byId.get(id)!);
     const pickedIds = new Set(picked.map((c) => c.id));
     for (const c of picked) {
@@ -699,10 +758,8 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     const id = `cl_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
     const scoped = estimateIfClaimed(b, pickedIds, id);
     const caseEst: Record<string, CaseEstSnap> = {};
-    for (const c of picked) {
-      const e = scoped.get(c.id)!.estimate;
-      caseEst[c.id] = { amount: e.amount, low: e.low, high: e.high, exact: e.exact };
-    }
+    // 받지 못할 수도 있는 건은 작은 쪽 0원, 중복 의심 건은 0원 (draftSnap — 6차 검증 P6 · ADV-02)
+    for (const c of picked) caseEst[c.id] = draftSnap(b, c, scoped.get(c.id)!.estimate);
     const snaps = Object.values(caseEst);
     const estHigh = snaps.reduce((s, e) => s + e.high, 0);
     if (estHigh > ONLINE_CLAIM_LIMIT) throw new AppError("1,000만원이 넘는 청구는 우체국 창구에서 접수해야 해요. 진료를 나누어 청구하거나 창구를 찾아 주세요.", 409);
@@ -721,13 +778,13 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
         estAmount: snaps.reduce((t, e) => t + e.amount, 0), estLow: snaps.reduce((t, e) => t + e.low, 0), estHigh,
         estExact: snaps.every((e) => e.exact), caseEst, lastError: null, lastErrorAt: null,
       });
-      patchClaimMeta(r.id, { partnersAdded: added.size ? Object.fromEntries(added) : undefined });
+      patchClaimMeta(r.id, { partnersAdded: added.size ? Object.fromEntries(added) : undefined, revisedBy: ctx.me.id });
       for (const c of picked) {
         const fb = fallback.get(c.id);
         updateCase(c.id, { stage: "drafted", skipReason: null, claimId: r.id, ...(fb?.paperReady ? { route: "paper" as const, blocked: fb.block } : {}) });
       }
       const rerouted = picked.filter((c) => fallback.get(c.id)?.paperReady).map((c) => c.id);
-      audit(ctx.me.id, subject.id, "claim.revise", `${r.id} cases=${ids.join(",")} was=${r.caseIds.join(",")}${rerouted.length ? ` paper=${rerouted.join(",")}` : ""}${added.size ? ` partners=${[...added.keys()].join(",")}` : ""}`);
+      audit(ctx.me.id, subject.id, "claim.revise", `${r.id} cases=${ids.join(",")} was=${r.caseIds.join(",")}${rerouted.length ? ` paper=${rerouted.join(",")}` : ""}${added.size ? ` partners=${[...added.keys()].join(",")}` : ""}${excluded.length ? ` excluded=${excluded.map((x) => x.caseId).join(",")}` : ""}`);
       return r.id;
     }
 
@@ -742,7 +799,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
       updateCase(c.id, { stage: "drafted", skipReason: null, claimId: id, ...(fb?.paperReady ? { route: "paper" as const, blocked: fb.block } : {}) });
     }
     const rerouted = picked.filter((c) => fallback.get(c.id)?.paperReady).map((c) => c.id);
-    audit(ctx.me.id, subject.id, "claim.draft", `${id} cases=${ids.join(",")}${rerouted.length ? ` paper=${rerouted.join(",")}` : ""}${added.size ? ` partners=${[...added.keys()].join(",")}` : ""}`);
+    audit(ctx.me.id, subject.id, "claim.draft", `${id} cases=${ids.join(",")}${rerouted.length ? ` paper=${rerouted.join(",")}` : ""}${added.size ? ` partners=${[...added.keys()].join(",")}` : ""}${excluded.length ? ` excluded=${excluded.map((x) => x.caseId).join(",")}` : ""}`);
     return id;
   });
 
@@ -757,7 +814,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
         other === subject.id ? "/claims" : "/family",
       );
     }
-    return { ...view, revised: true };
+    return { ...view, revised: true, ...(excluded.length ? { excluded } : {}) };
   }
   if (ctx.me.id !== subject.id) {
     notify(
@@ -767,7 +824,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
       "/claims",
     );
   }
-  return view;
+  return excluded.length ? { ...view, excluded } : view;
 }
 
 /**
@@ -856,9 +913,10 @@ export function removeFromDraft(ctx: Ctx, claimId: string, caseIds: string[]): C
     const scoped = estimateIfClaimed({ ...b, cases: b.cases.map((c) => (out.has(c.id) ? { ...c, claimId: null, stage: "found" as const } : c)) }, together, r.id);
     // 남은 건이 '이 건만 보내면 0원'이 되어도 빼기는 된다(뺄 때 이미 경고를 보고 눌렀다) — 그런 청구서는 보내기에서 막고(sendBlock) 까닭을 말한다
     const caseEst: Record<string, CaseEstSnap> = {};
+    // 받지 못할 수도 있는 건·중복 의심 건은 draftClaim 과 같이 (draftSnap — 6차 검증 P6 · ADV-02)
     for (const c of keep) {
       const e = scoped.get(c.id)?.estimate;
-      if (e) caseEst[c.id] = { amount: e.amount, low: e.low, high: e.high, exact: e.exact };
+      if (e) caseEst[c.id] = draftSnap(b, c, e);
     }
     const snaps = Object.values(caseEst);
     // 작성 중일 때만 고친다 — 보내는 중이면 보내기가 읽은 건 목록과 어긋나지 않게 막는다 (v3 2차 검토 R2-1)
@@ -879,6 +937,8 @@ export function removeFromDraft(ctx: Ctx, claimId: string, caseIds: string[]): C
     if (meta && [...out].some((id) => id in meta)) {
       patchClaimMeta(r.id, { partnersAdded: Object.fromEntries(Object.entries(meta).filter(([id, caller]) => !out.has(id) && !out.has(caller))) });
     }
+    // (6차 검증 ADV-04) 고친 사람을 남긴다 — 보내기 화면이 '○○ 님이 고쳤어요'를, 보내기는 화면이 본 판과 다르면 409 를 낸다
+    patchClaimMeta(r.id, { revisedBy: ctx.me.id });
     audit(ctx.me.id, subject.id, "claim.remove", `${r.id} removed=${[...out].join(",")}`);
   });
   const view = viewOf(subject, r.id);
@@ -943,7 +1003,7 @@ function easyFailure(first: { hospitalName: string; date: string; reason: Transm
  * 그래서 같은 청구서를 보내는 중이면 409 로 막는다(프로세스 안의 잠금).
  *   409 기한이 지난 진료가 담김 (청구서를 지워야 한다) · 409 청구서의 진료가 바뀜 · 403 본인이 아님
  */
-export async function sendClaim(ctx: Ctx, claimId: string): Promise<SendResult> {
+export async function sendClaim(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<SendResult> {
   const subject = ctx.subject;
   recoverStaleSending(subject.id);
   const r = getClaimRow(String(claimId ?? ""), subject.id);
@@ -959,7 +1019,7 @@ export async function sendClaim(ctx: Ctx, claimId: string): Promise<SendResult> 
     throw new AppError(SENDING_TEXT, 409);
   }
   try {
-    return await sendLocked(ctx, r.id);
+    return await sendLocked(ctx, r.id, seen);
   } finally {
     // 접수까지 가지 못했으면(실패·예외) 작성 중으로 되돌린다. 접수됐으면(sent) 이 조건부 UPDATE 는 아무것도 바꾸지 않는다
     claimTransition(r.id, "sending", "draft");
@@ -968,6 +1028,16 @@ export async function sendClaim(ctx: Ctx, claimId: string): Promise<SendResult> 
 }
 
 const SENDING_TEXT = "이 청구서를 보내고 있어요. 끝나면 다시 해 주세요. 진행은 '청구 내역'에서 볼 수 있어요.";
+
+/**
+ * (6차 검증 ADV-04) 보내기 화면이 본 청구서의 판 — 담긴 진료 건 id. 보내기 요청(POST /api/claims/{id}/send 본문 { caseIds })에 싣는다.
+ * 지금 청구서와 다르면 409 { error: '청구서 내용이 바뀌었어요 — 다시 확인해 주세요. …', changed: true, caseIds } — 화면은 새로 읽어 다시 보인다
+ */
+export interface SeenDraft {
+  caseIds?: readonly string[];
+}
+export const CHANGED_TEXT = "청구서 내용이 바뀌었어요 — 다시 확인해 주세요.";
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
 
 /** 작성 중인 청구서만 고치거나 지울 수 있다 — 보내는 중이면 기다리라고, 보냈으면 이미 보냈다고 (409) */
 function draftOnly(r: Pick<ClaimRow, "state">, verb: "지울" | "고칠"): void {
@@ -1047,11 +1117,20 @@ function recoverStaleSending(userId: string): void {
   }
 }
 
-async function sendLocked(ctx: Ctx, claimId: string): Promise<SendResult> {
+async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<SendResult> {
   const subject = ctx.subject;
   // 잠금을 잡은 뒤에 청구서와 건 목록을 DB 에서 다시 읽는다 — 누르기 전에 읽어 둔 목록을 쓰면 그사이 뺀 건까지 접수된다
   const r = getClaimRow(claimId, subject.id);
   if (!r || r.state !== "sending") throw new AppError("그 청구서를 찾지 못했어요.", 404);
+  // (6차 검증 ADV-04) 화면이 본 판(담긴 진료)과 지금 청구서가 다르면 보내지 않는다 — 그사이 다른 사람이 고쳤다. 잠금(sending)을 잡은 뒤라
+  // 이 비교와 접수 사이에는 아무도 고칠 수 없다(빼기·고치기는 작성 중일 때만 된다). 이 함수를 빠져나가면 청구서는 작성 중으로 돌아간다
+  if (seen?.caseIds && !sameIds(seen.caseIds, r.caseIds)) {
+    const by = claimMeta(r.id).revisedBy;
+    throw new AppError(
+      `${CHANGED_TEXT}${by && by !== ctx.me.id ? ` ${nameOf(by)} 님이 고쳤어요.` : ""} 지금 담긴 진료 ${r.caseIds.length}건을 확인하고 다시 보내 주세요.`,
+      409, { changed: true, caseIds: r.caseIds },
+    );
+  }
   const board = loadBoard(subject);
   const cases = r.caseIds.map((id) => board.cases.find((c) => c.id === id)).filter((c): c is CaseRow => !!c);
   if (cases.length !== r.caseIds.length || cases.some((c) => c.stage !== "drafted" || c.claimId !== r.id)) {
@@ -1497,11 +1576,17 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
         }
       }
       // (6차 A10) 이상 신호가 붙은 건: 보험사가 저절로 지급하지 않고 담당자가 원본으로 확인한다(모의 — 자동 거절 없음)
+      // (6차 검증 ADV-02) 담당자 확인은 중복 의심 건(받을 돈에 세지 않는 쪽)과 짝 없는 신호(고친 병원 정보·등록되지 않은 기관의 큰 금액)에 건다.
+      // 같은 진료로 보이는 짝의 원래 건(합계에 세는 쪽)은 짝이 이미 청구됐을 때만 건다 — 전에는 원래 건이 든 청구 전체(정상 건 포함)가 담당자 확인에
+      // 묶였다. 의심 건이 나중에 청구되면 그 청구가 담당자 확인으로 가고, 담당자는 다른 접수 건에 같은 진료가 있으면 지급에서 뺀다(insurer staffAssess)
       const odd = b.anomalies.get(c.id);
       if (odd) {
         const text = `${head}: ${odd.why}`;
         flags.push(text);
-        holds.push({ reason: "anomaly", kind: odd.kind, hospitalName: c.hospitalName, date: c.date, text });
+        const mate = odd.mateId ? b.cases.find((m) => m.id === odd.mateId) : undefined;
+        if (!odd.inTotal || !odd.mateId || mate?.stage === "claimed") {
+          holds.push({ reason: "anomaly", kind: odd.kind, hospitalName: c.hospitalName, date: c.date, text });
+        }
       }
       // 같은 날 공제를 함께 나누는 짝 건을 이 청구에 넣지 않았다 — 이 건에서 공제를 따로 뺐다 (R3-3)
       const apart = apartPartners(b, c, together, true);

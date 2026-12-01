@@ -7,6 +7,7 @@
  *   ci_notices 한 번만 보내는 알림의 기록 (6차 A04·A14r)
  *   ci_unreachable  찾기에서 진료내역을 조회하지 못한 병원 · ci_claim_meta 청구서 덧정보 (6차에 요청 중 DDL 에서 옮김)
  *   ci_anomalies 건마다의 이상 신호 (6차 A10 — 같은 진료 두 번·고친 병원 정보·등록되지 않은 기관의 큰 금액)
+ *   ci_elsewhere 동의를 거둘 때 남긴 '이미 다른 곳에서 청구했어요' 표시의 원본 진료 열쇠 (6차 검증 ADV-09)
  *
  * 다른 시스템(병원·실손24·마이데이터·우체국보험)의 테이블은 읽지 않는다. 필요한 것은 그 모듈의 함수로 받는다.
  */
@@ -126,11 +127,17 @@ CREATE TABLE ci_anomalies (
   caseId TEXT PRIMARY KEY, userId TEXT NOT NULL, kind TEXT NOT NULL, why TEXT NOT NULL, mateId TEXT, inTotal INTEGER NOT NULL DEFAULT 1, at TEXT NOT NULL
 );
 CREATE INDEX ci_anomalies_by_user ON ci_anomalies (userId);
+
+-- (6차 검증 ADV-09) 동의를 거둘 때 남기는 '이미 다른 곳에서 청구했어요' 표시 — 사용자가 밝힌 청구 사실이라, 찾아 둔 진료를 지워도
+-- 원본 진료 열쇠(병원 진료 기록 visitId · 카드 결제 cardPaymentId)와 표시만 남긴다(금액·병원 이름·서류는 남기지 않는다).
+-- 다시 찾을 때 같은 열쇠의 진료를 claimed_elsewhere 로 두고 그 줄을 지운다(되돌리기는 건 화면에서). 시연 초기화가 비운다
+CREATE TABLE ci_elsewhere (userId TEXT NOT NULL, visitId TEXT, cardPaymentId TEXT, at TEXT NOT NULL);
+CREATE INDEX ci_elsewhere_by_user ON ci_elsewhere (userId);
 `;
 
 export const CLAIMS_MODULE: DbModule = {
   name: "claims",
-  tables: ["ci_cases", "ci_docs", "ci_claims", "ci_notices", "ci_unreachable", "ci_claim_meta", "ci_anomalies"],
+  tables: ["ci_cases", "ci_docs", "ci_claims", "ci_notices", "ci_unreachable", "ci_claim_meta", "ci_anomalies", "ci_elsewhere"],
   schema: SCHEMA,
   // 시드는 없다 — 처음엔 비어 있고, 가입자가 '찾기'를 눌러야 채워진다. 시연 초기화(resetDemo)는 tables 를 모두 비운다
 };

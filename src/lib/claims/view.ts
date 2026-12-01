@@ -149,7 +149,21 @@ export interface CaseView extends GapCase {
    * 숨기지 않고 청구도 막지 않는다 — 청구되면 보험사 담당자가 원본으로 확인한다(모의, 자동 거절 없음)
    */
   anomaly: { kind: AnomalyKind; why: string; mateId: string | null; inTotal: boolean } | null;
+  /**
+   * (6차 검증 ADV-01) 병원 이름을 사람이 고쳤고 등록된 기관으로 정해지지 않았다 — 화면은 이름을 글자 그대로(링크로 만들지 않고)
+   * '(직접 고친 이름 — 확인 전)'과 함께 보인다. 알림에는 이 이름을 옮기지 않는다('등록되지 않은 병원' — notice.noticeName)
+   */
+  nameEdited: boolean;
 }
+
+/**
+ * (6차 검증 ADV-02·03) 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심 — anomaly.inTotal false)인가.
+ * 이런 건은 '바로 보낼 수 있어요'(Summary.sendable·고르기·모두 고르기)·기한 임박(urgent·nearestDeadline)·기한 알림에서 빠지고 목록 맨 아래에 선다.
+ * 숨기지는 않는다 — '확인해 주세요'를 거쳐 따로 청구할 수 있다(그러면 그 청구서만 보험사 담당자가 확인 — 모의)
+ */
+export const isSuspect = (v: { anomaly: { inTotal: boolean } | null }): boolean => !!v.anomaly && !v.anomaly.inTotal;
+/** 중복 의심 건의 목록 까닭 (CaseView.priority.why) */
+export const SUSPECT_WHY = "같은 진료로 보이는 건이 하나 더 있어 받을 돈으로 세지 않았어요. 먼저 확인해 주세요.";
 
 /** 창구에서 달라고 할 서류 한 장 (6차 A02·A06) */
 export interface CounterDoc {
@@ -499,11 +513,9 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     extraDocs: needsExtraDoc(needs.required), paidDoc: needsPaperDoc(needs.required),
     age: b.age, hasFamily: b.hasFamily, everClaimed: b.everClaimed,
   });
-  // (6차 A02) '받지 못할 수도 있어요' — 청구 대상이고 아직 낸 돈만 아는 건에만 (고친 금액·담당자 지급 건은 아니다)
-  const mnp = open && !e.estimate.exact && !hold && !staffPaid ? mayNotPayOf({
-    dept: c.dept, hospitalDepts: c.hospitalId ? deptsOf(c.hospitalId) : [], kind: c.kind, paid: c.foundPaid ?? c.paid,
-    zeroPast: zeroPastOf(b, c), needsHospitalDocs: needs.missing.length > 0,
-  }) : null;
+  // (6차 A02) '받지 못할 수도 있어요' — 청구 대상이고 아직 낸 돈만 아는 건에만 (고친 금액·담당자 지급 건은 아니다).
+  // 판단은 mayNotPayFor 한 곳 — 청구서의 예상액(claim.ts draftClaim·removeFromDraft)도 같은 판단으로 작은 쪽을 0원으로 둔다 (6차 검증 P6)
+  const mnp = open ? mayNotPayFor(b, c) : null;
   // 서류를 하나도 올리지 않은 동안은 '먼저 병원에 물어보세요' — 떼야 할 서류를 요구하지(missing) 않고 창구 목록(counterDocs)으로만 알린다.
   // 서류를 하나라도 올렸으면 진료였다고 보고 평소처럼 모자란 서류를 말한다. 청구서를 만들 때의 요건(draftClaim)은 그대로다
   const deferDocs = !!mnp && !b.docs.some((d) => d.caseId === c.id && d.status !== "rejected");
@@ -519,6 +531,8 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     // ready 단계는 explainOf 가 이 말로 시작한다 (R4-6). 청구서에 담긴 건 등은 그 단계의 말 뒤에 붙인다
     + (hold && c.stage !== "ready" ? ` ${heldText(c, hold, e.estimate)}` : ""));
 
+  const anomaly = anomalyView(b, c);
+  const suspect = isSuspect({ anomaly });
   const { cardPaymentId: _card, s24DocTypes, rxNo: _rx, receiptNo: _receipt, ...rest } = c;
   return {
     ...rest,
@@ -527,7 +541,8 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     estimate,
     zeroReason: nothing ?? e.zeroReason,
     // 청구서에 담겼어도 본인이 보내기 전까지는 기한이 흐른다 — 가족이 준비해 두고 보내지 않은 청구서도 임박을 알린다 (v3 검토 flow-5)
-    deadline, daysLeft: left, urgent: live && isUrgent(deadline, b.today),
+    // 중복 의심 건(받을 돈에 세지 않는 쪽)은 기한 임박으로 세지 않는다 — 원래 건이 기한을 알린다 (6차 검증 ADV-03)
+    deadline, daysLeft: left, urgent: live && isUrgent(deadline, b.today) && !suspect,
     risk,
     required: needs.required, missing, docNotes: feeNote ? [...needs.notes, feeNote] : needs.notes,
     s24DocTypes: c.route === "s24" ? s24DocTypes ?? [] : [],
@@ -557,13 +572,39 @@ export function buildCaseView(b: Board, c: CaseRow): CaseView {
     mayNotPay: mnp,
     waitMate: waitMate ? fixJosa(waitMate.text) : null,
     // (6차 A08) 목록 순서 — 화면에 보이는 값(어림·모자란 서류·신호)으로 센다. eval:gaps 와 AI 시험이 CaseView 로 다시 세는 값과 같다
-    priority: open
-      ? priorityOf(priorityInputOf({ daysLeft: left, estimate, route: c.route, missing, hospital: hospitalView, mayNotPay: mnp }))
-      : { score: 0, why: "" },
+    // 중복 의심 건은 점수 0 과 '먼저 확인해 주세요' — 목록에서는 청구 대상 건 맨 아래(order)에 선다 (6차 검증 ADV-03)
+    priority: open && suspect ? { score: 0, why: SUSPECT_WHY }
+      : open ? priorityOf(priorityInputOf({ daysLeft: left, estimate, route: c.route, missing, hospital: hospitalView, mayNotPay: mnp }))
+        : { score: 0, why: "" },
     batchKey: open ? batchKeyOf({ hospitalKey: c.hospitalId ?? c.hospitalName, estHigh: estimate.high, daysLeft: left }) : null,
     counterDocs,
-    anomaly: anomalyView(b, c),
+    anomaly,
+    nameEdited: nameEditedOf(b, c),
   };
+}
+
+/** (6차 검증 ADV-01) 등록되지 않은 기관의 건인데, 그 건에 붙은 서류의 병원 이름을 사람이 고쳤다 (판독 칸의 origin 'user') */
+function nameEditedOf(b: Board, c: CaseRow): boolean {
+  if (c.hospitalId) return false;
+  return b.docs.some((d) => d.caseId === c.id && d.status !== "rejected" && d.parsed?.fields?.hospitalName?.origin === "user");
+}
+
+/**
+ * (6차 A02 · 검증 P6) '받지 못할 수도 있어요' 신호 — 건 보기와 청구서의 예상액(claim.ts draftClaim·removeFromDraft)이 같은 판단을 쓰게 꺼냈다.
+ * 청구할 수 있는 건(찾음·확인 필요·준비됨)이나 청구서에 담긴(보내기 전) 건 가운데, 아직 낸 돈만 아는(어림) 건에만 붙는다.
+ * 고친 금액으로 담당자 확인에 넘긴 건과 담당자가 정해 지급한 건은 아니다. 신호가 있으면 어림의 작은 쪽을 0원으로 둔다(모의 규칙)
+ */
+export function mayNotPayFor(b: Board, c: CaseRow): MayNotPay | null {
+  if (!isClaimable(c) && c.stage !== "drafted") return null;
+  const e = b.est.get(c.id);
+  if (!e || e.estimate.exact || staffPaidOf(b, c)) return null;
+  if (b.docs.some((d) => d.caseId === c.id && isLive(d) && isHeld(d))) return null;
+  const fb = s24Fallback(c, b.cases, b.docs);
+  const needs = fb && (fb.permanent || fb.paperReady) ? fb.paperNeeds : docNeeds(c, b.cases, b.docs);
+  return mayNotPayOf({
+    dept: c.dept, hospitalDepts: c.hospitalId ? deptsOf(c.hospitalId) : [], kind: c.kind, paid: c.foundPaid ?? c.paid,
+    zeroPast: zeroPastOf(b, c), needsHospitalDocs: needs.missing.length > 0,
+  });
 }
 
 /** (6차 A10) 저장된 이상 신호. 끝난 건(이미 청구한 이력·기한 지남 등으로 건너뜀)에는 보이지 않는다 */
@@ -617,7 +658,8 @@ function counterDocsOf(c: CaseRow, missing: readonly DocRequirement[], fb: S24Fa
  * 그다음 청구서에 담긴 건, 보낸 건, 건너뛴 건(최근 진료부터). 5차까지는 위험도(rules/risk.ts) 높은 순이었다 — 작고 서류가 번거로운 건이 위로 왔다
  */
 function order(a: CaseView, b: CaseView): number {
-  const rank = (v: CaseView) => (v.open ? 0 : v.stage === "drafted" ? 1 : v.stage === "claimed" ? 2 : 3);
+  // 중복 의심 건(받을 돈에 세지 않는 쪽)은 청구 대상 건 가운데 맨 아래 — '지금 할 일'·TOP 3 에 들지 않는다 (6차 검증 ADV-03)
+  const rank = (v: CaseView) => (v.open ? (isSuspect(v) ? 0.5 : 0) : v.stage === "drafted" ? 1 : v.stage === "claimed" ? 2 : 3);
   const ra = rank(a), rb = rank(b);
   if (ra !== rb) return ra - rb;
   if (ra === 0) return byPriority(a, b);
@@ -674,7 +716,8 @@ export interface Summary {
   urgentDrafted: number;
   /**
    * 바로 청구서를 만들 수 있는 건 / 서류가 더 필요한 건 / 읽은 값을 확인해야 하는 건.
-   * (6차) sendable 은 waitMate(혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없는 건)를 뺀다 — 그런 건은 waitMate 로 센다
+   * (6차) sendable 은 waitMate(혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없는 건)를 뺀다 — 그런 건은 waitMate 로 센다.
+   * (6차 검증 ADV-02) 중복 의심 건(isSuspect — 받을 돈에 세지 않는 쪽)도 뺀다
    */
   sendable: number;
   needDocs: number;
@@ -741,9 +784,11 @@ export function summaryOfBoard(b: Board, views: readonly CaseView[] = viewsOf(b)
     waitingPartner: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "group_partner").length,
     held: open.filter((v) => !v.estimate.exact && v.estimate.roughReason === "held").length,
     urgent: urgent.length,
-    nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0).map((v) => v.deadline).sort()[0] ?? null,
+    // 중복 의심 건은 가장 가까운 기한에서 뺀다 (6차 검증 ADV-03 — urgent 는 CaseView.urgent 가 이미 뺐다)
+    nearestDeadline: [...open, ...waiting].filter((v) => v.daysLeft >= 0 && !isSuspect(v)).map((v) => v.deadline).sort()[0] ?? null,
     urgentDrafted: urgent.filter((v) => v.stage === "drafted").length,
-    sendable: open.filter((v) => v.nextAction === "send" && !v.waitMate).length,
+    // 중복 의심 건은 '바로 보낼 수 있어요'에서 뺀다 — '확인해 주세요'를 거쳐 따로 청구한다 (6차 검증 ADV-02)
+    sendable: open.filter((v) => v.nextAction === "send" && !v.waitMate && !isSuspect(v)).length,
     needDocs: open.filter((v) => v.nextAction === "need_docs").length,
     review: open.filter((v) => v.nextAction === "review").length,
     waitMate: open.filter((v) => v.waitMate).length,

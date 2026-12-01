@@ -169,10 +169,11 @@ export function Finder({ mode, name, third, blocked }: {
     );
   }
 
+  // (6차 검증 P2·KNOWN-A03) 세 동의 칸(짧은 이름 + 가상 기관) → '놓친 보험금 찾기' → 자세한 설명(무엇을·왜 보나요) 순서.
+  // 큰 글씨(130%)·폭 360px 에서도 칸과 찾기 단추가 첫 화면 안에 든다. 설명은 접지 않고 단추 바로 아래에 두고, 칸이 그 설명을 가리킨다(aria-describedby)
   return (
-    <div className="card">
-      <h2 className="flat">먼저 세 가지 조회에 동의해 주세요</h2>
-      <p className="muted">무엇을 왜 보는지 읽어 보시고, 괜찮으면 네모 칸을 눌러 표시해 주세요. 세 가지 모두 표시해야 찾을 수 있어요.</p>
+    <div className="card finder-first">
+      <h2 className="flat">세 가지 조회 동의</h2>
       <fieldset disabled={!!blocked}>
         <legend className="sr">조회 동의</legend>
         <ul className="consents">
@@ -182,12 +183,11 @@ export function Finder({ mode, name, third, blocked }: {
                 <input
                   type="checkbox"
                   checked={!!agreed[c.id]}
+                  aria-describedby={`consent-${c.id}-why`}
                   onChange={(e) => setAgreed((a) => ({ ...a, [c.id]: e.target.checked }))}
                 />
                 <span>
                   <strong>{i + 1}. {c.title}</strong> <span className="tag plain-tag">{c.from}</span>
-                  <br />{c.what}
-                  <br /><span className="muted">왜 보나요? {c.why}</span>
                 </span>
               </label>
             </li>
@@ -209,6 +209,15 @@ export function Finder({ mode, name, third, blocked }: {
         {blocked ?? (all ? "단추를 누르면 조회를 시작해요. 몇 초면 끝나요." : `세 가지 모두 표시하면 단추가 켜져요. (지금 ${CONSENTS.filter((c) => agreed[c.id]).length}/3)`)}
       </p>
       {err && <p className="error" role="alert">{err}</p>}
+      <h3 className="flat consent-why-h">무엇을 왜 보나요?</h3>
+      <ul className="consent-why">
+        {CONSENTS.map((c, i) => (
+          <li key={c.id} id={`consent-${c.id}-why`}>
+            <strong>{i + 1}. {c.title}</strong> ({c.from}) — {c.what}
+            <br /><span className="muted">왜 보나요? {c.why}</span>
+          </li>
+        ))}
+      </ul>
       <p className="muted small-print">
         조회한 내용은 놓친 보험금을 찾는 데만 써요. 이 화면은 모의 서비스라 실제 카드사·신용정보원·실손24와 연결되지 않아요.
       </p>

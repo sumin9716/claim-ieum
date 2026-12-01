@@ -1,6 +1,6 @@
 /**
  * 6차 A13·A16 — 모든 요청의 첫 관문 src/proxy.ts (Next 16 proxy).
- *   - 모든 응답에 보안 머리 5종(CSP — 강제는 frame-ancestors 등 넷, 나머지는 Report-Only · X-Frame-Options · nosniff · Referrer-Policy ·
+ *   - 모든 응답에 보안 머리 5종(CSP — 운영 빌드는 전체 정책 강제, 개발 서버는 강제 넷 + 나머지 Report-Only · X-Frame-Options · nosniff · Referrer-Policy ·
  *     Permissions-Policy), HTTPS 면 HSTS, X-Powered-By 없음(next.config). 원래 재현(ENG-06): 머리 0/5, X-Powered-By 노출
  *   - handler 를 거치지 않는 API(로그인·가상 기관·실험실)도 같은 입구 검사(403·415·413). 실험실 서류 읽기의 chunked 우회(ENG-05)
  *   - DEMO_CONSOLES=off 면 가상 기관·실험실·시연 경로 404, 청구이음은 그대로 (ENG-10)
@@ -19,13 +19,20 @@ const rewrittenTo = (res: Response) => res.headers.get("x-middleware-rewrite");
 afterEach(() => vi.unstubAllEnvs());
 
 describe("보안 머리", () => {
-  it("화면·API·없는 주소 모두 5종 + 요청 번호. CSP 강제는 틀에 넣기·base·object·form 만, 나머지는 Report-Only", async () => {
+  // (6차 검증 P4) 빌드 서버에서 Report-Only 위반 0 을 확인했다(check-csp·넓힌 점검·카메라·말로 묻기) — 운영 빌드(개발 서버가 아닐 때)는
+  // 전체 정책을 강제(Content-Security-Policy)로 보낸다. 개발 서버는 React 가 eval·HMR 을 써서 지금처럼 강제 4개 + Report-Only 다.
+  // 전에는 어느 쪽이든 '강제는 틀에 넣기·base·object·form 만'이었다 — 단언을 운영/개발로 나눈다
+  const FULL = ["default-src 'self'", "script-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self'",
+    "media-src 'self' blob: mediastream:", "frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"];
+  it("운영 빌드: 화면·API·없는 주소 모두 5종 + 요청 번호, CSP 는 전체 정책을 강제 (Report-Only 없음)", async () => {
+    vi.stubEnv("NODE_ENV", "production");
     for (const path of ["/", "/home", "/api/gaps", "/hospital", "/nope"]) {
       const res = await proxy(req(path));
       const h = res.headers;
-      expect(h.get("content-security-policy"), path).toBe("frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
-      expect(h.get("content-security-policy-report-only")).toContain("default-src 'self'");
-      expect(h.get("content-security-policy-report-only")).toContain("frame-ancestors 'none'");
+      for (const d of FULL) expect(h.get("content-security-policy"), `${path} ${d}`).toContain(d);
+      expect(h.get("content-security-policy")).not.toContain("unsafe-eval");
+      expect(h.get("content-security-policy")).not.toContain("ws:");
+      expect(h.get("content-security-policy-report-only"), path).toBeNull();
       expect(h.get("x-frame-options")).toBe("DENY");
       expect(h.get("x-content-type-options")).toBe("nosniff");
       expect(h.get("referrer-policy")).toBe("same-origin");
@@ -36,14 +43,26 @@ describe("보안 머리", () => {
     }
   });
 
+  it("개발 서버: CSP 강제는 틀에 넣기·base·object·form 만, 나머지 전체는 Report-Only (React 개발 도구의 eval·웹소켓 허락)", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    for (const path of ["/", "/home", "/api/gaps"]) {
+      const h = (await proxy(req(path))).headers;
+      expect(h.get("content-security-policy"), path).toBe("frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'");
+      for (const d of FULL) expect(h.get("content-security-policy-report-only"), `${path} ${d}`).toContain(d);
+      expect(h.get("content-security-policy-report-only")).toContain("'unsafe-eval'");
+      expect(h.get("content-security-policy-report-only")).toContain("ws: wss:");
+    }
+  });
+
   it("HTTPS(앞단의 X-Forwarded-Proto 포함)면 HSTS", async () => {
     expect((await proxy(req("/home", { headers: { "x-forwarded-proto": "https" } }))).headers.get("strict-transport-security")).toBe("max-age=15552000");
     expect((await proxy(new NextRequest("https://claim.example/home"))).headers.get("strict-transport-security")).toBe("max-age=15552000");
   });
 
-  it("개발 서버에서만 Report-Only 정책이 eval·웹소켓을 허락한다 (React 개발 도구)", async () => {
+  // (6차 검증 P4) 운영 빌드는 Report-Only 줄이 없어졌다 — 같은 뜻(운영 정책에 eval·웹소켓 없음)을 강제 정책에서 본다
+  it("개발 서버에서만 eval·웹소켓을 허락한다 (React 개발 도구)", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    expect((await proxy(req("/"))).headers.get("content-security-policy-report-only")).not.toContain("unsafe-eval");
+    expect((await proxy(req("/"))).headers.get("content-security-policy")).not.toContain("unsafe-eval");
     vi.stubEnv("NODE_ENV", "development");
     expect((await proxy(req("/"))).headers.get("content-security-policy-report-only")).toContain("'unsafe-eval'");
   });

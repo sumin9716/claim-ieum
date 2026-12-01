@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { ActionButton, AutoRefresh, DropQuery, FreshOnBack } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
@@ -8,7 +9,7 @@ import type { DemoType } from "@/components/cases/DemoBox";
 import { Calc, Dday, RouteLine } from "@/components/cases/parts";
 import {
   ASK_FIRST_LINE, DOC_WHERE, INPATIENT_DEADLINE, KIND_ICON, KIND_LABEL, SKIP_TITLE, counterRouteLine, daysLeftSay, ddayWords, deadlineBasis,
-  estimateIs, estimateText, fixJosa, nextStepOf, periodText, routeInfo,
+  estimateIs, estimateText, fixJosa, nextStepOf, periodText, routeInfo, EDITED_NAME_TAG, shownName, suspectOf,
 } from "@/components/cases/text";
 import { PAID_MISMATCH_REASONS, caseView, casesOf, claimView, demoDocTypes, docDetail, type CaseView, type DocDetail } from "@/lib/claims";
 import { AppError, type Ctx } from "@/lib/core";
@@ -70,33 +71,46 @@ function needState(c: CaseView, r: DocRequirement, have: ReadonlySet<DocType>) {
   return "have" as const;
 }
 
-function Checklist({ c, have }: { c: CaseView; have: ReadonlySet<DocType> }) {
+function Checklist({ c, have, aside }: { c: CaseView; have: ReadonlySet<DocType>; aside?: ReactNode }) {
+  const rows = c.required.map((r) => ({ r, st: needState(c, r, have) }));
   return (
-    <ul className="checklist">
-      {c.required.map((r) => {
-        const st = needState(c, r, have);
-        const cls = st === "need" ? "need" : st === "have" ? "have" : "auto";
-        return (
-          <li key={r.id} className={cls}>
-            <span className="mark" aria-hidden>{st === "need" ? "!" : st === "have" ? "✓" : st === "auto" ? "⚡" : "?"}</span>
-            <div>
-              <strong>{r.label}</strong>
-              <br />
-              <span className="state">
-                {st === "need" && "아직 없어요 — 올려야 해요"}
-                {st === "have" && "있어요"}
-                {st === "auto" && "보내실 때 병원이 직접 보내요"}
-                {st === "soft" && "병원이 보내는 서류에 없을 수 있어요"}
-                {st === "ask" && "아직 없어요 — 병원에 먼저 물어본 뒤 받아요"}
-              </span>
-              <br /><span className="muted">{r.why}</span>
+    <>
+      <ul className="checklist">
+        {rows.map(({ r, st }) => {
+          const cls = st === "need" ? "need" : st === "have" ? "have" : "auto";
+          return (
+            <li key={r.id} className={cls}>
+              <span className="mark" aria-hidden>{st === "need" ? "!" : st === "have" ? "✓" : st === "auto" ? "⚡" : "?"}</span>
+              <div>
+                <strong>{r.label}</strong>
+                <br />
+                <span className="state">
+                  {st === "need" && "아직 없어요 — 올려야 해요"}
+                  {st === "have" && "있어요"}
+                  {st === "auto" && "보내실 때 병원이 직접 보내요"}
+                  {st === "soft" && "병원이 보내는 서류에 없을 수 있어요"}
+                  {st === "ask" && "아직 없어요 — 병원에 먼저 물어본 뒤 받아요"}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {/* (6차 검증 P3) 서류마다의 까닭·받는 곳은 보조 글이라 한 번에 접어 둔다 — 첫 화면에는 서류 이름과 '있다/없다'만 */}
+      <details className="doc-why">
+        <summary>서류마다 왜 필요하고 어디서 받나요?</summary>
+        <ul className="plain">
+          {rows.map(({ r, st }) => (
+            <li key={r.id}>
+              <strong>{r.label}</strong> — {r.why}
               {(st === "need" || st === "ask") && <><br /><span><strong>어디서 받나요?</strong> {DOC_WHERE[r.anyOf[0]]}</span></>}
               {st === "soft" && <><br /><span className="muted">청구는 할 수 있어요. 다만 보험사가 병명을 확인할 서류(통원확인서 등)를 따로 요청할 수 있어요 (이 시연에는 그 요청 단계가 없어요).</span></>}
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          ))}
+        </ul>
+        {aside}
+      </details>
+    </>
   );
 }
 
@@ -167,7 +181,7 @@ export default async function CaseDetail({ params, searchParams }: {
   const missingNames = [...new Set(c.missing.map((m) => m.label))];
 
   // 읽어 주기: 무엇인지 → 돈 → 기한 → 지금 상태 → '다음 할 일' → '필요한 서류' (6차 A03 S9)
-  const say = `${c.hospitalName}, ${when} ${KIND_LABEL[c.kind]} 진료예요. 낸 돈은 ${won(c.paid)}, `
+  const say = `${shownName(c)}, ${when} ${KIND_LABEL[c.kind]} 진료예요. 낸 돈은 ${won(c.paid)}, `
     + (c.open || c.stage === "drafted" ? `예상 보험금은 ${estimateIs(c.estimate)}. 청구할 수 있는 기한은 ${koDate(c.deadline)}까지, ${daysLeftSay(c.daysLeft)}. ` : "")
     + explain
     + (c.open ? ` 다음 할 일: ${step.doing}.` : "")
@@ -195,6 +209,8 @@ export default async function CaseDetail({ params, searchParams }: {
         {(c.open || c.stage === "drafted") && <Dday daysLeft={c.daysLeft} urgent={c.urgent} />}
       </div>
       <h1 className="case-h1">{c.hospitalName}</h1>
+      {/* (6차 검증 ADV-01) 사람이 고친 이름은 글자 그대로, 확인 전이라고 붙여 보인다 — 등록된 병원 목록에 없는 이름이다 */}
+      {c.nameEdited && <p className="tag f-grey">{EDITED_NAME_TAG} · 등록된 병원 목록에 없는 이름이에요</p>}
       <p className="where">
         {third && <>{s.name} 님의 진료 · </>}{when}{c.dept ? ` · ${c.dept}` : ""}
       </p>
@@ -215,6 +231,13 @@ export default async function CaseDetail({ params, searchParams }: {
         <section className={`card status-card${c.urgent ? " urgent" : ""}`} aria-labelledby="next-h">
           <h2 id="next-h" className="flat">{step.title}</h2>
           {!needMate && <p className="doing"><strong>지금 할 일:</strong> {step.doing}</p>}
+          {/* (6차 검증 ADV-02) 중복 의심 건: 무엇과 겹쳐 보이는지 단추 위에 — 다른 진료가 맞으면 이 건만 따로 청구서를 준비한다 */}
+          {suspectOf(c) && c.anomaly && (
+            <p className="notice" role="note">
+              {c.anomaly.why} 같은 진료라면 이 건은 청구하지 않아도 돼요 — 서류를 지우거나 &lsquo;이미 다른 곳에서 청구했어요&rsquo;로 표시해 주세요.
+              {c.anomaly.mateId && <> <Link className="f-link" href={`/gaps/${c.anomaly.mateId}`}>같은 진료로 보이는 다른 건 보기 ›</Link></>}
+            </p>
+          )}
           {needMate ? (
             <>
               {openMates.map((m, i) => (
@@ -354,7 +377,8 @@ export default async function CaseDetail({ params, searchParams }: {
           )}
           {(c.open || c.stage === "drafted") && (
             <>
-              <RouteLine route={route} />
+              {/* 까닭(route.why)은 위 '지금 할 일' 카드의 설명과 같은 말이라 이름표만 (6차 검증 P3) */}
+              <RouteLine route={route} withWhy={false} />
               {c.route === "s24" && (
                 <p>
                   {c.s24DocTypes.length > 0
@@ -363,14 +387,18 @@ export default async function CaseDetail({ params, searchParams }: {
                   {c.missing.length > 0 && " 아래에 '올려야 해요'라고 적힌 서류만 병원에서 받아 사진으로 올려 주세요."}
                 </p>
               )}
-              <Checklist c={c} have={have} />
-              {c.docNotes.length > 0 && <ul className="notes">{c.docNotes.map((n) => <li key={n}>{n}</li>)}</ul>}
-              {c.route === "paper" && c.hospital && c.missing.length > 0 && (
-                <p className="muted">
-                  병원에 가기 전에 전화로 미리 말해 두면 빨라요: {c.hospitalName} {c.hospital.phone} (가상 번호)
-                  {c.hospital.hasApp && " · 이 병원은 환자용 앱에서도 서류를 받을 수 있어요."}
-                </p>
-              )}
+              <Checklist
+                c={c} have={have}
+                aside={<>
+                  {c.docNotes.length > 0 && <ul className="notes">{c.docNotes.map((n) => <li key={n}>{n}</li>)}</ul>}
+                  {c.route === "paper" && c.hospital && c.missing.length > 0 && (
+                    <p className="muted">
+                      병원에 가기 전에 전화로 미리 말해 두면 빨라요: {c.hospitalName} {c.hospital.phone} (가상 번호)
+                      {c.hospital.hasApp && " · 이 병원은 환자용 앱에서도 서류를 받을 수 있어요."}
+                    </p>
+                  )}
+                </>}
+              />
             </>
           )}
 
@@ -505,14 +533,14 @@ export default async function CaseDetail({ params, searchParams }: {
       {c.open && ctx.canDraft && (
         <section className="card elsewhere" aria-labelledby="else-h">
           <h2 id="else-h" className="flat">이미 다른 곳에서 청구하셨나요?</h2>
-          <p className="muted">보험사 창구·우편·다른 앱으로 이 진료를 벌써 청구했다면 표시해 주세요. 받을 돈 합계에서 빠지고, 잘못 눌렀으면 되돌릴 수 있어요.</p>
+          <p className="muted">벌써 청구했다면 표시해 주세요. 받을 돈 합계에서 빠지고, 되돌릴 수 있어요.</p>
           <ActionButton
             path={`/api/cases/${c.id}/elsewhere`} data={{}} className="btn ghost"
             confirmText="이 진료를 '이미 다른 곳에서 청구했어요'로 표시할까요? 받을 돈 합계에서 빠져요. 나중에 되돌릴 수 있어요." busyText="표시하고 있어요…"
           >
             이미 다른 곳에서 청구했어요
           </ActionButton>
-          <p className="muted small-print">다른 곳에서 청구한 기록은 가상 신용정보원에 늦게 반영될 수 있어요(모의 규칙) — 그래서 찾기에 다시 나올 수 있어 직접 표시할 수 있게 했어요.</p>
+          <p className="muted small-print">다른 곳에서 청구한 기록은 가상 신용정보원에 늦게 반영될 수 있어요(모의 규칙).</p>
         </section>
       )}
       <p className="muted small-print">

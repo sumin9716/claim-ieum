@@ -4,7 +4,7 @@ import { FreshOnBack } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
 import { MoneyLayers } from "@/components/cases/parts";
-import { KIND_LABEL, UPTO_HINT, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, isUpTo, nextStepOf, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
+import { KIND_LABEL, UPTO_HINT, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, isUpTo, nextStepOf, rangeWon, rangeWonIs, shownName, toCard } from "@/components/cases/text";
 import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -21,7 +21,7 @@ function SkippedLine({ c }: { c: CaseView }) {
   return (
     <li>
       <Link href={`/gaps/${c.id}`}>
-        {koDate(c.date)} · {c.hospitalName} <span className="muted">({KIND_LABEL[c.kind]}, 낸 돈 {won(c.paid)})</span>
+        {koDate(c.date)} · {shownName(c)} <span className="muted">({KIND_LABEL[c.kind]}, 낸 돈 {won(c.paid)})</span>
       </Link>
       {c.skipReason === "excluded_item" && c.excludedWhy.length > 0 && (
         <span className="muted"> — {c.excludedWhy.map((x) => x.label).join(", ")}</span>
@@ -63,7 +63,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       + (sum.waitMate ? ` 같은 날 다른 건과 함께 보내야 하는 건이 ${sum.waitMate}건 있어요.` : "")
       + (sum.mayNotPay ? ` 받지 못할 수도 있는 건이 ${sum.mayNotPay}건 있어요. 서류를 떼기 전에 먼저 병원에 물어보세요.` : "")
       + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
-      + (open[0] ? ` 맨 위의 할 일: ${open[0].hospitalName} 진료 — ${nextStepOf(open[0], ctx.canDraft).doing}.` : "")
+      + (open[0] ? ` 맨 위의 할 일: ${shownName(open[0])} 진료 — ${nextStepOf(open[0], ctx.canDraft).doing}.` : "")
     : `지금은 청구할 진료가 없어요.${urgentText(sum)}`;
   // '많게는 …까지'의 덧말(서류를 읽으면 정확해져요)은 카드마다 되풀이하지 않고 위에 한 번 (v3 4차 검토 R4-9).
   // 덧말 문장(note)이 이미 그 말을 하면 따로 붙이지 않는다

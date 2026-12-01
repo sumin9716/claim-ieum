@@ -24,32 +24,36 @@ export default async function Upload() {
         <h1>목록에 없는 진료 올리기</h1>
         <Speak text={say} />
       </div>
-      <p className="lead">
-        {third ? `${s.name} 님이 ` : ""}병원에 다녀왔는데 목록에 없나요? <strong>영수증 사진</strong>을 올리면 읽어서 받을 돈 목록에 넣어 드려요.
-      </p>
-
-      <section className="card" aria-labelledby="why-h">
-        <h2 id="why-h" className="flat">왜 목록에 없을까요</h2>
-        <ul className="plain">
-          <li>💵 <strong>현금</strong>으로 냈으면 카드 결제내역에 나오지 않아요.</li>
-          <li>🏥 병원이 <strong>실손24에 연결되지 않았으면</strong> 진료내역 조회에도 나오지 않아요.</li>
-        </ul>
-        <p className="muted">둘 다에 해당하면 찾을 방법이 없어서, 영수증을 직접 올려 주셔야 해요.</p>
-      </section>
+      {/* (반대 검토 ADV-10) 사진 찍기·고르기 단추를 제목 바로 아래로 — 큰 글씨(130%)·폭 360px 에서도 첫 화면 안에.
+          '왜 목록에 없을까요'와 올리는 순서는 단추 아래 '자세히'로 접는다 */}
+      <p className="lead">{third ? `${s.name} 님의 ` : ""}<strong>영수증 사진</strong>을 올리면 받을 돈 목록에 넣어 드려요.</p>
 
       <section className="card" aria-labelledby="up-h">
-        <h2 id="up-h" className="flat">영수증 사진 올리기</h2>
-        <ol className="find-steps" aria-label="올리는 순서">
-          <li className="wait"><span className="mark" aria-hidden>1</span><span><strong>영수증을 찍어 올려요</strong><br /><span className="muted">급여·비급여가 나뉘어 적힌 &lsquo;진료비 계산서·영수증&rsquo;이어야 해요</span></span></li>
-          <li className="wait"><span className="mark" aria-hidden>2</span><span><strong>글자를 읽고 계산을 확인해요</strong><br /><span className="muted">한 장에 2~4초쯤 걸려요</span></span></li>
-          <li className="wait"><span className="mark" aria-hidden>3</span><span><strong>새 진료가 목록에 생겨요</strong><br /><span className="muted">그 진료 화면으로 옮겨 가서 더 필요한 서류를 알려 드려요</span></span></li>
-        </ol>
+        <h2 id="up-h" className="sr">영수증 사진 올리기</h2>
         {/* loose: 아직 어느 진료에도 붙지 못한 '확인 필요' 서류 — 여기서 확인해야 건이 생기거나 건에 붙는다 (v3 5차 검토 D5-1) */}
         <UploadFlow
           canDraft={ctx.canDraft} lockedWhy={lockedWhy} unlisted={ctx.canDraft && consolesEnabled() ? demoUnlistedPhotos(ctx) : []} loose={looseDocs(ctx)}
           subjectName={s.name} demo={consolesEnabled()}
         />
       </section>
+
+      <details className="card">
+        <summary>왜 목록에 없을까요?</summary>
+        <ul className="plain">
+          <li>💵 <strong>현금</strong>으로 냈으면 카드 결제내역에 나오지 않아요.</li>
+          <li>🏥 병원이 <strong>실손24에 연결되지 않았으면</strong> 진료내역 조회에도 나오지 않아요.</li>
+        </ul>
+        <p className="muted">둘 다에 해당하면 찾을 방법이 없어서, 영수증을 직접 올려 주셔야 해요.</p>
+      </details>
+
+      <details className="card">
+        <summary>올리면 어떻게 되나요?</summary>
+        <ol className="find-steps" aria-label="올리는 순서">
+          <li className="wait"><span className="mark" aria-hidden>1</span><span><strong>영수증을 찍어 올려요</strong><br /><span className="muted">급여·비급여가 나뉘어 적힌 &lsquo;진료비 계산서·영수증&rsquo;이어야 해요</span></span></li>
+          <li className="wait"><span className="mark" aria-hidden>2</span><span><strong>글자를 읽고 계산을 확인해요</strong><br /><span className="muted">한 장에 2~4초쯤 걸려요</span></span></li>
+          <li className="wait"><span className="mark" aria-hidden>3</span><span><strong>새 진료가 목록에 생겨요</strong><br /><span className="muted">그 진료 화면으로 옮겨 가서 더 필요한 서류를 알려 드려요</span></span></li>
+        </ol>
+      </details>
 
       <details className="card">
         <summary>이런 서류는 쓸 수 없어요</summary>

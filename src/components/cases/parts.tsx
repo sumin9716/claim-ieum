@@ -53,10 +53,9 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
         <b aria-hidden>=</b>
         <span className="res"><small>받을 돈</small>{estimateText(estimate)}</span>
       </p>
-      <p className="muted">
-        &lsquo;{share}&rsquo;은 보험이 있어도 가입자가 직접 내기로 약속한 돈(자기부담금)이에요.
-      </p>
-      {why && (
+      {/* 같은 날 짝 건을 기다리는 어림이면 그 건으로 가는 단추가 있어 펼쳐 둔다. 그 밖의 어림 까닭·'내가 내는 몫' 뜻은 보조 글이라
+          '계산 펼쳐 보기' 안에 둔다 — 제목의 '(어림)'이 먼저 알린다 (6차 검증 P3) */}
+      {why && why.partners.length > 0 && (
         <p className="rough-why" role="note">
           <span aria-hidden>ℹ️ </span>{why.text}
           {why.partners.map((m) => (
@@ -67,7 +66,11 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
         </p>
       )}
       <details open={open}>
-        <summary>계산 펼쳐 보기</summary>
+        <summary>계산 펼쳐 보기{why && why.partners.length === 0 ? " — 왜 어림인가요?" : ""}</summary>
+        {why && why.partners.length === 0 && <p className="rough-why"><span aria-hidden>ℹ️ </span>{why.text}</p>}
+        <p className="muted">
+          &lsquo;{share}&rsquo;은 보험이 있어도 가입자가 직접 내기로 약속한 돈(자기부담금)이에요.
+        </p>
         <table className="calc-lines">
           <tbody>
             {estimate.lines.map((l, i) => (

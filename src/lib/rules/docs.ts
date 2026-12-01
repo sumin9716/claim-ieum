@@ -115,11 +115,12 @@ export function requiredDocs(input: DocInput): DocRequirements {
  * 발급 수수료 상한 — 보건복지부 '의료기관의 제증명수수료 항목 및 금액에 관한 기준'(2017 고시)의 상한으로 알려진 값.
  * 확인서(통원확인서·입퇴원확인서 등) 3,000원, 일반 진단서 20,000원. 원문 대조와 현행 여부는 확인하지 못했다(확인 필요).
  * 이 시연의 서류 종류에는 진단서가 없어(입원도 입·퇴원확인서로 대신) 견주기는 확인서 값으로만 한다.
+ * (6차 검증 O1) 출처를 확인하지 못한 값이라 화면 글에는 쓰지 않는다(docs/SOURCES.md 4절 '쓰지 않음') — 서류값과 받을 돈을 견주는
+ * 문턱(모의 규칙)으로만 쓰고, 화면은 '금액은 병원마다 달라 창구에서 물어보세요'라고 말한다.
  */
 export const CERT_FEE_MAX = 3_000;
 export const DIAGNOSIS_FEE_MAX = 20_000;
-const FEE_SOURCE = "2017년 고시 상한 — 현행 여부 확인 필요";
-export const CERT_FEE_TEXT = `통원확인서·입퇴원확인서는 병원에서 발급 수수료(확인서는 많아야 3,000원, ${FEE_SOURCE})를 받을 수 있어요.`;
+export const CERT_FEE_TEXT = "통원확인서·입퇴원확인서는 병원에서 발급 수수료를 받을 수 있어요 — 금액은 병원마다 달라 창구에서 물어보세요.";
 
 /** 발급 수수료가 드는 서류(통원확인서·입퇴원확인서)로만 채울 수 있는 요건인가 — 처방전으로도 되는 요건은 아니다 */
 export const isFeeRequirement = (r: Pick<DocRequirement, "anyOf">) =>
@@ -128,11 +129,12 @@ export const isFeeRequirement = (r: Pick<DocRequirement, "anyOf">) =>
 /**
  * 서류값과 받을 돈 견주기 (모의 규칙). 수수료가 드는 서류 n 장의 값(확인서 상한 × n)이 받을 돈의 큰 쪽(high)보다 크면 그 말, 아니면 null.
  * 서류를 떼기 전에 '떼는 값이 더 들 수 있다'를 알려, 받을 돈보다 비싼 서류를 떼지 않게 한다.
+ * (6차 검증 O1) 서류값의 금액(확인서 상한 — 출처 미확인)은 글에 쓰지 않는다. 받을 돈은 이 시연이 계산한 값이라 쓴다
  */
 export function certFeeNote(n: number, high: number): string | null {
   const fee = Math.max(0, Math.floor(n)) * CERT_FEE_MAX;
   if (fee <= 0 || high >= fee) return null;
-  return `받을 돈(많게는 ${high.toLocaleString("ko-KR")}원)보다 서류값(확인서 ${n}장, 많게는 ${fee.toLocaleString("ko-KR")}원 — ${FEE_SOURCE})이 더 들 수 있어요. `
+  return `받을 돈(많게는 ${high.toLocaleString("ko-KR")}원)보다 서류값(확인서 ${n}장의 발급 수수료)이 더 들 수 있어요(모의 규칙). `
     + "서류를 떼기 전에 병원에 발급 수수료를 물어보세요.";
 }
 

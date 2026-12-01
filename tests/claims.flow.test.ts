@@ -235,11 +235,14 @@ describe("청구서 — 가족이 작성하고 본인이 보낸다", () => {
     expect(told).toHaveLength(1);
     expect(told[0].title).toBe("최은서 님이 청구서를 준비했어요");
     expect(told[0].body).toContain("확인하고 보내기만 누르시면 돼요");
-    // 같은 건을 다른 청구서에 또 담지 않는다 — (6차 A12) 전에는 409 였다. 이제 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를
-    // 고른 대로 고쳐 돌려준다: 같은 번호, 작성한 사람(딸) 그대로, 짝 건은 다시 함께 담긴다 (FINAL-PLAN 5절 계약)
-    const again = draftClaim(lee, [out.id]);
-    expect(again).toMatchObject({ id: draft.id, revised: true, draftedBy: "u_choi", state: "draft" });
-    expect(again.cases.map((x) => x.id).sort()).toEqual([out.id, fill.id].sort());
+    // 같은 건을 다른 청구서에 또 담지 않는다 — (6차 A12) 전에는 409 였다. 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를
+    // 고른 대로 고쳐 돌려준다(FINAL-PLAN 5절 계약). (6차 검증 ADV-04) 다만 다른 사람(여기서는 딸)이 만든 청구서는 '다시 고르기'로 조용히
+    // 고치지 않는다 — 409 와 conflictClaimId 로 그 청구서를 알려 준다(바꾸려면 그 청구서를 열어 '이 진료 빼기'·지우기). 전에는 본인이 이 단계에서
+    // 딸의 청구서를 고쳤다(revised true, 작성한 사람은 딸 그대로) — 가족이 본인의 청구서를 같은 길로 바꾸면 본인이 본 것과 다른 청구가 나갔다
+    const again = await errorOf(() => draftClaim(lee, [out.id]));
+    expect(again.status).toBe(409);
+    expect(again.extra?.conflictClaimId).toBe(draft.id);
+    expect(claimView(lee, draft.id).cases.map((x) => x.id).sort()).toEqual([out.id, fill.id].sort());
     expect(summaryFor("u_lee")!.drafts).toBe(1);
 
     // ── 딸은 보낼 수 없다 ──

@@ -8,9 +8,9 @@ import { Speak } from "@/components/Speak";
 import { ACCOUNT_SCAM } from "@/components/Safety";
 import { daysLeftText, koDate, won } from "@/lib/format";
 import type { VisitKind } from "@/lib/types";
-import { Box, ConfirmCard, FlowSteps, NoBreak } from "./Parts";
+import { Box, ConfirmCard, ConsentFull, FlowSteps, NoBreak } from "./Parts";
 import { roughShort, roughTotalNote, type RoughInfo } from "@/components/cases/text";
-import { KIND, isUpTo, josa, rangeIs, rangeText } from "./text";
+import { CONSENT_TEXT, KIND, isUpTo, josa, rangeIs, rangeText } from "./text";
 
 /** 고르기 목록의 한 건 — 서버가 본체의 CaseView 에서 화면에 필요한 것만 추려 준다 */
 export interface PickCase {
@@ -64,8 +64,8 @@ interface Props {
 
 interface DraftAnswer {
   ok: boolean;
-  /** revised: 겹치는 작성 중 청구서를 고쳐 돌려줬다 (6차 A12 — ClaimView.revised) */
-  claim?: { id: string; revised?: boolean };
+  /** revised: 겹치는 작성 중 청구서를 고쳐 돌려줬다 (6차 A12 — ClaimView.revised). excluded: 빼고 담은 중복 의심 건 (6차 검증 ADV-02) */
+  claim?: { id: string; revised?: boolean; excluded?: { caseId: string; why: string }[] };
   error?: string;
   missing?: { caseId: string; hospitalName: string; date: string; docs: { label: string }[] }[];
 }
@@ -213,7 +213,9 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         return;
       }
       // (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 본체가 그 청구서를 고쳐 돌려준다 — 다음 화면이 '준비해 둔 청구서를 고쳤어요'라고 말한다
-      router.push(`/claim/${r.claim.id}?${viewer.isOwner ? "agreed=1" : "made=1"}${r.claim.revised ? "&revised=1" : ""}`);
+      // (6차 검증 ADV-02) 같은 진료로 보이는 건을 빼고 담았으면 다음 화면이 '…건은 빼고 담았어요 — 확인해 주세요'를 말한다
+      const left = r.claim.excluded?.length ?? 0;
+      router.push(`/claim/${r.claim.id}?${viewer.isOwner ? "agreed=1" : "made=1"}${r.claim.revised ? "&revised=1" : ""}${left ? `&excluded=${left}` : ""}`);
     } catch (e) {
       setErr((e as Error).message);
       // 고칠 수 없는 겹침(작성 중 청구서 둘에 나뉨 · 보내는 중 · 이미 보낸 진료)은 409 와 그 청구서 번호 — '그 청구서 열기'
@@ -298,22 +300,17 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
           </Box>
         )}
 
+        {/* (6차 검증 P3) 고를 수 없는 진료는 접어 둔다 — 이 화면에서 할 일은 '고르고 다음'이다. 바로 보낼 수 있는 진료가 없으면 펼쳐 둔다 */}
         {notYet.length > 0 && (
-          <section aria-label="아직 보낼 수 없는 진료">
-            <h2 className="f-h2">아직 보낼 수 없는 진료 {notYet.length}건</h2>
-            <p className="f-sub">{viewer.canDraft ? "서류가 모자라서 지금은 고를 수 없어요. 눌러서 서류를 올리면 고를 수 있게 돼요." : "서류가 모자라서 아직 청구할 수 없는 진료예요. 눌러서 무엇이 필요한지 볼 수 있어요."}</p>
-            <ul className="list">
-              {notYet.slice(0, 3).map((c) => <NotYet key={c.id} c={c} canDraft={viewer.canDraft} />)}
-            </ul>
-            {notYet.length > 3 && (
-              <details>
-                <summary>나머지 {notYet.length - 3}건 더 보기</summary>
-                <ul className="list">
-                  {notYet.slice(3).map((c) => <NotYet key={c.id} c={c} canDraft={viewer.canDraft} />)}
-                </ul>
-              </details>
-            )}
-          </section>
+          <details className="not-yet" open={ready.length === 0}>
+            <summary>아직 보낼 수 없는 진료 {notYet.length}건 — 서류가 모자라요</summary>
+            <section aria-label="아직 보낼 수 없는 진료">
+              <p className="f-sub">{viewer.canDraft ? "서류가 모자라서 지금은 고를 수 없어요. 눌러서 서류를 올리면 고를 수 있게 돼요." : "서류가 모자라서 아직 청구할 수 없는 진료예요. 눌러서 무엇이 필요한지 볼 수 있어요."}</p>
+              <ul className="list">
+                {notYet.map((c) => <NotYet key={c.id} c={c} canDraft={viewer.canDraft} />)}
+              </ul>
+            </section>
+          </details>
         )}
 
         {viewer.canDraft ? (
@@ -370,18 +367,19 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
       />
 
       {viewer.isOwner ? (
-        // 동의 묶음의 이름(legend)은 화면 읽기에만 — 칸마다의 글이 '…동의해요'로 이미 말한다. 다음 단추가 첫 화면 안에 들게 (6차 A03)
+        // (6차 검증 P2·KNOWN-A03) 요약 → 동의 칸(짧은 이름표 — 무엇을·어디에, 기본으로 비어 있음) → 다음 단추 → 동의 전문(단추 바로 아래, 접지 않음).
+        // 동의 묶음의 이름(legend)은 화면 읽기에만 — 칸마다의 이름표가 '…동의'로 이미 말한다. 다음 단추가 첫 화면 안에 들게 (6차 A03)
         <fieldset className="card f-consent">
           <legend className="sr">보내기 전에 동의해 주세요</legend>
           {hasS24 && (
             <label className="check">
-              <input type="checkbox" checked={agreeSend} onChange={(e) => { setAgreeSend(e.target.checked); setErr(""); }} />
-              <span>병원이 내 진료 서류(영수증·세부내역서·처방전)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요.</span>
+              <input type="checkbox" checked={agreeSend} aria-describedby="consent-s24-full" onChange={(e) => { setAgreeSend(e.target.checked); setErr(""); }} />
+              <span>{CONSENT_TEXT.s24.short}</span>
             </label>
           )}
           <label className="check">
-            <input type="checkbox" checked={agreeInfo} onChange={(e) => { setAgreeInfo(e.target.checked); setErr(""); }} />
-            <span>보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요.</span>
+            <input type="checkbox" checked={agreeInfo} aria-describedby="consent-info-full" onChange={(e) => { setAgreeInfo(e.target.checked); setErr(""); }} />
+            <span>{CONSENT_TEXT.info.short}</span>
           </label>
         </fieldset>
       ) : (
@@ -425,8 +423,9 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); toStep1(); }}>← 진료 다시 고르기</button>
       </div>
       <p className="f-sub">{viewer.isOwner ? "아직 보내지는 않아요. 다음 화면에서 ‘보내기’를 눌러야 접수돼요." : `아직 접수되지 않아요. ${owner.name} 님이 ‘보내기’를 눌러야 접수돼요.`}</p>
+      {/* 동의 전문 — 다음 단추 바로 아래, 접지 않고 (실손24 가 서류를 보관하지 않는다는 한 줄도 여기에) */}
+      {viewer.isOwner && <ConsentFull s24={hasS24} />}
       <Speak text={speakText} label="소리로 듣기" />
-      {viewer.isOwner && <p className="f-sub">{hasS24 ? "실손24는 서류를 전달만 하고 내용을 보관하지 않아요. 고른 진료의 서류만 가요." : "고른 진료에 올리신 서류만 가요."}</p>}
 
       <h2 className="f-h2">청구할 진료 {chosen.length}건</h2>
       <ul className="list">
@@ -449,15 +448,17 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         ))}
       </ul>
 
+      {/* (6차 검증 P3) 합계 금액은 단추 위 요약에 있다 — 여기서는 그 근거(어림 까닭)만 접어 둔다 */}
       <section className="card" aria-label="예상 보험금">
-        <p className="f-strong">{exact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
-        <p className="f-amount big">{sumText}</p>
-        <p className="f-sub">
-          {exact
-            ? "서류를 읽고 계산한 금액이에요."
-            : roughNote}
-          {" "}실제 보험금은 우체국보험의 심사 결과에 따라 달라질 수 있어요.
-        </p>
+        <details>
+          <summary>{exact ? "예상 보험금" : "예상 보험금 (어림)"} {sumText} — 어떻게 셌나요?</summary>
+          <p className="f-sub">
+            {exact
+              ? "서류를 읽고 계산한 금액이에요."
+              : roughNote}
+            {" "}실제 보험금은 우체국보험의 심사 결과에 따라 달라질 수 있어요.
+          </p>
+        </details>
       </section>
 
       <section className="card" aria-label="보험금 받는 계좌와 보험">
@@ -466,7 +467,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
           <dt>받는 분</dt><dd>{owner.name} 님 (본인)</dd>
           {owner.product && <><dt>보험</dt><dd>{owner.product}</dd></>}
         </dl>
-        <p className="f-sub">🔒 보험금은 {owner.name} 님 본인 이름의 계좌로만 들어와요. 가족 계좌나 다른 계좌로는 바꿀 수 없어요. (실손24의 가족 청구와 같은 규칙이에요)</p>
+        <p className="f-sub">🔒 보험금은 {owner.name} 님 본인 이름의 계좌로만 들어와요. 다른 계좌로는 바꿀 수 없어요.</p>
         <p className="f-sub"><strong>⚠ {ACCOUNT_SCAM}</strong></p>
       </section>
     </>

@@ -14,7 +14,7 @@ import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
 import "../../../flow.css";
 
-type Search = { made?: string; agreed?: string; removed?: string; revised?: string };
+type Search = { made?: string; agreed?: string; removed?: string; revised?: string; excluded?: string };
 
 /** 짝 건을 빼려 할 때의 경고 — 본체(claims.partnerNotes 'separate')와 같은 말. 모의 규칙이라 약관 확인 필요를 단다 (R3-3) */
 const SEPARATE_WARN = "따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요).";
@@ -64,6 +64,13 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   const fresh = <FreshOnBack renderId={crypto.randomUUID()} />;
 
   const views = new Map(casesOf(subject.id).map((v) => [v.id, v]));
+  // (6차 검증 ADV-02) 고른 진료 가운데 같은 진료로 보이는 건(중복 의심)을 빼고 담았다 — 본체 draftClaim 의 excluded 수가 주소로 온다
+  const excludedN = Number(sp.excluded ?? 0);
+  const excludedBox = Number.isInteger(excludedN) && excludedN > 0 && excludedN < 41 && (
+    <Box kind="warn" role="status" title={`같은 진료로 보이는 ${excludedN}건은 빼고 담았어요 — 확인해 주세요`}>
+      <p>같은 날·같은 금액의 진료가 하나 더 잡혀 있어 한 번만 담았어요. 뺀 건은 ‘받을 돈’ 목록에 그대로 있어요. 다른 진료가 맞다면 그 진료 화면에서 따로 청구할 수 있어요.</p>
+    </Box>
+  );
   const policy = policiesOf(subject.id).find((p) => p.id === claim.policyId);
   const relation = helpersOf(subject.id).find((h) => h.delegateId === claim.draftedBy)?.relation ?? "가족";
   const drafter = claim.draftedByOther ? `${relation} ${claim.draftedByName} 님` : `${subject.name} 님 본인`;
@@ -239,6 +246,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
             <p>{subject.name} 님이 ‘보내기’를 누르면 그때 접수돼요. 보내시면 {ctx.me.name} 님께도 알림이 와요.</p>
           </Box>
         )}
+        {excludedBox}
         {claim.lastError && (
           <Box kind="warn" title={`${subject.name} 님이 보내려 했지만 되지 않았어요`}>
             <p>{claim.lastError}</p>
@@ -319,14 +327,22 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   const names = [...new Set(claim.cases.map((c) => c.hospitalName))];
   const intro = (
     <>
-      <FlowSteps now={3} />
+      {/* (6차 검증 P2·KNOWN-A03) 가족이 준비한 청구서는 본인이 앞 두 단계를 거치지 않았다 — 단계 표시(진료 고르기 ✓ 내용 확인 ✓) 대신
+          누가 준비했는지 한 줄. 요약·동의 칸·보내기 단추가 큰 글씨에서도 첫 화면 안에 들게 */}
+      {claim.draftedByOther ? <p className="f-who"><span aria-hidden>👪 </span>{drafter}이 준비했어요</p> : <FlowSteps now={3} />}
       {/* 읽어 주기는 보내기 단추 바로 아래에 둔다 — 확인 요약·동의·보내기 단추가 큰 글씨에서도 첫 화면 안에 들게 (6차 A03) */}
       <h1>확인하고 보내 주세요</h1>
-      {claim.draftedByOther && <p className="lead">👪 {drafter}이 준비했어요. 맞으면 &lsquo;보내기&rsquo;를 눌러 주세요. 보내기는 본인만 할 수 있어요.</p>}
+      {/* (6차 검증 ADV-04) 다른 사람이 담긴 진료를 고쳤다 — 단추 위에서 먼저 알린다. 보내기는 이 화면이 보인 진료로만 된다(다르면 409) */}
+      {claim.revisedByName && claim.revisedBy !== ctx.me.id && (
+        <Box kind="warn" role="status" title={`${claim.revisedByName} 님이 고쳤어요`}>
+          <p>{claim.revisedByName} 님이 이 청구서에 담긴 진료를 바꿨어요. 아래 진료 {claim.cases.length}건이 맞는지 확인하고 보내 주세요.</p>
+        </Box>
+      )}
       <ConfirmCard
         count={claim.cases.length} names={names} amountLabel={claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"} amount={sum}
         account={claim.account} ownerName={subject.name}
       />
+      {excludedBox}
       {sp.revised === "1" && (
         <Box kind="good" role="status" title="준비해 둔 청구서를 고쳤어요">
           <p>새 청구서를 만들지 않고, 준비해 둔 청구서를 고른 대로 바꿨어요. 뺀 진료는 ‘받을 돈’에 그대로 있어요.</p>
@@ -350,16 +366,34 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       {checksBox}
     </>
   );
-  // 보내기 단추 아래: 건마다의 내용(같은 날 짝 건 안내 포함)과 받는 계좌·보험 — 접지 않고 펼쳐 둔다
+  // 보내기 단추 아래: 건마다의 내용(같은 날 짝 건 안내 포함)은 접지 않고 펼쳐 둔다. 받는 계좌·금액은 단추 위 요약에 있으니
+  // 여기서는 계좌 규칙·사기 경고만 펼쳐 두고, 금액의 근거·받는 분·보험·준비한 때는 접는다 (6차 검증 P3 — 같은 말을 두 번 하지 않게.
+  // 전에 있던 '마지막 확인' 문장도 요약과 같은 말이라 뺐다 — 읽어 주기가 같은 내용을 읽는다)
   const below = (
     <>
       <Speak text={speakText} label="소리로 듣기" />
       {partnerBoxes}
       <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
       {summaryList}
-      {summaryMoney}
-      <h2 className="f-h2">마지막 확인</h2>
-      <p className="big">“{where}의 보험금을 청구해요. 예상 보험금은 {sum}이고, 내 계좌로 받아요.”</p>
+      <section className="card" aria-label="예상 보험금과 받는 계좌">
+        <p className="f-sub">🔒 보험금은 {subject.name} 님 본인 이름의 계좌로만 들어와요. 다른 계좌로 바꿀 수 없어요.</p>
+        <p className="f-sub"><strong>⚠ {ACCOUNT_SCAM}</strong></p>
+        <details>
+          <summary>{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"} {sum} — 근거·받는 분·보험 보기</summary>
+          <p className="f-sub">
+            {claim.estExact ? "서류를 읽고 계산한 금액이에요." : roughNote}
+            {" "}실제 보험금은 심사 결과에 따라 달라질 수 있어요.
+          </p>
+          <dl className="f-kv">
+            <dt>받는 계좌</dt><dd><NoBreak text={claim.account} /></dd>
+            <dt>받는 분</dt><dd>{subject.name} 님 (본인)</dd>
+            {policy && <><dt>보험</dt><dd>{policy.product}</dd></>}
+            <dt>준비한 사람</dt><dd>{claim.draftedByOther ? `${claim.draftedByName} 님 (${relation})` : "본인"}</dd>
+            <dt>준비한 때</dt><dd>{koDateTime(claim.createdAt)}</dd>
+          </dl>
+        </details>
+      </section>
+      {claim.premium?.message && <Box kind="warn" icon="📈" title="보험료 안내">{claim.premium.message}</Box>}
     </>
   );
   const footer = (

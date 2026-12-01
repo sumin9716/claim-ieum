@@ -12,6 +12,16 @@ export { UPTO_HINT, isUpTo, rangeIs, rangeText, upToText } from "@/lib/format";
 export const ieyo = (word: string) => josa2(word, "이에요/예요").slice(word.length);
 
 export const KIND: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
+/**
+ * 보내기 전 동의 두 가지 (6차 검증 P2·KNOWN-A03). 칸 옆에는 짧은 이름표(무엇을 — 서류, 어디에 — 실손24·우체국보험)만 두고,
+ * 전문은 다음·보내기 단추 바로 아래에 접지 않고 펼쳐 둔다(ConsentFull). 칸은 전문을 aria-describedby 로 가리킨다.
+ * 큰 글씨(130%)·폭 360px 에서도 이름표가 한 줄에 들게 짧게 쓴다 — 칸·단추가 첫 화면 안에 들도록
+ */
+export const CONSENT_TEXT = {
+  s24: { short: "실손24로 서류 전송 동의", full: "병원이 내 진료 서류(영수증·세부내역서·처방전)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요." },
+  info: { short: "우체국보험 서류 제출 동의", full: "보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요." },
+} as const;
+
 
 /** 서류 이름을 짧고 쉬운 말로 */
 export const EASY_DOC: Record<DocType | "unknown", string> = {

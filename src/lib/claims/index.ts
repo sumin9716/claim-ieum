@@ -14,7 +14,8 @@
  *             · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
  *             PAID_MISMATCH_REASONS(금액이 다른 까닭)
  *             (시연 편의) fetchFromHospitalApp · demoPhoto · demoDocTypes · demoUnlistedPhotos · demoPhotoOfVisit
- *   청구서    draftClaim(겹치면 작성 중 청구서를 고침 — 6차 A12) · removeFromDraft · sendClaim(본인만) · discardDraft · claimsOf · claimView · retryReview · flushJobs
+ *   청구서    draftClaim(겹치면 작성 중 청구서를 고침 — 6차 A12, 다른 사람이 만든 것이면 409 — 검증 ADV-04) · removeFromDraft
+ *             · sendClaim(본인만, 화면이 본 판 seen.caseIds 가 다르면 409 — 검증 ADV-04) · discardDraft · claimsOf · claimView · retryReview · flushJobs
  *   때가 된 일 settleDueClaims(now?) — 지급·담당자 확인 알림, 멈춘 검토·보내기·올리기, 기한 D-30/14/7, 미전송 재알림 (6차 A04·A14r)
  *   알림 문구  noticeProblem(text) — 링크·전화번호·계좌번호가 있으면 무엇인지 (6차 A14r)
  *
@@ -36,8 +37,8 @@ export {
 } from "./upload";
 export {
   draftClaim, sendClaim, discardDraft, removeFromDraft, claimsOf, claimView, retryReview, flushJobs, MissingDocsError,
-  READ_ATTEMPTS, SENDING_STALE_SEC,
-  type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs,
+  READ_ATTEMPTS, SENDING_STALE_SEC, CHANGED_TEXT,
+  type ClaimView, type ClaimCaseView, type SendResult, type MissingDocs, type SeenDraft,
 } from "./claim";
 export { READ_CONCURRENCY, READ_QUEUE_MAX, MAX_PER_PERSON, type ReadProgress, type ReadPhase } from "./gate";
 export {

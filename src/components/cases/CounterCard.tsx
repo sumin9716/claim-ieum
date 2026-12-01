@@ -34,7 +34,7 @@ export function CounterCard({ patientName, hospitalName, when, docs, askFirst, r
   return (
     <section className="card counter-card" aria-labelledby="counter-h">
       <h2 id="counter-h" className="flat"><span aria-hidden>🗣 </span>창구에서 이렇게 말하세요</h2>
-      <p className="muted">{hospitalName} 창구에서 처음부터 이렇게 달라고 하세요 — 영수증을 읽은 뒤 병원에 또 가지 않게요.</p>
+      <p className="muted">{hospitalName} 창구에서 처음부터 이렇게 달라고 하세요.</p>
       {askFirst && <p className="ask-line"><span aria-hidden>☎️ </span>{askFirst} 보상받을 수 있는 진료였다면:</p>}
       <p className="say">&ldquo;{sentence}&rdquo;</p>
       <button ref={opener} type="button" className="btn secondary" onClick={() => setOpen(true)} aria-haspopup="dialog">

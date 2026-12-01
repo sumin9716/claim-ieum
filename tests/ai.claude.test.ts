@@ -151,6 +151,44 @@ describe("Claude 경로 — 답 사후 대조", () => {
     expect((await answer(self("u_kim"), [{ role: "user", content: "받을 돈이 얼마예요?" }])).source).toBe("rules");
   });
 
+  // (6차 검증 ADV-08) 반대 검토가 대조를 통과시킨 답 — 한글 수사·'원' 없는 금액·M/D·날 없는 달·상대 날짜·'N일 남았'·백분율
+  it.each([
+    "모두 받으시면 구십만 원쯤이에요.",
+    "정형외과 건은 약 8만 받으실 수 있어요.",
+    "정형외과 건은 30만 6천 원까지 받으실 수 있어요.",
+    "기한은 12/31까지예요.",
+    "기한은 2027년 2월까지예요.",
+    "기한은 다음 달 5일까지예요.",
+    "진료비의 90%를 돌려받아요.",
+    "기한이 99일 남았어요.",
+  ])("자료에 없는 값이 든 Claude 답은 규칙 답으로 — %s", async (reply) => {
+    findGaps(self("u_kim"));
+    mock.reply.text = reply;
+    const r = await answer(self("u_kim"), [{ role: "user", content: "받을 돈이 얼마예요?" }]);
+    expect(r.source, reply).toBe("rules");
+    expect(r.replaced, reply).toBeTruthy();
+  });
+
+  it("Claude 답에 실제 번호가 나오면 '(실제 상담 창구 — 이 시연의 청구 내역은 없어요)'를 붙인다 (ADV-11)", async () => {
+    findGaps(self("u_kim"));
+    mock.reply.text = "자세한 것은 우체국보험 고객센터 1599-0100에 물어보세요.";
+    const r = await answer(self("u_kim"), [{ role: "user", content: "보험 해지하면 어떻게 돼요?" }]);
+    expect(r.source).toBe("claude");
+    expect(r.text).toContain("1599-0100");
+    expect(r.text).toContain("(실제 상담 창구 — 이 시연의 청구 내역은 없어요)");
+  });
+
+  it("확인 질문(연락 + 보험금 낱말)과 사기 낱말이 든 '모름'은 Claude 를 부르지 않는다 (ADV-05·ADV-11)", async () => {
+    findGaps(self("u_kim"));
+    const a = await answer(self("u_kim"), [{ role: "user", content: "모르는 사람이 전화해서 보험금 받게 해 준다고 하는데 진짜예요?" }]);
+    const b = await answer(self("u_kim"), [{ role: "user", content: "모르는 번호로 전화가 왔는데 뭐라는지 모르겠어요" }]);
+    expect(mock.params).toHaveLength(0);
+    expect(a.intent).toBe("scam_check");
+    expect(a.warning).toBe(true);
+    expect(b.warning).toBe(true);
+    expect(b.text).toContain("112");
+  });
+
   it("사기·의학 질문은 Claude 를 부르지 않고 고정 안내 (관문이 먼저)", async () => {
     findGaps(self("u_kim"));
     const s = await answer(self("u_kim"), [{ role: "user", content: "문자로 링크가 왔는데 눌러도 돼요?" }]);

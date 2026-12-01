@@ -102,7 +102,8 @@ scenario("A", "김영자(본인) — 찾기 → 연결된 병원 진료 2건 청
     await c.see("시연용 모의 화면");
     await enter(c, "김영자");
     await c.page.getByRole("heading", { name: "김영자 님, 안녕하세요" }).waitFor();
-    await c.page.getByRole("heading", { name: "먼저 세 가지 조회에 동의해 주세요" }).waitFor();
+    // (6차 검증 P2) 동의 칸·찾기 단추가 큰 글씨에서도 첫 화면 안에 들게 카드 제목을 한 줄로 줄였다 — 전에는 '먼저 세 가지 조회에 동의해 주세요'
+    await c.page.getByRole("heading", { name: "세 가지 조회 동의" }).waitFor();
     // 금융위 발표 방식(카드 결제 × 청구 이력)에 무엇을 더한 모의 화면인지 밝힌다 — '같은 방식'이라고 하지 않는다 (v3 검토 fidelity-15)
     await c.see("카드 결제내역 × 신용정보원 청구 이력 대조");
     await c.see("실손24 연결 병원의 진료내역 조회를 더한 모의 화면이에요");
@@ -863,6 +864,17 @@ scenario("E", "거부 사례 — 카드 전표 · 남의 서류 · 같은 서류
 // ───────────────────────── H. 가입 시기가 다른 세 사람 ─────────────────────────
 
 /** 청구 대상이 아닌 진료의 사유 묶음을 펼쳐 그 안의 글을 읽는다 */
+/**
+ * 처음 화면의 '내 보험' 카드 글. (6차 검증 P3) 가입한 날·세대·자기부담·특약은 '가입한 날·자기부담·특약 보기'로 접혀 있다 —
+ * 펼친 뒤에 읽는다 (보험 이름은 접지 않는다)
+ */
+async function policyText(c) {
+  const card = c.page.getByRole("region", { name: "내 보험" });
+  const more = card.locator("details.policy-more:not([open]) > summary");
+  if (await more.count()) await more.click();
+  return c.text(card);
+}
+
 async function skippedGroup(c, label) {
   const region = c.page.getByRole("region", { name: /청구 대상이 아닌 진료/ });
   const group = region.getByRole("group").filter({ hasText: label });
@@ -877,7 +889,7 @@ scenario("H", "정만복(3세대 선택형) · 한옥분(4세대) · 박말순(�
     await consentAndFind(c);
     match(await c.text(p.getByRole("status").first()), /받을 수 있는 진료 30건/, "찾기 결과");
     await p.getByRole("button", { name: "결과 보기" }).click();
-    const policy = await c.text(p.getByRole("region", { name: "내 보험" }));
+    const policy = await policyText(c);
     match(policy, /3세대/, "가입 시기");
     match(policy, /비급여 주사 특약 — 가입하지 않았어요/, "특약 안내(비급여 주사 없음)");
     // 특약이 없어도 항암제·항생제 주사는 기본형에서 보장한다 — '보험금이 나오지 않아요'라고 다 막지 않는다 (v3 검토 fidelity-13)
@@ -929,7 +941,7 @@ scenario("H", "정만복(3세대 선택형) · 한옥분(4세대) · 박말순(�
     await consentAndFind(c);
     match(await c.text(p.getByRole("status").first()), /받을 수 있는 진료 13건/, "찾기 결과");
     await p.getByRole("button", { name: "결과 보기" }).click();
-    const policy = await c.text(p.getByRole("region", { name: "내 보험" }));
+    const policy = await policyText(c);
     match(policy, /4세대 실손 \(2021년 7월 이후 가입\)/, "가입 시기");
     match(policy, /자기부담 급여 20% · 비급여 30%/, "자기부담");
     match(policy, /비급여.*보험금이 100만원을 넘으면.*보험료가 오를 수 있어요/, "4세대 비급여 할증 안내");
@@ -949,7 +961,7 @@ scenario("H", "정만복(3세대 선택형) · 한옥분(4세대) · 박말순(�
     await consentAndFind(c);
     match(await c.text(p.getByRole("status").first()), /받을 수 있는 진료 3건/, "찾기 결과");
     await p.getByRole("button", { name: "결과 보기" }).click();
-    match(await c.text(p.getByRole("region", { name: "내 보험" })), /간편실손/, "가입한 보험");
+    match(await policyText(c), /간편실손/, "가입한 보험");
     await c.go("/gaps");
     await p.getByRole("heading", { name: "청구 대상이 아닌 진료 49건" }).waitFor();
     const rx = await skippedGroup(c, "약값을 보장하지 않는 보험이에요 — 24건");
@@ -1720,6 +1732,25 @@ async function mustSee(loc, what) {
   ok(v.ok, `${what}: 스크롤 없이 보이는 칸(머리말 ${v.header}px 아래 ~ 아래 메뉴 ${v.tabs}px 위) 안에 있어야 한다 — 실제 ${v.top}~${v.bottom}px (scrollY ${v.scrollY})`);
   return v;
 }
+/**
+ * (6차 검증 P3) 지나는 글자 — 화면 본문(main)의 글자 수(빈칸 뺌). improve/ui1/chars.cjs 와 같은 셈이다.
+ * 시연 상자(.demo-box — 카메라를 대신하는 시연 전용, DEMO_CONSOLES=off 면 숨음)와 보내기 전 확인 요약(FINAL 2절)은 따로 세어 뺄 수 있게 둔다
+ */
+async function passChars(c, label) {
+  await c.settle();
+  const n = await c.page.evaluate(() => {
+    const len = (e) => (e ? e.innerText.replace(/\s/g, "").length : 0);
+    return {
+      all: len(document.querySelector("main")),
+      demo: [...document.querySelectorAll(".demo-box")].reduce((sum, e) => sum + len(e), 0),
+      confirm: len(document.querySelector('[aria-label="보낼 내용 요약"]')),
+    };
+  });
+  (c.state.chars ??= []).push({ label, ...n });
+}
+/** 지나는 글자 예산 (시연 상자·확인 요약 뺀 값). 목표 2,000자에는 아직 못 닿았다 — 6차 검증 뒤 3,603자(탐색 서버)에서 다시 늘지 않게만 묶는다 */
+const PASS_CHARS_BUDGET = 3800;
+
 /** 읽어 주기 단추를 누르고 그때 읽은 글 (시나리오의 speech 옵션이 소리 대신 window.__spoken 에 쌓는다) */
 async function spoken(c, name = /^(읽어 주기|소리로 듣기)$/) {
   await c.page.getByRole("button", { name }).first().click();
@@ -1774,7 +1805,7 @@ async function axeSerious(page) {
   });
 }
 
-scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 스크롤 없이 단추만 따라 보내기, 겹침·초점 가림 0, 읽어 주기, axe 16화면", (s) => {
+scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 스크롤 없이 단추만 따라 보내기, 실손24 2건·가족 준비·동의 전·/upload 첫 화면, 겹침·초점 가림 0, 읽어 주기, axe 18화면", (s) => {
   s.step("준비: 시연 자료를 처음으로 되돌리고 김영자로 찾는다 (이 시나리오는 마지막에 돈다)", async (c) => {
     eq((await c.api("POST", "/api/demo/reset")).status, 200, "시연 자료 되돌리기");
     await enterQuick(c, "김영자");
@@ -1805,6 +1836,7 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
     match(say, /다음 할 일: 수성튼튼정형외과의원 진료 — 병원에서 서류 3가지를 받아 사진으로 올리기\.$/, "읽어 주기 끝의 다음 할 일");
     await c.shot("처음 화면 첫 화면");
     await mustSee(btn, "처음 화면의 '다음 할 일' 단추(읽어 주기 뒤)");
+    await passChars(c, "처음");
     await btn.click();
     await p.waitForURL(/\/gaps\/gc_/);
     await c.settle();
@@ -1826,6 +1858,7 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
     match(say, /다음 할 일: 병원 창구에서 .*올리기\./, "읽어 주기의 다음 할 일");
     match(say, /필요한 서류: 진료비 계산서·영수증, 처방전 \(없으면 통원확인서\)\.$/, "읽어 주기의 필요한 서류");
     await c.shot("건 화면 첫 화면");
+    await passChars(c, "건");
     await btn.click();
     await p.waitForTimeout(500);
     // '서류 올리기'로 옮겨 가면 사진 찍기 단추가 첫 화면 안에
@@ -1852,6 +1885,7 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
       } else {
         eq(await c.text(next), "청구서 준비하기", "마지막 판독 뒤의 다음 단추");
         await c.shot("판독 결과 상자 안의 다음 단추");
+        await passChars(c, "서류 뒤");
         await next.click();
       }
     }
@@ -1864,8 +1898,10 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
     eq(await p.getByRole("main").getByRole("checkbox", { checked: true }).count(), 1, "미리 표시된 진료 수");
     const step1 = p.getByRole("button", { name: "다음: 내용 확인하기" });
     await mustSee(step1, "1단계의 '다음: 내용 확인하기'");
+    await passChars(c, "1단계");
     await step1.click();
     await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await passChars(c, "2단계");
     const sum2 = await c.text(p.getByRole("region", { name: "보낼 내용 요약" }));
     match(sum2, /수성튼튼정형외과의원 1건/, "2단계 요약의 병원·건수");
     const boxes = p.getByRole("group", { name: /동의/ }).getByRole("checkbox");
@@ -1893,9 +1929,133 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
       <= document.querySelector(".f-send").getBoundingClientRect().top);
     ok(above, "확인 요약이 보내기 단추 위에 있어야 한다");
     await c.shot("보내기 화면 첫 화면");
+    await passChars(c, "보내기");
     await send.click();
     await p.getByRole("heading", { name: "보냈어요" }).waitFor({ timeout: 120_000 });
     match(await c.text(p.getByRole("region", { name: "접수 내용" })), /EP-\d{8}-\d{5}/, "접수번호");
+    await passChars(c, "보낸 뒤");
+    // (6차 검증 P3) T2(K1 을 처음 화면에서 보낸 뒤까지 7화면)의 지나는 글자 — 시연 상자·확인 요약을 뺀 값이 예산을 넘지 않는다
+    const ch = c.state.chars;
+    eq(ch.map((x) => x.label).join(","), "처음,건,서류 뒤,1단계,2단계,보내기,보낸 뒤", "지나는 글자를 잰 화면");
+    const all = ch.reduce((sum, x) => sum + x.all, 0);
+    const demo = ch.reduce((sum, x) => sum + x.demo, 0);
+    const net = all - demo - ch.reduce((sum, x) => sum + x.confirm, 0);
+    ok(net <= PASS_CHARS_BUDGET, `지나는 글자 ${net}자(전체 ${all}, 시연 상자 ${demo} 뺀 값 ${all - demo}) — 예산 ${PASS_CHARS_BUDGET}자 [${ch.map((x) => `${x.label} ${x.all}`).join(" · ")}]`);
+  });
+
+  // (6차 검증 P2·KNOWN-A03) K1 은 1건이라 잡지 못했던 화면들 — 실손24 2건의 2단계·보내기, 가족이 준비한 청구서의 보내기, 동의 전 처음 화면.
+  // 순서는 요약 → 동의 칸(짧은 이름표, 기본으로 비어 있음) → 단추 → 동의 전문(단추 바로 아래, 접지 않음)
+  s.step("실손24 2건(달구벌 4/16 + 범어든든 7/30): 2단계 요약·빈 동의 칸 2개·다음, 보내기 화면 요약·동의 칸·보내기가 첫 화면 안 — 동의 전문은 단추 아래", async (c) => {
+    const p = c.page;
+    const all = await casesOf(c);
+    const a = all.find((x) => x.hospitalName === "달구벌대학교병원" && x.date === "2026-04-16");
+    const b = all.find((x) => x.hospitalName === "범어든든내과의원" && x.date === "2026-07-30");
+    ok(a?.nextAction === "send" && b?.nextAction === "send", "실손24 로 바로 보낼 수 있는 두 건");
+    await c.go(`/claim?cases=${a.id},${b.id}`);
+    eq(await p.getByRole("main").getByRole("checkbox", { checked: true }).count(), 2, "미리 표시된 진료 수");
+    await mustSee(p.getByRole("button", { name: "다음: 내용 확인하기" }), "1단계의 '다음: 내용 확인하기'");
+    await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    const sum2 = p.getByRole("region", { name: "보낼 내용 요약" });
+    await mustSee(sum2, "2단계의 확인 요약");
+    match(await c.text(sum2), /달구벌대학교병원 외 1곳 2건/, "2단계 요약의 병원·건수(한 줄)");
+    const boxes = p.getByRole("group", { name: /동의/ }).getByRole("checkbox");
+    eq(await boxes.count(), 2, "2단계 동의 칸 수");
+    for (let i = 0; i < 2; i++) {
+      eq(await boxes.nth(i).isChecked(), false, `2단계 동의 칸 ${i + 1}은 기본으로 비어 있다`);
+      await mustSee(boxes.nth(i), `2단계의 동의 칸 ${i + 1}`);
+    }
+    const next = p.getByRole("button", { name: "다음: 보내기 화면으로" });
+    await mustSee(next, "2단계의 '다음: 보내기 화면으로'");
+    const full2 = p.getByRole("region", { name: "동의하는 내용" });
+    ok(await full2.isVisible(), "2단계 동의 전문은 접지 않고 보인다");
+    match(await c.text(full2), /병원이 내 진료 서류\(영수증·세부내역서·처방전\)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요\./, "2단계 동의 전문");
+    ok(await p.evaluate(() => document.querySelector('[aria-label="동의하는 내용"]').getBoundingClientRect().top
+      >= [...document.querySelectorAll("button")].find((x) => x.textContent.includes("다음: 보내기 화면으로")).getBoundingClientRect().bottom), "2단계 동의 전문은 다음 단추 아래");
+    await c.shot("실손24 2건 2단계 첫 화면");
+    for (let i = 0; i < 2; i++) await boxes.nth(i).check();
+    await next.click();
+    await p.waitForURL(/\/claim\/cl_/, { timeout: 60_000 });
+    await p.getByRole("heading", { name: "확인하고 보내 주세요" }).waitFor();
+    await c.settle();
+    const claimId = p.url().match(/\/claim\/(cl_[a-z0-9]+)/)[1];
+    await mustSee(p.getByRole("region", { name: "보낼 내용 요약" }), "보내기 화면의 확인 요약");
+    const sb = p.getByRole("group", { name: /동의/ }).getByRole("checkbox");
+    eq(await sb.count(), 2, "보내기 화면 동의 칸 수");
+    for (let i = 0; i < 2; i++) await mustSee(sb.nth(i), `보내기 화면의 동의 칸 ${i + 1}(앞 화면에서 표시함)`);
+    await mustSee(p.getByRole("button", { name: "보내기", exact: true }), "실손24 2건 보내기 단추");
+    ok(await p.getByRole("region", { name: "동의하는 내용" }).isVisible(), "보내기 화면 동의 전문은 접지 않고 보인다");
+    ok(await p.evaluate(() => document.querySelector('[aria-label="동의하는 내용"]').getBoundingClientRect().top
+      >= document.querySelector(".f-send").getBoundingClientRect().bottom), "보내기 화면 동의 전문은 보내기 단추 아래");
+    await c.shot("실손24 2건 보내기 첫 화면");
+    // 보내지 않고 지운다 — 뒤 단계(axe)가 바로 보낼 수 있는 건을 쓴다
+    eq((await c.api("DELETE", `/api/claims/${claimId}`)).status, 200, "시험용 청구서 지우기");
+  });
+
+  s.step("가족(최은서)이 준비한 이순돌 청구서: 본인 보내기 화면의 요약·빈 동의 칸 2개·보내기 단추가 첫 화면 안, 단계 표시 대신 누가 준비했는지", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "이순돌");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "이순돌 동의하고 찾기");
+    await enterQuick(c, "최은서", "이순돌");
+    const pick = (await casesOf(c)).filter((x) => x.open && x.nextAction === "send" && !x.waitMate && x.anomaly?.inTotal !== false).slice(0, 2);
+    eq(pick.length, 2, "가족이 고를 바로 보낼 수 있는 두 건");
+    const d = await c.api("POST", "/api/claims", { caseIds: pick.map((x) => x.id) });
+    eq(d.status, 200, "가족이 청구서 준비");
+    await enterQuick(c, "이순돌");
+    await c.go(`/claim/${d.json.claim.id}`);
+    await p.getByRole("heading", { name: "확인하고 보내 주세요" }).waitFor();
+    await c.see("딸 최은서 님이 준비했어요");
+    const sum = p.getByRole("region", { name: "보낼 내용 요약" });
+    await mustSee(sum, "가족 준비 보내기 화면의 확인 요약");
+    match(await c.text(sum), new RegExp(`${pick[0].hospitalName} 외 1곳 2건`), "요약의 병원·건수(한 줄)");
+    const boxes = p.getByRole("group", { name: /동의/ }).getByRole("checkbox");
+    eq(await boxes.count(), 2, "동의 칸 수");
+    for (let i = 0; i < 2; i++) {
+      eq(await boxes.nth(i).isChecked(), false, `동의 칸 ${i + 1}은 기본으로 비어 있다`);
+      await mustSee(boxes.nth(i), `가족 준비 보내기 화면의 동의 칸 ${i + 1}`);
+    }
+    await mustSee(p.getByRole("button", { name: "보내기", exact: true }), "가족 준비 보내기 단추");
+    const full = p.getByRole("region", { name: "동의하는 내용" });
+    ok(await full.isVisible(), "동의 전문은 접지 않고 보인다");
+    match(await c.text(full), /보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요\./, "동의 전문");
+    ok(await p.evaluate(() => document.querySelector('[aria-label="동의하는 내용"]').getBoundingClientRect().top
+      >= document.querySelector(".f-send").getBoundingClientRect().bottom), "동의 전문은 보내기 단추 아래");
+    await c.shot("가족 준비 보내기 첫 화면");
+    eq((await c.api("DELETE", `/api/claims/${d.json.claim.id}`)).status, 200, "시험용 청구서 지우기");
+    await enterQuick(c, "김영자");
+  });
+
+  s.step("동의 전 처음 화면(한옥분): 세 동의 칸과 '놓친 보험금 찾기' 단추가 첫 화면 안 — 무엇을 왜 보는지는 단추 아래", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "한옥분");
+    await c.go("/home");
+    for (const re of [/^1\. 카드 결제내역/, /^2\. 보험금 청구·지급 이력/, /^3\. 실손24 진료내역 조회/]) {
+      const box = p.getByRole("checkbox", { name: re });
+      eq(await box.isChecked(), false, `${re} 칸은 기본으로 비어 있다`);
+      await mustSee(box, `동의 칸 ${re}`);
+    }
+    const find = p.getByRole("button", { name: "놓친 보험금 찾기" });
+    await mustSee(find, "'놓친 보험금 찾기' 단추");
+    ok(await find.isDisabled(), "동의 전에는 찾기 단추가 꺼져 있어야 한다");
+    const why = p.getByRole("heading", { name: "무엇을 왜 보나요?" });
+    ok(await why.isVisible(), "자세한 설명은 접지 않고 보인다");
+    ok(await p.evaluate(() => [...document.querySelectorAll("h3")].find((h) => h.textContent.includes("무엇을 왜 보나요")).getBoundingClientRect().top
+      >= [...document.querySelectorAll("button")].find((x) => x.textContent.includes("놓친 보험금 찾기")).getBoundingClientRect().bottom), "설명은 찾기 단추 아래");
+    await c.shot("동의 전 처음 화면 첫 화면");
+    await enterQuick(c, "김영자");
+  });
+
+  s.step("목록에 없는 진료 올리기(/upload): '사진 찍기'·'찍어 둔 사진 고르기'가 첫 화면 안 — '왜 목록에 없을까요'는 단추 아래 '자세히' (반대 검토 ADV-10)", async (c) => {
+    const p = c.page;
+    await c.go("/upload");
+    await p.getByRole("heading", { name: "목록에 없는 진료 올리기", level: 1 }).waitFor();
+    await mustSee(p.locator("label.file-btn").filter({ hasText: "사진 찍기" }), "/upload 의 '사진 찍기'");
+    await mustSee(p.locator("label.file-btn").filter({ hasText: "찍어 둔 사진 고르기" }), "/upload 의 '찍어 둔 사진 고르기'");
+    const why = p.locator("details > summary").filter({ hasText: "왜 목록에 없을까요" });
+    eq(await why.count(), 1, "'왜 목록에 없을까요'는 접힌 '자세히'");
+    ok(await p.evaluate(() => [...document.querySelectorAll("summary")].find((x) => x.textContent.includes("왜 목록에 없을까요")).getBoundingClientRect().top
+      >= document.querySelector("label.file-btn").getBoundingClientRect().bottom), "설명은 단추 아래");
+    await c.shot("목록에 없는 진료 올리기 첫 화면");
   });
 
   s.step("Tab 으로 6화면을 돌아도 초점이 머리말·아래 메뉴·합계 띠에 가려지지 않는다 (WCAG 2.4.11)", async (c) => {
@@ -1912,7 +2072,7 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
     eq(out.join(" / "), "", "초점이 가려진 곳");
   });
 
-  s.step("axe-core: 16화면에서 serious·critical 위반 0 (target-size · label-content-name-mismatch 를 켬)", async (c) => {
+  s.step("axe-core: 18화면(/me·/print 포함)에서 serious·critical 위반 0 (target-size · label-content-name-mismatch 를 켬)", async (c) => {
     const p = c.page;
     const bad = [];
     const check = async (label) => { for (const v of await axeSerious(p)) bad.push(`${label}: ${v}`); };
@@ -1951,6 +2111,9 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
     await c.go("/alerts"); await check("알림");
     await c.go("/family"); await check("가족");
     await c.go("/assistant"); await check("도우미");
+    // (6차 검증 O3) 6차에 생긴 화면 — 내 정보(동의 거두기)·한 장 요약(인쇄)
+    await c.go("/me"); await check("내 정보");
+    await c.go("/print"); await check("한 장 요약");
     eq(bad.join("\n      "), "", "axe serious·critical 위반");
   });
 }, { width: 360, height: 740, fontStep: 2, speech: true });
@@ -1958,13 +2121,21 @@ scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 �
 // ───────────────────────── L. 도우미와 경계 방어 (6차 A01 · A13) ─────────────────────────
 
 scenario("L", "도우미(AI 고지·정해 둔 안내·사기 경고·모르면 모른다)와 경계 방어(보안 머리·다른 사이트 POST 403·요청이 너무 잦으면 429)", (s) => {
-  s.step("보안 머리 5종이 있고 X-Powered-By 는 없다", async (c) => {
+  s.step("보안 머리 5종이 있고 X-Powered-By 는 없다 — CSP 는 빌드 서버(E2E_SERVER=start)면 전체 강제, 개발 서버면 강제 4개 + Report-Only", async (c) => {
     const r = await c.page.request.get(c.base + "/", { failOnStatusCode: false });
     const h = r.headers();
     for (const k of ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy"]) {
       ok(h[k], `보안 머리 ${k} 가 있어야 한다`);
     }
-    ok(h["content-security-policy-report-only"], "CSP Report-Only 머리");
+    // (6차 검증 P4) 빌드 서버에서 위반 0 을 확인하고 운영 빌드는 전체 정책을 강제로 옮겼다. 개발 서버는 React 의 eval·HMR 때문에 그대로
+    if (process.env.E2E_SERVER === "start") {
+      match(h["content-security-policy"], /default-src 'self'.*script-src 'self' 'unsafe-inline'.*frame-ancestors 'none'/, "CSP 전체 강제(빌드 서버)");
+      ok(!/unsafe-eval/.test(h["content-security-policy"]), "빌드 서버 CSP 에 unsafe-eval 이 없어야 한다");
+      eq(h["content-security-policy-report-only"], undefined, "빌드 서버 CSP Report-Only (없어야 한다)");
+    } else {
+      eq(h["content-security-policy"], "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'", "CSP 강제 4개(개발 서버)");
+      match(h["content-security-policy-report-only"], /default-src 'self'.*'unsafe-eval'/, "CSP Report-Only(개발 서버)");
+    }
     eq(h["x-frame-options"], "DENY", "X-Frame-Options");
     eq(h["x-content-type-options"], "nosniff", "X-Content-Type-Options");
     eq(h["x-powered-by"], undefined, "X-Powered-By (없어야 한다)");
@@ -2168,7 +2339,7 @@ scenario("M", "6차 UI-2 — 창구 카드·한 장 요약(A06) · 이 진료 �
     await enterQuick(c, "최은서");
     await c.go("/family");
     const t = await c.text(c.page.getByRole("region", { name: "어르신이 직접 보내기 어려워지면" }));
-    for (const w of ["지정대리청구인", "배우자 또는 3촌 이내 친족, 2명까지", "무기명 대리청구인", "배우자·직계존비속", "피보험자 본인 계좌",
+    for (const w of ["지정대리청구인", "배우자 또는 3촌 이내 친족, 2명까지", "무기명 대리청구인", "배우자·직계존비속", "보험금을 받는 분(수익자) 계좌", /* (6차 검증 O2) 조사 기록 F19 의 말 — 전에는 '피보험자 본인 계좌' */
       "2026년 7월 1일 이후 새로 맺은 계약부터", "실손보험에도 적용되는지는 확인이 필요해요", "성년후견", "위임장, 인감증명서 또는 본인서명사실확인서, 대리인 신분증",
       "청구이음이 대신 처리하지는 않고"]) {
       ok(t.includes(w), `대리 청구 안내에 '${w}'`);

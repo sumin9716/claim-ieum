@@ -8,7 +8,7 @@
 import { audit, helpersOf, markLinked, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
 import { notify } from "./notice";
-import { demoNow, tx } from "../db";
+import { all, demoNow, run, tx } from "../db";
 import { deptsOf, findHospitalByName } from "../hospital";
 import { cardPayments } from "../mydata";
 import { blockReason, inquire } from "../silson24";
@@ -127,6 +127,18 @@ export function findGaps(ctx: Ctx): FindResult {
       });
       cases.push(made);
       createdIds.push(made.id);
+    }
+
+    // (6차 검증 ADV-09) 동의를 거둘 때 남긴 '이미 다른 곳에서 청구했어요' 표시: 같은 원본 진료(병원 진료 기록·카드 결제)의 건을 다시
+    // claimed_elsewhere 로 둔다(건 화면에서 되돌릴 수 있다). 쓴 표시는 지운다 — 이제 건이 그 표시를 갖는다. 맞는 건이 없으면(병원이 응답하지
+    // 않아 이번에 빠짐 등) 다음 찾기를 위해 남긴다
+    for (const m of all<{ rowid: number; visitId: string | null; cardPaymentId: string | null }>(
+      "SELECT rowid, visitId, cardPaymentId FROM ci_elsewhere WHERE userId = ?", subject.id,
+    )) {
+      const c = cases.find((x) => (m.visitId && x.visitId === m.visitId) || (m.cardPaymentId && x.cardPaymentId === m.cardPaymentId));
+      if (!c) continue;
+      if (isOpen(c) && !(c.stage === "skipped" && c.skipReason === "claimed_elsewhere")) patchLocal(c, { stage: "skipped", skipReason: "claimed_elsewhere" });
+      run("DELETE FROM ci_elsewhere WHERE rowid = ?", m.rowid);
     }
 
     adoptOrphans(subject);

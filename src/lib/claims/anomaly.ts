@@ -29,6 +29,13 @@ export interface IdEditRecord {
   fields: IdField[];
   unverified: IdField[];
   at: string;
+  /**
+   * (6차 검증 P1) 고친 병원 칸이 등록 기관으로 풀리는데 판독한 그대로의 값은 그 기관이 아니다 — 서류를 다른 기관의 것으로 옮겼다.
+   * 판정 입력 AnomalyCase.idChanged 가 된다(같은 날·같은 금액 짝을 잡는 조건)
+   */
+  moved?: boolean;
+  /** (6차 검증 P1) moved 이고 서류가 붙어 있던 건이 다른 등록 기관의 건이었다 — 새 건으로 다시 묶지 않고 원래 건에 '확인 필요'로 두었다 */
+  away?: boolean;
 }
 export const idEditOf = (p: StoredParsed | null): IdEditRecord | null =>
   ((p as (StoredParsed & { idEdit?: IdEditRecord }) | null)?.idEdit ?? null);
@@ -42,22 +49,26 @@ type DocLike = Pick<DocRow, "caseId" | "status" | "readState" | "parsed">;
 /** 청구이음의 건(과 그 건에 붙은 서류의 '사람이 고친 식별 칸' 기록)을 판정 입력 모양으로 옮긴다 */
 export function anomalyCasesOf(cases: readonly CaseLike[], docs: readonly DocLike[]): AnomalyCase[] {
   return cases.map((c) => {
-    const edits = docs
+    const all = docs
       .filter((d) => d.caseId === c.id && d.status !== "rejected" && d.readState === "done")
       .map((d) => idEditOf(d.parsed))
-      .filter((e): e is IdEditRecord => !!e && e.unverified.length > 0);
+      .filter((e): e is IdEditRecord => !!e);
+    const edits = all.filter((e) => e.unverified.length > 0);
     const fields = [...new Set(edits.flatMap((e) => e.unverified))];
     return {
       id: c.id, visitId: c.visitId, date: c.date, endDate: c.endDate, paid: c.paid, hospitalName: c.hospitalName,
       registered: !!c.hospitalId, receiptNo: c.receiptNo, foundBy: c.foundBy,
       editedId: fields.length ? { by: edits.some((e) => e.by !== c.userId) ? "family" : "self", fields } : null,
+      // (6차 검증 P1) 사람이 서류를 다른 등록 기관의 것으로 옮겼다 — 둘 다 등록 기관이어도 같은 날·같은 금액 짝을 잡는다
+      // 카드 결제·실손24 로 찾은 건에 붙은 고침은 그 독립된 기록과 맞춘 것이라 넣지 않는다 — 올린 서류로만 생긴 건에만
+      idChanged: all.some((e) => !!e.moved) && c.foundBy.split(",").every((x) => x.trim() === "upload"),
     };
   });
 }
 
 /** 같은 진료로 보이는 짝 가운데 '의심 쪽'의 무게: 사람이 고친 칸 > 등록되지 않은 기관 > 올린 서류로만 생긴 건 (같으면 나중에 생긴 건) */
 const suspicion = (a: AnomalyCase) =>
-  (a.editedId ? 4 : 0) + (!a.registered ? 2 : 0) + (a.foundBy.split(",").every((x) => x.trim() === "upload") ? 1 : 0);
+  (a.editedId || a.idChanged ? 4 : 0) + (!a.registered ? 2 : 0) + (a.foundBy.split(",").every((x) => x.trim() === "upload") ? 1 : 0);
 
 /**
  * 그 사람의 건 전체를 다시 판정해 저장하고, 새로 신호가 붙은 건을 본인에게 알린다 (같은 건은 한 번만 — ci_notices 'anomaly:<건>').

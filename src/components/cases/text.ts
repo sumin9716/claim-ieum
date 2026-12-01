@@ -279,10 +279,24 @@ export interface CardData {
   batchKey: string | null;
   /** (6차 A10) 이상 신호 — 화면은 글자 그대로 보인다 (CaseView.anomaly) */
   anomaly: { why: string; mateId: string | null; inTotal: boolean } | null;
+  /** (6차 검증 ADV-01) 사람이 고친 병원 이름(등록 기관에 풀리지 않음) — 이름 옆에 '(직접 고친 이름 — 확인 전)' (CaseView.nameEdited) */
+  nameEdited: boolean;
 }
 
-/** '바로 보낼 수 있는 건'인가: 청구서를 만들 수 있고, 같은 날 짝 건을 기다리지 않는다 (6차 — 5차 남은 한계) */
-export const canSendNow = (c: Pick<CaseView, "nextAction" | "waitMate">) => c.nextAction === "send" && !c.waitMate;
+/** (6차 검증 ADV-02) 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심) — 본체 view.isSuspect 와 같은 판단 */
+export const suspectOf = (c: { anomaly?: { inTotal: boolean } | null }) => !!c.anomaly && !c.anomaly.inTotal;
+
+/**
+ * '바로 보낼 수 있는 건'인가: 청구서를 만들 수 있고, 같은 날 짝 건을 기다리지 않는다 (6차 — 5차 남은 한계).
+ * (6차 검증 ADV-02) 중복 의심 건도 아니다 — 미리 고르기·'모두 고르기'에서 빠지고, '확인해 주세요'를 거쳐 따로 청구한다
+ */
+export const canSendNow = (c: Pick<CaseView, "nextAction" | "waitMate"> & { anomaly?: { inTotal: boolean } | null }) =>
+  c.nextAction === "send" && !c.waitMate && !suspectOf(c);
+
+/** (6차 검증 ADV-01) 사람이 고친 병원 이름 옆에 붙이는 말 — 이름은 글자 그대로(링크로 만들지 않고) 보인다 */
+export const EDITED_NAME_TAG = "직접 고친 이름 — 확인 전";
+/** 화면·읽어 주기에 쓰는 병원 이름: 사람이 고친 이름이면 '(직접 고친 이름 — 확인 전)'을 붙인다 */
+export const shownName = (c: { hospitalName: string; nameEdited?: boolean }) => (c.nameEdited ? `${c.hospitalName} (${EDITED_NAME_TAG})` : c.hospitalName);
 
 export function toCard(c: CaseView): CardData {
   return {
@@ -297,6 +311,7 @@ export function toCard(c: CaseView): CardData {
     priorityWhy: c.priority?.why ?? "",
     batchKey: c.batchKey ?? null,
     anomaly: c.anomaly ? { why: c.anomaly.why, mateId: c.anomaly.mateId, inTotal: c.anomaly.inTotal } : null,
+    nameEdited: !!c.nameEdited,
   };
 }
 
@@ -324,10 +339,18 @@ export interface NextStep {
 }
 
 type StepInput = Pick<CaseView, "id" | "nextAction" | "waitMate" | "mayNotPay" | "missing" | "route" | "s24Now" | "hospitalName">
-  & { readyMates?: readonly { id: string }[]; counterDocs?: readonly { label: string }[] };
+  & { readyMates?: readonly { id: string }[]; counterDocs?: readonly { label: string }[]; anomaly?: { inTotal: boolean } | null };
 
 export function nextStepOf(c: StepInput, canDraft: boolean): NextStep {
   const offline = c.s24Now === "HOSPITAL_OFFLINE";
+  // (6차 검증 ADV-02) 같은 진료로 보이는 건이 하나 더 있다 — 먼저 확인하고, 다른 진료가 맞으면 이 건만 따로 청구서를 준비한다
+  if (c.nextAction === "send" && suspectOf(c)) {
+    const doing = "같은 진료가 두 번 잡혔는지 먼저 확인하기";
+    return {
+      tone: "review", title: "🔎 같은 진료로 보이는 건이 있어요", doing, brief: doing,
+      label: canDraft ? "확인했어요 — 이 건만 따로 청구서 준비하기" : "보기", href: canDraft ? `/claim?cases=${c.id}` : `/gaps/${c.id}`,
+    };
+  }
   if (c.nextAction === "send" && c.waitMate) {
     const doing = "같은 날 다른 건의 서류를 먼저 챙기기";
     return { tone: "mate", title: "🔗 같은 날 다른 건과 함께 보내야 해요", doing, brief: doing, label: "함께 보낼 건 보기", href: `/gaps/${c.id}` };

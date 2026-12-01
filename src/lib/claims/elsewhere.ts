@@ -10,7 +10,7 @@ import { AppError, audit, type Ctx } from "../core";
 import { tx } from "../db";
 import { koDate } from "../format";
 import { applyDocs, isDead, refreshStages, zeroText } from "./board";
-import { notify } from "./notice";
+import { noticeName, notify } from "./notice";
 import { docsOfUser, getCase, updateCase } from "./store";
 import { caseView, type CaseView } from "./view";
 
@@ -38,11 +38,11 @@ export function markClaimedElsewhere(ctx: Ctx, caseId: string, undo = false): Ca
     }
     refreshStages(subject);
     audit(ctx.me.id, subject.id, undo ? "case.elsewhere.undo" : "case.elsewhere", c.id);
-    // 가족이 바꿨으면 본인에게 알린다 (링크·전화번호·계좌번호 없는 글 — ./notice)
+    // 가족이 바꿨으면 본인에게 알린다 (링크·전화번호·계좌번호 없는 글 — ./notice. 병원 이름은 등록 기관의 것만 — 6차 검증 ADV-01)
     if (ctx.me.id !== subject.id) {
       notify(
         subject.id, "case", undo ? `${ctx.me.name} 님이 '다른 곳에서 청구했어요' 표시를 되돌렸어요` : `${ctx.me.name} 님이 진료를 '이미 다른 곳에서 청구했어요'로 표시했어요`,
-        `${koDate(c.date)} ${c.hospitalName} 진료예요. ${undo ? "다시 받을 돈으로 세요." : "받을 돈 합계에서 뺐어요. 잘못 표시했으면 되돌릴 수 있어요."}`,
+        `${koDate(c.date)} ${noticeName(c)} 진료예요. ${undo ? "다시 받을 돈으로 세요." : "받을 돈 합계에서 뺐어요. 잘못 표시했으면 되돌릴 수 있어요."}`,
         `/gaps/${c.id}`,
       );
     }

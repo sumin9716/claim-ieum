@@ -10,7 +10,7 @@
  *   same_visit         같은 원본 진료 기록(visitId)이 다른 건에도 있다
  *   receipt_reused     같은 영수증 번호가 다른 건에도 쓰였다
  *   duplicate_suspect  같은 날·같은 낸 돈·다른 병원 이름의 건이 있다 — 단 둘 가운데 하나라도 사람이 식별 칸을 고쳤거나 등록되지 않은
- *                      기관일 때만 (의원 1,500원·약국 1,000원 같은 정액 본인부담은 같은 날 다른 병원에서 흔히 겹친다 — critic A10)
+ *                      기관이거나, 사람이 서류를 다른 등록 기관으로 옮겼을 때(idChanged — 6차 검증 P1)만 (의원 1,500원·약국 1,000원 같은 정액 본인부담은 같은 날 다른 병원에서 흔히 겹친다 — critic A10)
  *   id_edited          사람이 고친 병원 이름·사업자번호·요양기관기호가 등록된 기관과 맞지 않는다, 또는 가족이 환자 이름을 고쳤다
  *   unregistered_high  등록되지 않은 기관의 진료가 올린 서류로 새로 생겼고 낸 돈이 10만원 이상이다
  *
@@ -39,6 +39,11 @@ export interface AnomalyCase {
   editedId: { by: "self" | "family"; fields: IdField[] } | null;
   /** 이 건이 생긴 길 (GapCase.foundBy — card·s24·upload, 쉼표로 여러 개) */
   foundBy: string;
+  /**
+   * (6차 검증 P1) 사람이 고친 병원 칸이 등록 기관으로 풀리지만 판독한 그대로의 값은 그 기관이 아니다(서류를 다른 등록 기관으로 옮김).
+   * editedId 는 '등록 기관과 맞지 않는 칸'만 담아 이런 고침이 보이지 않았다 — 없으면 false 로 본다
+   */
+  idChanged?: boolean;
 }
 
 export interface AnomalyInput {
@@ -83,7 +88,7 @@ export function anomalyOf(input: AnomalyInput): Anomaly | null {
   if (t.paid > 0) {
     const days = new Set([t.date, t.endDate]);
     const o = others.find((x) => x.paid === t.paid && (days.has(x.date) || days.has(x.endDate)) && norm(x.hospitalName) !== norm(t.hospitalName)
-      && (!!t.editedId || !t.registered || !!x.editedId || !x.registered));
+      && (!!t.editedId || !t.registered || !!x.editedId || !x.registered || !!t.idChanged || !!x.idChanged));
     if (o) {
       return {
         kind: "duplicate_suspect", mateId: o.id,

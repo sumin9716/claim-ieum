@@ -4,12 +4,15 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { koDate, won } from "@/lib/format";
 import { Dday, RouteLine } from "./parts";
-import { ASK_FIRST_LINE, INPATIENT_DEADLINE, KIND_ICON, KIND_LABEL, MAY_NOT_PAY_TITLE, periodText, rangeWon, type CardData } from "./text";
+import { ASK_FIRST_LINE, EDITED_NAME_TAG, INPATIENT_DEADLINE, KIND_ICON, KIND_LABEL, MAY_NOT_PAY_TITLE, canSendNow, periodText, suspectOf, rangeWon, type CardData } from "./text";
 
 export type GapFilter = "all" | "send" | "docs" | "urgent";
 
-/** 바로 보낼 수 있는 건: 청구서를 만들 수 있고 같은 날 짝 건을 기다리지 않는다 (6차 — waitMate 건은 혼자 보내면 0원) */
-const sendNow = (c: CardData) => c.nextAction === "send" && !c.waitMate;
+/**
+ * 바로 보낼 수 있는 건: 청구서를 만들 수 있고 같은 날 짝 건을 기다리지 않는다 (6차 — waitMate 건은 혼자 보내면 0원).
+ * 중복 의심 건(받을 돈에 세지 않는 쪽)도 아니다 — '모두 고르기'에서 빠진다 (6차 검증 ADV-02)
+ */
+const sendNow = (c: CardData) => canSendNow(c);
 
 const FILTERS: { id: GapFilter; label: string; test: (c: CardData) => boolean }[] = [
   { id: "all", label: "전체", test: () => true },
@@ -44,6 +47,8 @@ function Card({ c, picked, onPick, canDraft, lockedWhy }: {
       </div>
       <h3 id={`t-${c.id}`} className="case-title">
         <Link href={`/gaps/${c.id}`}>{c.hospitalName}</Link>
+        {/* 사람이 고친 이름은 글자 그대로, 확인 전이라고 붙여 보인다 (6차 검증 ADV-01) */}
+        {c.nameEdited && <span className="tag f-grey"> {EDITED_NAME_TAG}</span>}
       </h3>
       <p className="muted">{periodText(c.date, c.endDate, koDate)}{c.dept ? ` · ${c.dept}` : ""}</p>
       {c.kind === "inpatient" && <p className="muted note-line">{INPATIENT_DEADLINE}</p>}
@@ -72,6 +77,8 @@ function Card({ c, picked, onPick, canDraft, lockedWhy }: {
             : <button type="button" className="btn primary" disabled aria-describedby={hintId}>청구서 준비하기</button>
         ) : c.waitMate ? (
           <Link className="btn primary" href={`/gaps/${c.id}#mates`}>함께 보낼 건 보기</Link>
+        ) : c.nextAction === "send" && suspectOf(c) ? (
+          <Link className="btn primary" href={`/gaps/${c.id}`}>같은 진료인지 확인하기</Link>
         ) : c.nextAction === "review" ? (
           <Link className="btn primary" href={`/gaps/${c.id}#review`}>읽은 값 확인하기</Link>
         ) : c.mayNotPay ? (

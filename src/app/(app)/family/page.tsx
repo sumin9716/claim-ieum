@@ -5,7 +5,7 @@ import { DecideRequest } from "@/components/flow/DecideRequest";
 import { Box } from "@/components/flow/Parts";
 import { ProxyGuide } from "@/components/Safety";
 import { SCOPE_LABEL, familyActs, koDateTime, rangeText, whereText } from "@/components/flow/text";
-import { daysLeftSay, nextStepOf } from "@/components/cases/text";
+import { daysLeftSay, nextStepOf, shownName } from "@/components/cases/text";
 import { casesOf, claimsOf, summaryFor, type ClaimView } from "@/lib/claims";
 import { auditOf, delegationsOf, getUser, type DelegationView } from "@/lib/core";
 import { koDate, won } from "@/lib/format";
@@ -185,7 +185,8 @@ function UrgentFirst({ links }: { links: DelegationView[] }) {
           <div key={d.id} className="f-urgent-one">
             {top && step ? (
               <>
-                <p className="f-title">{d.seniorName} 님 — {top.hospitalName} {koDate(top.date)} 진료</p>
+                {/* 사람이 고친 병원 이름은 '(직접 고친 이름 — 확인 전)'을 붙여 글자 그대로 (6차 검증 ADV-01) */}
+                <p className="f-title">{d.seniorName} 님 — {shownName(top)} {koDate(top.date)} 진료</p>
                 <p><strong>{koDate(top.deadline)}까지</strong> · {daysLeftSay(top.daysLeft)} · {what}</p>
                 {top.priority?.why && <p className="f-sub"><span aria-hidden>👉 </span>{top.priority.why}</p>}
                 <ActionButton path="/api/acting" data={{ seniorId: d.seniorId }} goto={canDraft ? step.href : `/gaps/${top.id}`} busyText="들어가고 있어요…">

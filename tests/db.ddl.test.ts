@@ -148,13 +148,14 @@ describe("② 실행 — DB 를 연 뒤 요청 처리 중 DDL 문장 0", () => {
 });
 
 describe("③ 두 테이블은 처음부터 있고, 되돌리기가 비운다", () => {
-  it("ci_unreachable · ci_claim_meta 가 모듈 스키마에 들고(tables), DB 판은 9", () => {
+  it("ci_unreachable · ci_claim_meta 가 모듈 스키마에 들고(tables), DB 판은 10 (6차 검증 ADV-09 에서 9 → 10)", () => {
     const names = all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name);
     expect(names).toEqual(expect.arrayContaining(["ci_unreachable", "ci_claim_meta"]));
     expect(CLAIMS_MODULE.tables).toEqual(expect.arrayContaining(["ci_unreachable", "ci_claim_meta"]));
     expect(CLAIMS_MODULE.schema).toMatch(/CREATE TABLE ci_unreachable \(/);
     expect(CLAIMS_MODULE.schema).toMatch(/CREATE TABLE ci_claim_meta \(/);
-    expect(get<{ user_version: number }>("PRAGMA user_version")!.user_version).toBe(9);
+    // (6차 검증 ADV-09) ci_elsewhere(동의를 거둘 때 남기는 '다른 곳에서 청구' 표시)를 더해 판을 10 으로 올렸다 — 옛 DB 는 새로 만든다
+    expect(get<{ user_version: number }>("PRAGMA user_version")!.user_version).toBe(10);
   });
 
   it("되돌리기 뒤에는 조회하지 못한 병원 기록과 청구서 덧정보가 비어 있다", () => {

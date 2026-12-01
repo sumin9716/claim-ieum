@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 import { AppError, audit, getUser, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
-import { noticeProblem, notify } from "./notice";
+import { checkEditedName, noticeName, notify } from "./notice";
 import { refreshAnomalies, type IdEditRecord } from "./anomaly";
 import type { IdField } from "../ai/anomaly";
 import { today, tx } from "../db";
@@ -1116,9 +1116,14 @@ function cleanValue(key: FieldKey, v: unknown): string | number | null {
     return s;
   }
   if (s.length > 80) throw new AppError("글자가 너무 길어요.");
-  // (6차 A10) 병원 이름은 건 이름이 되어 알림 글로도 옮겨진다 — 주소·전화번호·계좌번호 모양은 받지 않는다 (알림 문구 규칙과 같은 검사)
-  if (key === "hospitalName" && noticeProblem(s)) throw new AppError("병원 이름에는 주소·전화번호 같은 것을 넣을 수 없어요. 서류에 적힌 병원 이름만 적어 주세요.");
-  if (key === "patientName" || key === "hospitalName") return s.replace(/\s+/g, key === "patientName" ? "" : " ");
+  // (6차 A10 · 검증 ADV-01) 병원 이름은 건 이름이 되어 화면·도우미로 옮겨진다 — 먼저 정규화(NFKC·공백·대시)한 뒤 알림 문구 규칙을 보고
+  // (전에는 정규화 앞에서 봐 '010  1234  5678'(공백 두 칸)이 통과했다), 지시 낱말·허용 글자(한글·영문·숫자·공백·괄호·가운뎃점)·숫자 수·30자를 본다
+  if (key === "hospitalName") {
+    const r = checkEditedName(s);
+    if ("problem" in r) throw new AppError(r.problem);
+    return r.value;
+  }
+  if (key === "patientName") return s.replace(/\s+/g, "");
   return s;
 }
 
@@ -1332,13 +1337,13 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.checks.push({
         id: "id_edit", label: "사람이 고친 병원 정보", ok: offIds.length === 0,
         detail: offIds.length
-          ? `${ctx.me.name} 님이 고친 ${josa(offIds.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} 등록된 병원과 맞지 않아요${current ? " — 원래 진료 건에 그대로 두었어요" : ""}`
+          ? `${ctx.me.name} 님이 고친 ${josa(offIds.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} ${idEdit.away ? "이 진료의 병원과 달라요" : "등록된 병원과 맞지 않아요"}${current ? " — 원래 진료 건에 그대로 두었어요" : ""}`
           : `${ctx.me.name} 님이 고친 ${josa(idEdit.fields.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} ${current && !current.hospitalId && !j.hospital ? "원래 진료 건의 병원과" : "등록된 병원과"} 맞아요`,
       });
     }
     if (pin) {
       j.status = "review";
-      j.issues.unshift(idEditIssue(offIds));
+      j.issues.unshift(idEditIssue(offIds, idEdit?.away ? current : null));
       for (const k of offIds) if (!j.reviewFields.includes(k)) j.reviewFields.push(k);
     }
     if (unasked.length && j.status !== "rejected") {
@@ -1409,18 +1414,39 @@ function idEditFor(ctx: Ctx, p: StoredParsed, ocrIds: OcrIds, j: Judged, current
   const fields = ID_KEYS.filter((k) => !sameId(k, strField(p, k), ocrIds[k] ?? null));
   if (!fields.length) return null;
   const h = j.hospital;
+  // (6차 검증 P1) 고친 병원 칸이 등록된 기관(h)으로 풀리는데, 판독한 값 그대로는 그 기관이 아니다 — 사람이 서류를 다른 기관의 것으로 옮겼다
+  const hospFields = fields.filter((k) => k !== "patientName");
+  const ocrH = ocrHospitalOf(ocrIds);
+  const moved = !!h && hospFields.length > 0 && ocrH?.id !== h.id;
+  // 그 서류가 붙어 있던 건이 다른 등록 기관의 건이면 새 건으로 다시 묶지 않는다(원래 건에 '확인 필요'로 둔다). 판독한 번호가 그 기관이면 지금처럼 옮긴다
+  const away = moved && !!current?.hospitalId && current.hospitalId !== h!.id;
   const unverified = fields.filter((k) => {
     const v = strField(p, k);
     if (k === "patientName") return ctx.me.id !== ctx.subject.id;
+    if (away) return true;
     if (h) return k === "hospitalName" ? normName(v) !== normName(h.name) : k === "bizNo" ? digitsOnly(v) !== digitsOnly(h.bizNo) : v !== h.id;
     return !(k === "hospitalName" && !!current && !current.hospitalId && normName(v) === normName(current.hospitalName));
   });
-  return { by: ctx.me.id, fields, unverified, at: today() };
+  return { by: ctx.me.id, fields, unverified, at: today(), ...(moved ? { moved: true } : {}), ...(away ? { away: true } : {}) };
 }
 
-const idEditIssue = (off: readonly FieldKey[]) =>
-  `고치신 ${josa(off.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} 등록된 병원과 맞지 않아요. 이 진료의 서류라면 서류에 적힌 그대로 고쳐 주세요. `
-  + "다른 병원의 서류라면 이 서류를 지우고, 진료를 고르지 않고 다시 올려 주세요";
+/** 판독한 그대로의 식별 칸(처음 고치기 전)이 가리키는 등록 기관: 사업자등록번호 → 요양기관기호 → 상호(그대로 같은 것만). 없으면 null (6차 검증 P1) */
+function ocrHospitalOf(ids: OcrIds) {
+  const biz = digitsOnly(ids.bizNo);
+  if (biz) {
+    const h = listHospitals().find((x) => digitsOnly(x.bizNo) === biz);
+    if (h) return h;
+  }
+  if (ids.hospitalCode) {
+    const h = getHospital(ids.hospitalCode);
+    if (h) return h;
+  }
+  return ids.hospitalName ? findHospitalByName(normName(ids.hospitalName)) ?? null : null;
+}
+
+const idEditIssue = (off: readonly FieldKey[], away: CaseRow | null = null) =>
+  `고치신 ${josa(off.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} ${away ? `이 진료의 병원(${away.hospitalName})과 달라요` : "등록된 병원과 맞지 않아요"}. `
+  + "이 진료의 서류라면 서류에 적힌 그대로 고쳐 주세요. 다른 병원의 서류라면 이 서류를 지우고, 진료를 고르지 않고 다시 올려 주세요";
 
 const unaskedIssue = (unasked: readonly FieldKey[], changes: Record<string, [unknown, unknown]>) => {
   const what = unasked.map((k) => `${MONEY_LABEL[k]} ${won(Number(changes[k][0] ?? 0))} → ${won(Number(changes[k][1] ?? 0))}`).join(", ");
@@ -1495,7 +1521,8 @@ function askedFields(doc: DocRow): Set<FieldKey> {
 /** 알림 등에 쓰는 서류 이름: '수성튼튼정형외과의원 2024-01-12 진료의 진료비 계산서·영수증' (조사는 josa 로 붙인다) */
 const docName = (d: DocRow) => {
   const label = d.docType === "unknown" ? "알 수 없는 서류" : DOC_LABEL[d.docType];
-  const where = [d.hospitalName, d.periodStart].filter(Boolean).join(" ");
+  // 알림 글에 쓰인다 — 등록 기관으로 정해지지 않은 서류의 이름(사진에서 읽거나 사람이 고친 글)은 옮기지 않는다 (6차 검증 ADV-01)
+  const where = [d.hospitalName ? noticeName({ hospitalId: d.hospitalId, hospitalName: d.hospitalName }) : null, d.periodStart].filter(Boolean).join(" ");
   return where ? `${where} 진료의 ${label}` : label;
 };
 

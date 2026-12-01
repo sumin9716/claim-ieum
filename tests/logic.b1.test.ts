@@ -271,7 +271,9 @@ describe("A02 — 창구에서 처음부터 달라고 할 서류(counterDocs) ·
   it("서류값과 받을 돈 견주기: 확인서 값(상한 3,000원 — 2017 고시, 현행 확인 필요)이 받을 돈의 큰 쪽보다 크면 말한다", () => {
     expect(CERT_FEE_MAX).toBe(3000);
     expect(certFeeNote(1, 2000)).toContain("서류값");
-    expect(certFeeNote(2, 5000)).toContain("6,000원");
+    // (6차 검증 O1) 서류값의 금액(확인서 상한 3,000원 × 2 — 출처 미확인)은 글에 쓰지 않는다(docs/SOURCES.md 4절). 전에는 '6,000원'이 글에 들어 있었다
+    expect(certFeeNote(2, 5000)).toContain("확인서 2장의 발급 수수료");
+    expect(certFeeNote(2, 5000)).not.toContain("6,000원");
     expect(certFeeNote(1, 50000)).toBeNull();
     expect(certFeeNote(0, 100)).toBeNull();
   });

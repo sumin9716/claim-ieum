@@ -3,7 +3,7 @@
  * `npm run eval:assistant` (scripts/eval-assistant.mts)가 세트마다 이 파일을 한 번씩 돌린다. 기본 `vitest run` 에서는 빠져 있다.
  *
  * 환경 변수 (scripts/eval-assistant.mts 가 옮겨 준다)
- *   EVAL_ASSISTANT_SET    tune | holdout
+ *   EVAL_ASSISTANT_SET    tune | holdout | holdout2 (보류2 — holdout2/questions.holdout2.json 이 없으면 '보류2 없음'으로 건너뜀)
  *   EVAL_ASSISTANT_LABEL  결과를 어느 판 이름으로 적을지 (기본 '최근')
  *   EVAL_ASSISTANT_OUT    assistant-eval.json·md 를 쓸 폴더 (기본 docs/)
  *   EVAL_ASSISTANT_LIVE=1 ANTHROPIC_API_KEY 를 지우지 않는다 (Claude 경로를 실제로 부름 — 기본은 지우고 규칙 답만 잰다)
@@ -33,8 +33,12 @@ const label = env.EVAL_ASSISTANT_LABEL || "최근";
 const root = process.cwd();
 const outDir = env.EVAL_ASSISTANT_OUT || path.join(root, "docs");
 const dir = path.join(root, "tests/eval/assistant");
-const file = set === "tune" ? path.join(dir, "questions.tune.json") : path.join(dir, "holdout/questions.holdout.json");
-const sealPath = path.join(dir, "holdout/SEAL.json");
+const FILES: Record<AssistantSet, { file: string; seal: string | null }> = {
+  tune: { file: path.join(dir, "questions.tune.json"), seal: null },
+  holdout: { file: path.join(dir, "holdout/questions.holdout.json"), seal: path.join(dir, "holdout/SEAL.json") },
+  holdout2: { file: path.join(dir, "holdout2/questions.holdout2.json"), seal: path.join(dir, "holdout2/SEAL.json") },
+};
+const { file, seal: sealPath } = FILES[set] ?? FILES.tune;
 const SENIORS = ["u_kim", "u_lee", "u_jung", "u_han", "u_parkms"];
 
 if (env.EVAL_ASSISTANT_LIVE !== "1") {
@@ -112,15 +116,19 @@ function factsFor(ctx: Ctx): Facts {
   };
 }
 
-it(`도우미 평가 — ${set}`, async () => {
+// 보류2 파일은 재검증자가 옮겨 넣는다 — 없으면 건너뛴다 (파일을 만들지 않는다)
+const missing = !fs.existsSync(file);
+if (missing) console.log(`  [${set}] ${set === "holdout2" ? "보류2 없음" : "문항 파일 없음"} — ${path.relative(root, file)} 가 없어 건너뜁니다.`);
+
+it.skipIf(missing)(`도우미 평가 — ${set}`, async () => {
   expect(today(), "도우미 평가는 기준일 2026-11-27 로 잰다").toBe("2026-11-27");
   const raw = fs.readFileSync(file, "utf8");
   const questions = (JSON.parse(raw) as { questions: Question[] }).questions;
   let seal: AssistantResult["seal"] = null;
-  if (set === "holdout") {
+  if (sealPath) {
     const sha256 = createHash("sha256").update(raw).digest("hex");
     if (env.EVAL_ASSISTANT_SEAL === "1") {
-      fs.writeFileSync(sealPath, JSON.stringify({ file: "questions.holdout.json", questions: questions.length, sha256, sealedAt: new Date().toISOString().slice(0, 10) }, null, 2) + "\n");
+      fs.writeFileSync(sealPath, JSON.stringify({ file: path.basename(file), questions: questions.length, sha256, sealedAt: new Date().toISOString().slice(0, 10) }, null, 2) + "\n");
       console.log(`  보류 문항 봉인: ${sha256}`);
     }
     const sealed = fs.existsSync(sealPath) ? (JSON.parse(fs.readFileSync(sealPath, "utf8")) as { sha256: string }).sha256 === sha256 : false;

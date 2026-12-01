@@ -7,7 +7,7 @@ import { Finder } from "@/components/cases/Finder";
 import { Dday, MoneyLayers } from "@/components/cases/parts";
 import {
   BLOCK_SHORT, INPATIENT_DEADLINE, KIND_LABEL, UPTO_HINT, estimateCaveat, RIDER_MISSING, daysLeftSay, deadlineBasis, deadlineHint, estimateNote,
-  estimateText, isUpTo, nextStepOf, rangeShort, rangeWon,
+  estimateText, isUpTo, nextStepOf, rangeShort, rangeWon, shownName,
 } from "@/components/cases/text";
 import { casesOf, claimsOf, consentOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -20,35 +20,39 @@ function PolicyCard({ policy, third, premium }: { policy: Policy; third: boolean
   const spec = planSpec(policy);
   const riders = spec.plan === "gen3" || spec.plan === "gen4";
   const has: Record<string, number> = { manual: policy.riderManual, injection: policy.riderInjection, mri: policy.riderMri };
+  // (6차 검증 P3) 보험 이름까지만 보이고, 가입한 날·세대·자기부담·특약은 '자세히'로 접는다 — 처음 화면은 할 일과 돈이 먼저
   return (
-    <section className="card" aria-labelledby="policy-h">
+    <section className="card policy-card" aria-labelledby="policy-h">
       <h2 id="policy-h" className="flat">{third ? "가입한 보험" : "내 보험"}</h2>
       <p><strong>{policy.product}</strong></p>
-      <dl className="fields">
-        <dt>가입한 날</dt><dd>{koDate(policy.startDate)}</dd>
-        <dt>상태</dt><dd>{policy.status === "active" ? "✓ 유지 중" : `해지됨${policy.endDate ? ` (${koDate(policy.endDate)})` : ""}`}</dd>
-      </dl>
-      <p>{spec.label}</p>
-      <p className="muted">내가 내는 몫(자기부담금): {spec.selfPay}</p>
-      {riders && (
-        <ul className="plain">
-          {RIDER_KEYS.map((k) => (
-            <li key={k}>{has[k] ? "✓" : "✕"} {RIDER_LABEL[k]} 특약 — {has[k] ? "가입했어요" : RIDER_MISSING[k]}</li>
-          ))}
-        </ul>
-      )}
-      {spec.plan === "gen4" && (
-        <p className="notice">
-          {premium ?? "4세대 실손은 최근 1년 동안 받은 비급여(건강보험이 안 되는 진료) 보험금이 100만원을 넘으면, 다음 갱신 때 비급여 특약 보험료가 오를 수 있어요."}
-        </p>
-      )}
-      {spec.notes.length > 0 && (
-        <details>
-          <summary>이 보험에서 알아 둘 점</summary>
-          <ul className="notes">{spec.notes.map((n) => <li key={n}>{n}</li>)}</ul>
-          <p className="muted">약관을 단순하게 옮긴 모의 규칙이에요. 실제 보험금은 약관과 심사 결과에 따라 달라져요.</p>
-        </details>
-      )}
+      <details className="policy-more">
+        <summary>가입한 날·자기부담·특약 보기</summary>
+        <dl className="fields">
+          <dt>가입한 날</dt><dd>{koDate(policy.startDate)}</dd>
+          <dt>상태</dt><dd>{policy.status === "active" ? "✓ 유지 중" : `해지됨${policy.endDate ? ` (${koDate(policy.endDate)})` : ""}`}</dd>
+        </dl>
+        <p>{spec.label}</p>
+        <p className="muted">내가 내는 몫(자기부담금): {spec.selfPay}</p>
+        {riders && (
+          <ul className="plain">
+            {RIDER_KEYS.map((k) => (
+              <li key={k}>{has[k] ? "✓" : "✕"} {RIDER_LABEL[k]} 특약 — {has[k] ? "가입했어요" : RIDER_MISSING[k]}</li>
+            ))}
+          </ul>
+        )}
+        {spec.plan === "gen4" && (
+          <p className="notice">
+            {premium ?? "4세대 실손은 최근 1년 동안 받은 비급여(건강보험이 안 되는 진료) 보험금이 100만원을 넘으면, 다음 갱신 때 비급여 특약 보험료가 오를 수 있어요."}
+          </p>
+        )}
+        {spec.notes.length > 0 && (
+          <details>
+            <summary>이 보험에서 알아 둘 점</summary>
+            <ul className="notes">{spec.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+            <p className="muted">약관을 단순하게 옮긴 모의 규칙이에요. 실제 보험금은 약관과 심사 결과에 따라 달라져요.</p>
+          </details>
+        )}
+      </details>
     </section>
   );
 }
@@ -69,11 +73,10 @@ export default async function Home() {
       : `${s.name} 님, 안녕하세요. 병원에 다녀오고도 청구하지 않은 보험금이 있는지 찾아 드릴게요. 세 가지 조회에 동의하고 놓친 보험금 찾기 단추를 눌러 주세요.`;
     return (
       <>
-        <div className="row between">
+        <div className="row between greet">
           <h1>{third ? `${s.name} 님의 보험금` : `${s.name} 님, 안녕하세요`}</h1>
           <Speak text={say} />
         </div>
-        <p className="where">우체국보험 앱(모의) 안의 청구이음이에요.</p>
         {consent.revokedAt && (
           // (6차 A18) 동의를 거둔 뒤: 무엇이 남았는지와 다시 동의하면 처음부터 찾는다는 것
           <p className="notice" role="note">
@@ -81,15 +84,18 @@ export default async function Home() {
             {consent.keptClaims > 0 && <> 이미 보낸 청구 {consent.keptClaims}건은 <Link href="/claims">청구 내역</Link>에서 볼 수 있어요.</>}
           </p>
         )}
+        {/* (6차 검증 P2·KNOWN-A03) 세 동의 칸과 찾기 단추를 먼저 — 큰 글씨에서도 첫 화면 안에. 서비스 소개는 찾기 단추·설명 아래로 */}
+        <Finder
+          mode="first" name={s.name} third={third}
+          blocked={third ? `처음 조회 동의는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님이 본인 화면에서 동의하면 여기서도 함께 볼 수 있어요.` : null}
+        />
+        <h2 className="f-h2">청구이음은 이런 일을 해요</h2>
+        <p className="where">우체국보험 앱(모의) 안의 청구이음이에요.</p>
         <ol className="intro">
           <li><span aria-hidden>🔍</span><span>병원·약국에 다녀온 기록을 모아 <strong>아직 청구하지 않은 보험금</strong>을 찾아요.</span></li>
           <li><span aria-hidden>📄</span><span>필요한 서류는 병원이 바로 보내 주거나, <strong>사진을 찍어 올리면</strong> 읽어 드려요.</span></li>
           <li><span aria-hidden>✉️</span><span>청구서를 만들어 드리고, <strong>마지막 보내기는 본인이</strong> 눌러요.</span></li>
         </ol>
-        <Finder
-          mode="first" name={s.name} third={third}
-          blocked={third ? `처음 조회 동의는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님이 본인 화면에서 동의하면 여기서도 함께 볼 수 있어요.` : null}
-        />
         <p className="muted small-print">
           금융위원회가 2027년 1분기에 도입하겠다고 발표한 &lsquo;미청구 보험금 찾기&rsquo;(카드 결제내역 × 신용정보원 청구 이력 대조)에,
           실손24 연결 병원의 진료내역 조회를 더한 모의 화면이에요. 발표된 방식에는 병원 진료내역을 한꺼번에 묻는 단계가 없어, 현금으로 낸 진료는 빠질 수 있어요.
@@ -128,8 +134,9 @@ export default async function Home() {
     const step = nextStepOf({ ...first, counterDocs: first.counterDocs }, ctx.canDraft);
     next = {
       href: `/gaps/${first.id}`, label: "기한이 가까운 것부터 하기",
-      hint: `${deadlineHint(first.hospitalName, first.deadline, first.daysLeft)} ${step.brief}.`,
-      doing: `${first.hospitalName} 진료 — ${step.brief}`,
+      // 사람이 고친 이름은 '(직접 고친 이름 — 확인 전)'을 붙여 글자 그대로 (6차 검증 ADV-01)
+      hint: `${deadlineHint(shownName(first), first.deadline, first.daysLeft)} ${step.brief}.`,
+      doing: `${shownName(first)} 진료 — ${step.brief}`,
     };
   } else if (sum.sendable > 0) {
     next = {
@@ -145,7 +152,7 @@ export default async function Home() {
 
   const say = sum.open
     ? `${whose}받을 수 있는 돈은 ${amount}, 모두 ${sum.open}건이에요.`
-      + (first ? ` 그중 ${first.hospitalName} 진료는 청구 기한이 ${daysLeftSay(first.daysLeft)}.` : "")
+      + (first ? ` 그중 ${shownName(first)} 진료는 청구 기한이 ${daysLeftSay(first.daysLeft)}.` : "")
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
       + (sum.waitMate ? ` 같은 날 다른 건과 함께 보내야 하는 건이 ${sum.waitMate}건 있어요.` : "")
       + (sum.mayNotPay ? ` 받지 못할 수도 있는 건이 ${sum.mayNotPay}건 있어요. 서류를 떼기 전에 먼저 병원에 물어보세요.` : "")
@@ -190,17 +197,16 @@ export default async function Home() {
       {urgent.length > 0 && (
         <section className="card urgent" aria-labelledby="urgent-h">
           <h2 id="urgent-h" className="flat">⏰ 기한이 얼마 남지 않았어요</h2>
-          <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요.</p>
-          {/* (6차 A18) 법률 근거와 기한을 센 방법은 '자세히'로 — 첫 화면은 기한과 할 일만 */}
+          {/* (6차 A18) 법률 근거와 기한을 센 방법은 '자세히'로 — 첫 화면은 기한과 할 일만. (6차 검증 P3) '3년 안에'도 그 안에 */}
           <details className="deadline-why">
             <summary>자세히 — 기한은 어떻게 셌나요?</summary>
-            <p className="muted">{deadlineBasis("outpatient")} 입원은 퇴원한 날로 셌어요 — 모의 규칙이라 보험사 확인이 필요해요.</p>
+            <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요. {deadlineBasis("outpatient")} 입원은 퇴원한 날로 셌어요 — 모의 규칙이라 보험사 확인이 필요해요.</p>
           </details>
           <ul className="list tight">
             {urgent.slice(0, 3).map((c) => (
               <li key={c.id}>
                 <Link href={`/gaps/${c.id}`} className="urgent-row">
-                  <span className="row between"><strong>{c.hospitalName}</strong><Dday daysLeft={c.daysLeft} urgent /></span>
+                  <span className="row between"><strong>{shownName(c)}</strong><Dday daysLeft={c.daysLeft} urgent /></span>
                   <span className="muted">{koDate(c.date)} · {KIND_LABEL[c.kind]}</span>
                   {c.kind === "inpatient" && <span className="muted">{INPATIENT_DEADLINE}</span>}
                   <span>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{estimateText(c.estimate)}</strong></span>

@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api } from "@/components/client";
+import { ApiError, api } from "@/components/client";
 import { koDate, won } from "@/lib/format";
 import type { ClaimView, SendResult } from "@/lib/claims";
-import { Box, FlowSteps, NoBreak, ReadMeter, StatusProgress } from "./Parts";
-import { koDateTime, rangeText, sentHold, sentHoldNote } from "./text";
+import { Box, ConsentFull, FlowSteps, NoBreak, ReadMeter, StatusProgress } from "./Parts";
+import { CONSENT_TEXT, koDateTime, rangeText, sentHold, sentHoldNote } from "./text";
 
 interface Props {
   claimId: string;
@@ -33,7 +33,7 @@ type Done = Extract<SendResult, { sent: true }>;
 const reading = (c: ClaimView) => c.review.state === "queued" || c.review.state === "running";
 
 /**
- * 본인만 쓰는 '보내기' 화면: 내용 확인(intro) → 동의 → 큰 단추 → 보내는 동안의 단계 → 결과(성공·실패).
+ * 본인만 쓰는 '보내기' 화면: 내용 확인(intro) → 동의 칸 → 큰 단추 → 동의 전문 → 보내는 동안의 단계 → 결과(성공·실패).
  * 결과가 나오면 '확인하고 보내 주세요' 같은 보내기 전 안내를 치우고 결과만 보여 준다 — 끝났는지 헷갈리지 않게.
  */
 export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed, cases, intro, below, footer }: Props) {
@@ -94,7 +94,8 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     setStage(0);
     setPhase("sending");
     try {
-      const r = await api<SendResult>(`/api/claims/${claimId}/send`, "POST");
+      // (6차 검증 ADV-04) 이 화면이 보여 준 진료를 싣는다 — 그사이 다른 사람이 청구서를 고쳤으면 본체가 409 로 막는다
+      const r = await api<SendResult>(`/api/claims/${claimId}/send`, "POST", { caseIds: cases.map((c) => c.id) });
       if (r.sent) {
         setDone(r);
         setLive(r.claim);
@@ -107,6 +108,8 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     } catch (e) {
       setErr((e as Error).message);
       setPhase("idle");
+      // 청구서 내용이 바뀌었다(409 changed) — 지금 내용으로 화면을 다시 그린다. 글은 남겨 두어 왜 바뀌었는지 읽게 한다
+      if (e instanceof ApiError && e.status === 409 && e.body.changed) router.refresh();
     }
   }
 
@@ -115,7 +118,7 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     setFixing(true);
     setErr("");
     try {
-      const r = await api<SendResult>(`/api/claims/${claimId}/send`, "POST");
+      const r = await api<SendResult>(`/api/claims/${claimId}/send`, "POST", { caseIds: cases.map((c) => c.id) });
       if (r.sent) {
         setDone(r);
         setLive(r.claim);
@@ -126,6 +129,12 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
       }
     } catch (e) {
       setErr((e as Error).message);
+      if (e instanceof ApiError && e.status === 409 && e.body.changed) {
+        // 실패 화면에서 다시 보내려는데 그사이 청구서가 바뀌었다 — 보내기 전 화면으로 돌아가 지금 내용을 보인다
+        setFailed(null);
+        setPhase("idle");
+        router.refresh();
+      }
     } finally {
       setFixing(false);
     }
@@ -295,18 +304,20 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     <div>
       {intro}
       {!sending && (
-        // 앞 화면(내용 확인)에서 동의하고 넘어왔으면 표시된 채로 짧게 보인다 — 보내기 단추가 첫 화면 안에 들게 (6차 A03)
+        // (6차 검증 P2·KNOWN-A03) 요약 → 동의 칸(짧은 이름표) → 보내기 단추 → 동의 전문(단추 바로 아래, 접지 않음).
+        // 칸은 기본으로 비어 있다. 앞 화면(내용 확인)에서 본인이 표시하고 넘어왔을 때만 그 표시를 이어 받는다.
+        // 묶음 이름(legend)은 화면 읽기에만 — 칸마다의 이름표가 '…동의'로 이미 말한다. 큰 글씨에서도 보내기 단추가 첫 화면 안에 들게
         <fieldset className="card f-consent">
-          <legend className="f-strong">{agreed ? "✓ 앞 화면에서 동의했어요" : "보내기 전에 동의해 주세요"}</legend>
+          <legend className="sr">{agreed ? "앞 화면에서 동의했어요 — 바꾸려면 칸을 눌러요" : "보내기 전에 동의해 주세요"}</legend>
           {hasS24 && (
             <label className="check">
-              <input type="checkbox" checked={okSend} onChange={(e) => { setOkSend(e.target.checked); setErr(""); }} />
-              <span>{agreed ? "실손24로 서류 보내기 동의" : "병원이 내 진료 서류를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요."}</span>
+              <input type="checkbox" checked={okSend} aria-describedby="consent-s24-full" onChange={(e) => { setOkSend(e.target.checked); setErr(""); }} />
+              <span>{CONSENT_TEXT.s24.short}</span>
             </label>
           )}
           <label className="check">
-            <input type="checkbox" checked={okInfo} onChange={(e) => { setOkInfo(e.target.checked); setErr(""); }} />
-            <span>{agreed ? "우체국보험에 서류 내기 동의" : "보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요."}</span>
+            <input type="checkbox" checked={okInfo} aria-describedby="consent-info-full" onChange={(e) => { setOkInfo(e.target.checked); setErr(""); }} />
+            <span>{CONSENT_TEXT.info.short}</span>
           </label>
         </fieldset>
       )}
@@ -329,7 +340,8 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
         {sending ? "보내는 중…" : <><span aria-hidden>📨</span> 보내기</>}
       </button>
       {err && <p className="error" role="alert">{err}</p>}
-      {!sending && <p className="f-sub center">누르면 {ownerName} 님 이름으로 우체국보험에 접수돼요.</p>}
+      {!sending && <p className="f-sub center">{agreed ? "동의 칸은 앞 화면에서 표시하신 그대로예요. " : ""}누르면 {ownerName} 님 이름으로 우체국보험에 접수돼요.</p>}
+      {!sending && <ConsentFull s24={hasS24} />}
       {below}
       {!sending && footer}
     </div>

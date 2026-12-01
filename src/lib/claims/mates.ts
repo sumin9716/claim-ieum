@@ -90,6 +90,9 @@ export function addPartners(b: Board, picked: CaseRow[], pickedIds: Set<string>)
     const policyOfC = b.est.get(c.id)?.policyId;
     for (const m of b.cases) {
       if (m.id === c.id || m.groupKey !== c.groupKey || pickedIds.has(m.id) || isDead(m) || !sharesDeductible(c, m, b.policies)) continue;
+      // (6차 검증 ADV-02) 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)은 짝으로 저절로 넣지 않는다 — draftClaim 이 빼고 담는 건이다
+      const odd = b.anomalies.get(m.id);
+      if (odd && !odd.inTotal) continue;
       if (stageProblem(m) || duplicateProblem(m, b.cases, pickedIds)) continue;
       if (b.est.get(m.id)?.policyId !== policyOfC) continue;
       // 실손24 로 한 번에 보낼 수 있는 건수를 넘기면 넣지 않는다 (따로 보낸다는 경고가 남는다)

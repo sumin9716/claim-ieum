@@ -20,10 +20,10 @@ import { addDays, daysBetween } from "../dates";
 import { koDate, rangeIs } from "../format";
 import { settleClaimsFor } from "./claim";
 import { loadBoard } from "./board";
-import { notify } from "./notice";
+import { noticeName, notify } from "./notice";
 import { draftClaimsAll, noticeDays, recordNotice, usersWithCases, usersWithDueClaims } from "./store";
 import { recoverStaleUploads } from "./upload";
-import { viewsOf, type CaseView } from "./view";
+import { isSuspect, viewsOf, type CaseView } from "./view";
 
 /** 청구 기한 알림을 보내는 남은 날 (모의 규칙 — 큰 것부터) */
 export const DEADLINE_NOTICE_DAYS = [30, 14, 7] as const;
@@ -86,8 +86,9 @@ function deadlineNotices(day: string): number {
   for (const userId of usersWithCases()) {
     const user = getUser(userId);
     if (!user) continue;
-    // 청구할 수 있는 건과, 청구서에 담겨 본인의 보내기를 기다리는 건 (요약의 '기한 임박'과 같은 범위)
-    const views = viewsOf(loadBoard(user)).filter((v) => v.open || v.stage === "drafted");
+    // 청구할 수 있는 건과, 청구서에 담겨 본인의 보내기를 기다리는 건 (요약의 '기한 임박'과 같은 범위).
+    // 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심 — anomaly.inTotal false)은 뺀다 — 원래 건의 알림 하나면 된다 (6차 검증 ADV-03)
+    const views = viewsOf(loadBoard(user)).filter((v) => (v.open || v.stage === "drafted") && !isSuspect(v));
     const due = views
       .map((v) => ({ v, left: daysBetween(day, v.deadline) }))
       .map((x) => ({ ...x, step: stepOf(x.left) }))
@@ -101,7 +102,8 @@ function deadlineNotices(day: string): number {
       const first = fresh[0];
       const n = fresh.length;
       const drafted = fresh.filter((x) => x.v.stage === "drafted").length;
-      const what = `${first.v.hospitalName} ${koDate(first.v.date)} 진료${n > 1 ? ` 등 ${n}건` : ""}의 청구 기한이 ${koDate(first.v.deadline)}까지예요.`;
+      // 병원 이름은 등록 기관의 것만 — 사람이 고친(등록 기관에 풀리지 않은) 이름은 '등록되지 않은 병원'과 날짜로 (6차 검증 ADV-01)
+      const what = `${noticeName(first.v)} ${koDate(first.v.date)} 진료${n > 1 ? ` 등 ${n}건` : ""}의 청구 기한이 ${koDate(first.v.deadline)}까지예요.`;
       const todo = drafted === n
         ? "보내기를 기다리는 청구서에 담긴 진료예요 — 청구이음을 열어 청구서를 보내 주세요."
         : drafted > 0

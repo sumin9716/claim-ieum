@@ -546,6 +546,8 @@ export interface ClaimMeta {
    * 청구서 화면이 '같은 날 … 건도 함께 넣었어요'를 말할 때 쓴다
    */
   partnersAdded?: Record<string, string> | null;
+  /** (6차 검증 ADV-04) 작성 중에 마지막으로 담긴 진료를 바꾼 사람 (이 진료 빼기 · 뒤로 → 다시 고르기). 바꾼 적이 없으면 없다 */
+  revisedBy?: string | null;
 }
 
 export function claimMeta(id: string): ClaimMeta {

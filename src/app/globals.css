@@ -199,6 +199,16 @@ h4 { font-size: 1.05rem; margin: 16px 0 6px; }
 .consent { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; border: 2px solid var(--line); border-radius: 14px; padding: 12px; cursor: pointer; background: #fff; }
 .consent:has(input:checked) { border-color: var(--brand); background: #f1f7f3; }
 .consent input { margin-top: 4px; }
+/* (6차 검증 P2·KNOWN-A03) 동의 전 처음 화면: 칸은 이름과 가상 기관만(짧게), 무엇을·왜 보는지는 찾기 단추 아래 — 큰 글씨에서도 칸·단추가 첫 화면 안 */
+.finder-first .consents { gap: 6px; margin: 8px 0; }
+.finder-first .consent { padding: 8px 10px; font-size: 1rem; line-height: 1.4; }
+.finder-first .consent .tag { font-size: 0.85rem; }
+.finder-first .check.all { margin: 2px 0 8px; padding-top: 8px; padding-bottom: 4px; }
+/* 인사말 제목은 읽어 주기 단추 옆에서 두 줄로 — 단추가 따로 한 줄을 차지하지 않게 */
+.row.greet { flex-wrap: nowrap; align-items: flex-start; }
+.row.greet > h1 { flex: 1 1 0; min-width: 0; }
+.consent-why-h { margin-top: 16px; font-size: 1.1rem; }
+.consent-why { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 8px; font-size: 1rem; }
 .consent > span { min-width: 0; }
 .tag.plain-tag { background: #eeeae0; color: var(--ink); font-size: 0.8rem; font-weight: 600; }
 .check.all { font-weight: 700; border-top: 1px solid var(--line); padding-top: 12px; margin: 4px 0 12px; }

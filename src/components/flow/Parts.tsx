@@ -3,7 +3,7 @@
  */
 import Link from "next/link";
 import { Fragment, type ReactNode } from "react";
-import { easyLine } from "./text";
+import { CONSENT_TEXT, easyLine } from "./text";
 
 const STEP_NAMES = ["진료 고르기", "내용 확인", "보내기"] as const;
 
@@ -132,17 +132,36 @@ export function NoBreak({ text }: { text: string | null | undefined }) {
 
 /**
  * 보내기 전 확인 요약 (6차 A03): 병원·건수·예상 금액·받는 계좌를 다음 단추 바로 위에 — 큰 글씨 좁은 화면에서도 첫 화면 안에 들게
- * 이름표와 값을 한 줄씩 붙여 쓴다. '자세히'로 접지 않는다(건마다의 내용은 단추 아래에 펼쳐 둔다)
+ * 이름표와 값을 한 줄씩 붙여 쓴다. '자세히'로 접지 않는다(건마다의 내용은 단추 아래에 펼쳐 둔다).
+ * (6차 검증 P2) 병원 칸은 한 줄 — 둘 이상이면 '첫 병원 외 N곳'(병원마다의 이름은 단추 아래 목록에 있다)
  */
 export function ConfirmCard({ count, names, amountLabel, amount, account, ownerName }: {
   count: number; names: readonly string[]; amountLabel: string; amount: string; account: string; ownerName: string;
 }) {
-  const where = names.slice(0, 2).join(", ") + (names.length > 2 ? ` 외 ${names.length - 2}곳` : "");
+  // '외 N곳'은 줄이 갈려도 한 덩어리로 (첫 병원 이름 뒤에서만 줄을 바꾼다)
+  const where = names.length > 1 ? <>{names[0]} <span className="f-nb">외 {names.length - 1}곳</span></> : names[0] ?? "";
   return (
     <section className="card f-confirm" aria-label="보낼 내용 요약">
       <p><span className="f-sub">청구할 진료</span> <strong>{where}</strong> {count}건</p>
       <p><span className="f-sub">{amountLabel}</span> <strong className="money">{amount}</strong></p>
       <p><span className="f-sub">받는 계좌({ownerName} 님 본인)</span> <strong><NoBreak text={account} /></strong></p>
+    </section>
+  );
+}
+
+/**
+ * 동의하는 내용 전문 (6차 검증 P2·KNOWN-A03): 다음·보내기 단추 바로 아래에 접지 않고 둔다. 칸 옆의 짧은 이름표(CONSENT_TEXT.short)는
+ * aria-describedby 로 이 문장을 가리킨다 — 화면 읽기는 칸에서 전문을 함께 읽는다
+ */
+export function ConsentFull({ s24 }: { s24: boolean }) {
+  return (
+    <section className="card f-consent-full" aria-label="동의하는 내용">
+      <p className="f-strong">동의하는 내용</p>
+      <ul className="plain">
+        {s24 && <li id="consent-s24-full">· {CONSENT_TEXT.s24.full}</li>}
+        <li id="consent-info-full">· {CONSENT_TEXT.info.full}</li>
+      </ul>
+      <p className="f-sub">{s24 ? "실손24는 서류를 전달만 하고 내용을 보관하지 않아요. 고른 진료의 서류만 가요." : "고른 진료에 올리신 서류만 가요."}</p>
     </section>
   );
 }
