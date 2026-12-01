@@ -54,7 +54,7 @@ const TABLE: Entry[] = [
   { test: /^\/api\/docs$/, name: "/api/docs", body: { kinds: ["multipart"], max: UPLOAD_MAX, selfCount: true, tooLarge: PHOTO_TOO_LARGE }, rate: { methods: ["POST"], key: "upload" } },
   // ── 시연 도우미: 가상 서류를 사진처럼 만들어 올린다 → 판독(OCR)을 돌리므로 서류 올리기와 같은 묶음으로 센다 ──
   { test: /^\/api\/demo\/(photo|hospital-app|wrong-doc)$/, console: true, rate: { methods: ["POST"], key: "upload" } },
-  { test: /^\/api\/demo\/reset$/, console: true, operator: true },
+  { test: /^\/api\/demo\/(reset|prepare)$/, console: true, operator: true },
   { test: /^\/api\/demo(\/|$)/, console: true },
   // ── 도우미·찾기 ────────────────────────────────────────────────────────
   { test: /^\/api\/assistant$/, rate: { methods: ["POST"], key: "assistant" } },

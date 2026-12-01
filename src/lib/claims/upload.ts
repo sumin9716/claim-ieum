@@ -18,7 +18,7 @@ import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
 import { fixJosa, josa, won } from "../format";
 import { buildDoc, deptsOf, docTypesOf, findHospitalByName, getHospital, listHospitals, visitsOfPatient } from "../hospital";
-import { assessDoc, readDocument } from "../ocr";
+import { assessDoc, isNameOnly, precheckPhoto, readDocument } from "../ocr";
 import { hashSeed } from "../prng";
 import { addYears } from "../dates";
 import { blockReason } from "../silson24";
@@ -39,7 +39,7 @@ import {
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
 import {
-  assertGateOpen, MAX_PER_PERSON, noteTicket, openTicket, queuedAhead, readProgress, ticketInfo, validTicket, withReadSlot, type ReadProgress,
+  assertGateOpen, MAX_PER_PERSON, noteAdvice, noteTicket, openTicket, queuedAhead, readProgress, ticketInfo, validTicket, withReadSlot, type ReadProgress,
 } from "./gate";
 import { heartbeat, leaseEnd, processToken } from "./jobs";
 
@@ -100,7 +100,44 @@ export interface DocDetail extends CaseDocView {
     found: number;
     label: string; how: string; held: boolean; text: string;
   }) | null;
+  /**
+   * (6차 A09) 병원 이름이 '확인 필요'인데 서류의 번호(사업자등록번호·요양기관기호)로 등록 기관이 정해졌으면 그 등록 이름 —
+   * 화면이 "혹시 '○○의원'인가요? [네, 맞아요][아니요, 고칠게요]"로 묻는다. '네'는 PATCH { acceptRegistered: true }(확인할 값이 병원 이름 하나일 때)
+   * 또는 확인 칸에 이 이름을 넣어 확정. 해당 없으면 null. (UploadResult.registeredName 은 사람이 고친 뒤 정리한 이름 — 다른 뜻이다)
+   */
+  registeredName: string | null;
+  /**
+   * (6차 A09) 확인할 값이 환자 이름 하나뿐인가(@/lib/ocr isNameOnly + 다른 칸·검산은 모두 또렷하고 맞음) — 화면이 이름 칸 사진 조각과
+   * '○○ 님 서류가 맞나요? [맞아요][아니에요]' 한 번 누르기로 묻는다(PATCH { nameConfirmed: true }). 저절로 통과시키지는 않는다(형제·자매 서류 위험)
+   */
+  nameOnly: boolean;
 }
+
+/**
+ * (6차 A09) 이 서류에서 사람이 볼 것이 key 한 칸뿐인가 — 한 번 누르기 확인의 조건. 화면(DocCard)의 '확인할 칸' 고르기(askedFields 와 같은 규칙)로
+ * 묻는 칸이 key 하나이고, 확인 대상 칸도 key 하나, 진료 구분 판정이 틀리지 않음, 금액 대조·담당자 확인 기록 없음.
+ */
+function onlyAsk(d: DocRow, key: FieldKey): boolean {
+  const p = d.parsed;
+  if (d.status !== "review" || d.readState !== "done" || !p || isHeld(d)) return false;
+  if (d.reviewFields.length !== 1 || d.reviewFields[0] !== key) return false;
+  if (p.checks.some((c) => !c.ok && c.id === "kind")) return false;
+  if (d.issues.some((x) => x.startsWith(PAID_MISMATCH)) || amountHoldOf(p)) return false;
+  const asked = askedFields(d);
+  return asked.size === 1 && asked.has(key);
+}
+
+/** (6차 A09) 병원 이름 확인을 등록 이름의 예/아니요로 물을 수 있으면 그 이름 (DocDetail.registeredName) */
+function registeredAskOf(d: DocRow): string | null {
+  const p = d.parsed;
+  if (d.status !== "review" || d.readState !== "done" || !p || isHeld(d) || !d.hospitalId) return null;
+  if (!d.reviewFields.includes("hospitalName")) return null;
+  const h = getHospital(d.hospitalId);
+  return h && registryHospital(p, h) ? h.name : null;
+}
+
+/** (6차 A09) 확인할 값이 환자 이름 하나뿐인 서류 (DocDetail.nameOnly) */
+const nameOnlyOf = (d: DocRow) => isNameOnly(d.reviewFields) && onlyAsk(d, "patientName");
 
 /** 이 건을 찾을 때 낸 돈을 어디서 알았나 (영수증 금액과 다를 때 쓰는 말) */
 const foundHow = (c: Pick<CaseRow, "cardPaymentId">) => (c.cardPaymentId ? "카드로 결제한 금액" : "실손24 진료내역의 낸 돈");
@@ -169,6 +206,8 @@ function toDetail(d: DocRow): DocDetail {
         };
       })()
       : null,
+    registeredName: registeredAskOf(d),
+    nameOnly: nameOnlyOf(d),
   };
 }
 
@@ -855,6 +894,13 @@ export async function startUpload(ctx: Ctx, image: Buffer, source: UploadSource,
   const docId = accepted.id;
   const queued = queuedAhead();
   openTicket(ticket, subject.id, docId);
+  // (6차 A09·A11) 판독 전 사진 안내: 밝기·선명도·크기만 재서 '어두워요'·'흐려요'를 판독(2~4초)보다 먼저 진행표에 적는다. 판독은 막지 않는다.
+  // 표가 있을 때만(화면이 진행을 물을 때만) 잰다. 기다리지 않는다 — 진행표가 다음에 물을 때 보인다
+  if (ticket && source === "photo") {
+    precheckPhoto(image)
+      .then((r) => noteAdvice(ticket, subject.id, r?.advice ?? []))
+      .catch(() => { /* 안내를 못 내도 판독은 그대로 간다 */ });
+  }
   const job = readUpload({ ctx, docId, image, meta, sha, source, wanted, ticket, owner });
   // 기다리는 쪽이 없어도 실패가 처리되지 않은 채 남지 않게 한다 (readUpload 는 오류를 결과로 바꿔 두지만 한 번 더)
   job.catch((e) => console.error("서류 판독 작업 실패", docId, e));
@@ -960,6 +1006,11 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
 export interface UploadProgress extends ReadProgress {
   /** 이 표로 올린 서류 (표로 올린 것이 아니면 null) */
   docId: string | null;
+  /**
+   * (6차 A09) 판독 전에 사진만 보고 낸 안내 — '사진이 어두워요. 불을 켜거나…' 같은 원인별 한 문장(@/lib/ocr precheckPhoto 의 advice, 모의 규칙 문턱).
+   * 찍은 사진(source photo)을 표와 함께 올렸을 때만, 재기를 마친 뒤에 채워진다. 없거나 아직이면 빈 배열
+   */
+  advice: string[];
   /** 판독이 끝났으면 결과, 아니면 null */
   result: UploadResult | null;
 }
@@ -976,15 +1027,15 @@ export function uploadProgress(ctx: Ctx, ticket: string): UploadProgress | null 
   if (p && info) {
     const outcome = info.outcome as Outcome | undefined;
     // 판독 자리는 끝났지만 결과를 아직 쓰는 중이면 '읽고 있어요'로 둔다 (결과 없이 '다 읽었어요'가 보이지 않게)
-    if (p.phase === "done" && info.docId && !outcome) return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: info.docId, result: null };
+    if (p.phase === "done" && info.docId && !outcome) return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: info.docId, result: null, advice: info.advice };
     const result = p.phase === "done" && info.docId && outcome ? resultOfOutcome(ctx, info.docId, outcome) : null;
-    return { ...p, docId: info.docId, result };
+    return { ...p, docId: info.docId, result, advice: info.advice };
   }
   if (!validTicket(t)) return null;
   const doc = docByTicket(t, ctx.subject.id);
-  if (!doc) return p ? { ...p, docId: null, result: null } : null;
-  if (doc.readState === "pending") return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: doc.id, result: null };
-  return { phase: "done", ahead: 0, label: "다 읽었어요", docId: doc.id, result: resultOfOutcome(ctx, doc.id, { lost: true }) };
+  if (!doc) return p ? { ...p, docId: null, result: null, advice: [] } : null;
+  if (doc.readState === "pending") return { phase: "reading", ahead: 0, label: "서류를 읽고 있어요", docId: doc.id, result: null, advice: [] };
+  return { phase: "done", ahead: 0, label: "다 읽었어요", docId: doc.id, result: resultOfOutcome(ctx, doc.id, { lost: true }), advice: [] };
 }
 
 /**
@@ -1030,7 +1081,20 @@ export interface ConfirmOptions {
    * 'unsure' 이거나 없으면 예전처럼 '확인 필요'에 남는다. 금액의 방향과 맞지 않는 까닭(영수증이 더 큰데 '다른 진료와 합쳐 결제')도 받지 않는다.
    */
   paidReason?: PaidMismatchReason;
+  /**
+   * (6차 A09) "혹시 '○○의원'인가요?"에 '네, 맞아요' — 병원 이름을 서류의 번호로 찾은 등록 이름(DocDetail.registeredName)으로 확정한다.
+   * 확인할 값이 병원 이름 하나일 때만(다른 칸을 묻지 않은 채 확정하지 않게), 고칠 값을 함께 보내지 않는다. 아니면 409·400
+   */
+  acceptRegistered?: boolean;
+  /**
+   * (6차 A09) '○○ 님 서류가 맞나요?'에 '맞아요' — 확인할 값이 환자 이름 하나뿐인 서류(DocDetail.nameOnly)를 본인 이름으로 확정한다.
+   * 누가 눌렀는지(본인 / 가족)를 판독 결과의 확인 기록(checks 'confirm_by')에 남긴다. 아니면 409·400
+   */
+  nameConfirmed?: boolean;
 }
+
+/** (6차 A09) 한 번 누르기 확인을 누가 했는지 — '본인이 확인' / '가족(○○ 님)이 확인' */
+const confirmerText = (ctx: Ctx) => (ctx.me.id === ctx.subject.id ? `${ctx.me.name} 님(본인)이 확인` : `가족(${ctx.me.name} 님)이 확인`);
 
 const FIELD_KEYS: readonly FieldKey[] = [
   "hospitalName", "hospitalCode", "bizNo", "receiptNo", "patientName", "chartNo", "periodStart", "periodEnd", "dept", "kcd", "diagnosis",
@@ -1127,6 +1191,23 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     throw new AppError("청구서에 담긴 진료의 서류는 고칠 수 없어요. 청구서를 지우고 다시 해 주세요.", 409);
   }
   if (!corrections || typeof corrections !== "object") throw new AppError("고칠 값의 모양이 올바르지 않아요.");
+  // ── (6차 A09) 한 번 누르기 확인 ── 고칠 값을 서버가 정한다(화면이 보낸 이름을 믿지 않는다). 다른 칸을 묻지 않은 채 확정하지 않게 '한 칸뿐'일 때만
+  let oneTap: OcrCheck | null = null;
+  if (opts?.acceptRegistered || opts?.nameConfirmed) {
+    if (opts.acceptRegistered && opts.nameConfirmed) throw new AppError("한 번에 하나만 확인해 주세요.");
+    if (Object.keys(corrections ?? {}).length || opts.paidReason) throw new AppError("한 번 누르기 확인에는 고칠 값을 함께 보내지 않아요.");
+    if (opts.acceptRegistered) {
+      const reg = registeredAskOf(doc);
+      if (!reg) throw new AppError("등록된 병원 이름으로 확인할 수 있는 서류가 아니에요.", 409);
+      if (!onlyAsk(doc, "hospitalName")) throw new AppError("병원 이름 말고도 확인할 값이 있어요. 아래 칸을 함께 확인해 주세요.", 409);
+      corrections = { hospitalName: reg };
+      oneTap = { id: "confirm_by", label: "병원 이름 확인", ok: true, detail: `${confirmerText(ctx)} — 서류의 번호로 찾은 등록 이름 ${josa(`'${reg}'`, "이/가")} 맞아요` };
+    } else {
+      if (!nameOnlyOf(doc)) throw new AppError("환자 이름 하나만 확인하는 서류가 아니에요. 아래 칸에서 확인해 주세요.", 409);
+      corrections = { patientName: subject.name };
+      oneTap = { id: "confirm_by", label: "본인 서류 확인", ok: true, detail: `${confirmerText(ctx)} — ${subject.name} 님 서류가 맞아요` };
+    }
+  }
   const { kind, ...fields } = corrections;
   if (kind !== undefined && !KINDS.includes(kind)) throw new AppError("진료 구분이 올바르지 않아요.");
   const paidReason = opts?.paidReason;
@@ -1163,6 +1244,9 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     p.fields[key] = { ...f, confidence: 100, origin: "user" };
   }
   if (kind) changes.kind = [p.kind, kind];
+  // 한 번 누르기 확인의 기록 (다시 확인하면 새 기록으로 바꾼다)
+  p.checks = p.checks.filter((c) => c.id !== "confirm_by");
+  if (oneTap) p.checks.push(oneTap);
   // 확인하라고 묻지 않은(또렷하게 읽혀 검산까지 맞았던) 금액을 다르게 고쳤다 — 근거 없이 금액이 바뀌지 않게 한 번 더 묻는다
   const asked = askedFields(doc);
   const unasked = MONEY.filter((k) => k in changes && !asked.has(k));
@@ -1248,8 +1332,8 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.checks.push({
         id: "id_edit", label: "사람이 고친 병원 정보", ok: offIds.length === 0,
         detail: offIds.length
-          ? `${ctx.me.name} 님이 고친 ${offIds.map((k) => FIELD_LABEL[k]).join("·")}이(가) 등록된 병원과 맞지 않아요${current ? " — 원래 진료 건에 그대로 두었어요" : ""}`
-          : `${ctx.me.name} 님이 고친 ${idEdit.fields.map((k) => FIELD_LABEL[k]).join("·")}이(가) ${current && !current.hospitalId && !j.hospital ? "원래 진료 건의 병원과" : "등록된 병원과"} 맞아요`,
+          ? `${ctx.me.name} 님이 고친 ${josa(offIds.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} 등록된 병원과 맞지 않아요${current ? " — 원래 진료 건에 그대로 두었어요" : ""}`
+          : `${ctx.me.name} 님이 고친 ${josa(idEdit.fields.map((k) => FIELD_LABEL[k]).join("·"), "이/가")} ${current && !current.hospitalId && !j.hospital ? "원래 진료 건의 병원과" : "등록된 병원과"} 맞아요`,
       });
     }
     if (pin) {
@@ -1285,7 +1369,8 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     updateDoc(doc.id, { confirmedBy: ctx.me.id });
     const holdNote = hold && getDoc(doc.id, subject.id)?.status === "review" ? " hold=staff" : "";
     audit(ctx.me.id, subject.id, "doc.confirm", `${doc.id} ${p.docType} → ${j.status} ${JSON.stringify(changes).slice(0, 400)}${paidReason ? ` paidReason=${paidReason}${reasonLabel ? holdNote : "(쓰지 않음)"}` : hold && holdNote ? `${holdNote}(${hold.kind})` : ""}`
-      + (idEdit ? ` idEdit=${idEdit.fields.join(",")}${offIds.length ? ` off=${offIds.join(",")}${pin ? " pinned" : ""}` : ""}` : ""));
+      + (idEdit ? ` idEdit=${idEdit.fields.join(",")}${offIds.length ? ` off=${offIds.join(",")}${pin ? " pinned" : ""}` : ""}` : "")
+      + (opts?.acceptRegistered ? " oneTap=registered" : opts?.nameConfirmed ? " oneTap=name" : ""));
     // 가족이 고쳤으면 본인에게 알린다 (무엇을 바꿨는지와 함께)
     if (ctx.me.id !== subject.id) {
       const keys = Object.keys(changes).map((k) => (k === "kind" ? "진료 구분" : FIELD_LABEL[k as FieldKey] ?? k));

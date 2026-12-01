@@ -9,6 +9,7 @@
  */
 import type { DocType, FieldKey, OcrCheck, ParsedDoc } from "../types";
 import { DOC_LABEL } from "../types";
+import { josa } from "../format";
 import { classify } from "./classify";
 import { extractCert, extractSlip } from "./extract-cert";
 import { extractDetail } from "./extract-detail";
@@ -207,7 +208,8 @@ export function assessDoc(parsed: ParsedDoc): Assessment {
   }
 
   if (badQuality) issues.push("사진이 흐리거나 글자가 작아요. 밝은 곳에서 종이가 화면에 꽉 차게 다시 찍어 주세요");
-  if (parsed.typeConfidence < 50) issues.push(`${DOC_LABEL[parsed.docType]}(으)로 보이지만 확실하지 않아요`);
+  // 조사는 앞말의 받침에 맞게 — '을(를)'·'(으)로' 표기를 화면에 남기지 않는다 (6차 A09)
+  if (parsed.typeConfidence < 50) issues.push(`${josa(DOC_LABEL[parsed.docType], "으로/로")} 보이지만 확실하지 않아요`);
 
   const required = REQUIRED[parsed.docType];
   const missing: FieldKey[] = [];
@@ -217,7 +219,7 @@ export function assessDoc(parsed: ParsedDoc): Assessment {
   }
   const missingMoney = missing.filter((k) => MONEY.includes(k));
   if (missingMoney.length) issues.push(`금액을 읽지 못했어요 (${missingMoney.map((k) => FIELD_LABEL[k]).join(", ")})`);
-  for (const key of missing) if (!MONEY.includes(key)) issues.push(`${FIELD_LABEL[key]}을(를) 읽지 못했어요`);
+  for (const key of missing) if (!MONEY.includes(key)) issues.push(`${josa(FIELD_LABEL[key], "을/를")} 읽지 못했어요`);
 
   let failed = 0;
   for (const c of parsed.checks) {

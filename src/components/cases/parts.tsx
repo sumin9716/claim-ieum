@@ -91,3 +91,34 @@ export function Calc({ paid, estimate, planLabel, extra, open = false, receiptRe
     </div>
   );
 }
+
+/**
+ * 합계 두 겹 (6차 A02): '받을 것이 분명한 돈'(받지 못할 수도 있는 건을 뺀 어림의 작은 쪽 합 — Summary.sure)과
+ * '받지 못할 수도 있는 돈'(그런 건 수와 큰 쪽 합 — Summary.mayNotPay·mayNotPayHigh). 같은 진료로 보여 한 번만 센 건(notCounted)도 알린다.
+ * 받지 못할 수도 있는 건도, 한 번만 센 건도 없으면 그리지 않는다(합계 한 줄로 충분하다).
+ */
+export function MoneyLayers({ sum, tone = "plain" }: {
+  sum: { sure: number; mayNotPay: number; mayNotPayHigh: number; notCounted: number };
+  /** hero: 처음 화면의 짙은 금액 카드 안 */
+  tone?: "plain" | "hero";
+}) {
+  if (sum.mayNotPay === 0 && sum.notCounted === 0) return null;
+  return (
+    <div className={`layers ${tone}`}>
+      <dl>
+        <div>
+          <dt>받을 것이 분명한 돈</dt>
+          <dd>{sum.sure > 0 ? `약 ${won(sum.sure)}` : "서류를 읽어야 알 수 있어요"}</dd>
+        </div>
+        {sum.mayNotPay > 0 && (
+          <div>
+            <dt>받지 못할 수도 있는 돈</dt>
+            <dd>{sum.mayNotPay}건, 많게는 {won(sum.mayNotPayHigh)}</dd>
+          </div>
+        )}
+      </dl>
+      {sum.mayNotPay > 0 && <p className="layers-note">받지 못할 수도 있는 건은 서류를 떼기 전에 먼저 병원에 물어보세요.</p>}
+      {sum.notCounted > 0 && <p className="layers-note">같은 진료로 보이는 {sum.notCounted}건은 받을 돈 합계에 한 번만 셌어요.</p>}
+    </div>
+  );
+}

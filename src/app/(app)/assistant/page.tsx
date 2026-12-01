@@ -1,5 +1,6 @@
 import { Chat } from "@/components/Chat";
 import { CallCenters, NeedSenior } from "@/components/flow/Parts";
+import { NoScamCard } from "@/components/Safety";
 import { POST_CALL_CENTER, S24_CALL_CENTER } from "@/lib/assistant";
 import { summaryFor, summaryText } from "@/lib/claims";
 import { requireCtx } from "@/lib/session";
@@ -20,6 +21,8 @@ export default async function AssistantPage() {
   return (
     <>
       <Chat greeting={greeting} aiOn={aiOn} />
+      {/* (6차 A18) 사칭 연락 경고 — 도우미에게 '문자로 링크가 왔어요'를 묻기 전에도 볼 수 있게 */}
+      <NoScamCard />
       <details>
         <summary>사람에게 물어보고 싶어요</summary>
         <CallCenters post={POST_CALL_CENTER} s24={S24_CALL_CENTER} />

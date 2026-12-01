@@ -106,11 +106,14 @@ describe("ux-11 없는 주소", () => {
 });
 
 describe("ux-12(d) 글씨 크기 단추", () => {
-  it("단추 글은 누르면 되는 크기를, aria-label 은 지금 크기도 말한다", () => {
+  it("단추 글은 누르면 되는 크기를, 접근 이름은 지금 크기도 말한다", () => {
     expect(fontSizeLabel(0).text).toBe("글씨 크게");
     expect(fontSizeLabel(1).text).toBe("글씨 더 크게");
     expect(fontSizeLabel(2).text).toBe("글씨 보통으로");
-    expect(fontSizeLabel(2).aria).toBe("글씨 크기 바꾸기 — 지금 아주 크게, 누르면 보통");
+    // (6차 A03 · S10) 접근 이름은 보이는 글로 시작한다 — 전에는 '글씨 크기 바꾸기 — 지금 아주 크게, 누르면 보통'이라
+    // 음성 조작('글씨 보통으로 눌러')이 단추를 찾지 못했다(axe label-content-name-mismatch). 지금 크기를 함께 말하는 뜻은 그대로다
+    expect(fontSizeLabel(2).aria).toBe("글씨 보통으로 — 지금 아주 크게");
+    for (const i of [0, 1, 2]) expect(fontSizeLabel(i).aria.startsWith(fontSizeLabel(i).text)).toBe(true);
   });
 });
 

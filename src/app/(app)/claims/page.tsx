@@ -121,7 +121,7 @@ export default async function ClaimsPage() {
               );
             })}
           </ul>
-          <p className="f-sub">※ 모의 화면이라 접수 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요. 실제로는 접수 후 3영업일 안에 지급돼요.</p>
+          <p className="f-sub">※ 모의 화면이라 접수 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요. 실제로는 접수하고 주말 빼고 3일 안에 지급돼요.</p>
         </section>
       )}
 

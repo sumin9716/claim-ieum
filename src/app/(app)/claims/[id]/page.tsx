@@ -4,7 +4,7 @@ import { ActionButton } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { Box, CalcLines, CallCenters, DemoBox, NeedSenior, NoBreak, ReadMeter, StatusProgress } from "@/components/flow/Parts";
 import { Refresher } from "@/components/flow/Refresher";
-import { roughShort, roughTotalNote } from "@/components/cases/text";
+import { docTerm, roughShort, roughTotalNote } from "@/components/cases/text";
 import { KIND, WAIT_TITLE, ieyo, isUpTo, koDateTime, rangeText, reviewVerdict, waitBody, whereText } from "@/components/flow/text";
 import { POST_CALL_CENTER, S24_CALL_CENTER } from "@/lib/assistant";
 import { casesOf, claimsOf, type CaseDocView, type ClaimView } from "@/lib/claims";
@@ -148,7 +148,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
           </>
         ) : (
           <p className="f-sub">
-            {claim.payDue ? `실제라면 ${koDate(claim.payDue)}까지(접수 후 3영업일 안) 지급돼요. ` : ""}
+            {claim.payDue ? `실제라면 ${koDate(claim.payDue)}까지(접수하고 주말 빼고 3일 안) 지급돼요. ` : ""}
             {/* 사람이 확인할 것이 남은 청구는 시간이 지나도 지급되지 않는다 — '1분쯤 뒤 지급 완료'라고 하지 않는다 (R3-1·R3-2) */}
             {waiting && (waiting.what === "staff" || waiting.what === "confirm")
               ? "이 모의 화면은 접수 20초쯤 뒤 ‘심사 중’으로 바뀌어요. 이 청구는 아래의 확인이 끝나야 지급돼요 — 시간이 지나도 어림 금액으로 지급하지 않아요."
@@ -317,7 +317,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ id: st
                   <span className={s.cls}><span aria-hidden>{s.icon} </span>{s.text}</span>
                 </div>
                 <p className="f-sub">{d.where} · {SOURCE[d.source]}</p>
-                {d.readState === "done" && d.status !== "ok" && d.issues.slice(0, 2).map((x, i) => <p key={i} className="f-sub">· {x}</p>)}
+                {d.readState === "done" && d.status !== "ok" && d.issues.slice(0, 2).map((x, i) => <p key={i} className="f-sub">· {docTerm(x)}</p>)}
               </li>
             );
           })}

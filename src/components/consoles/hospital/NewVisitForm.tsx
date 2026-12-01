@@ -182,6 +182,24 @@ export function NewVisitForm({ hospitalId, pharmacy, kinds, patients, today, cat
     }
   };
 
+  // (6차 A19) 시연 추천 묶음: 재진진찰료 + 무릎 X선 + 도수치료 30분, 카드 결제 — 대본 ⑦(병원에서 새 수납 → 다시 찾기 → '새로 찾은 건 1건')을
+  // 한 번에 채운다. 외래 수가에 세 항목이 다 있는 기관(정형외과·재활의학과 의원 등)에서만 보인다
+  const outItems = catalog.outpatient ?? [];
+  const recommended = [
+    outItems.find((i) => i.category === "진찰료" && i.name.startsWith("재진진찰료") && !i.name.includes("치과")),
+    outItems.find((i) => i.code === "GA410"),
+    outItems.find((i) => i.code === "ZR121"),
+  ];
+  const canRecommend = !pharmacy && kinds.includes("outpatient") && recommended.every((i) => !!i);
+  const fillRecommended = () => {
+    if (!canRecommend) return;
+    if (kind !== "outpatient") changeKind("outpatient");
+    setPaidBy("card");
+    if (depts.includes("정형외과")) setDept("정형외과");
+    if (diagnoses.some((d) => d.kcd === "M17.9")) setKcd("M17.9");
+    setLines(recommended.map((i) => ({ code: i!.code, qty: "1", days: "" })));
+  };
+
   const submit = async () => {
     setBusy(true);
     setErr("");
@@ -289,8 +307,18 @@ export function NewVisitForm({ hospitalId, pharmacy, kinds, patients, today, cat
         <div className="card">
           <div className="c-head">
             <h3>2. 진료 항목 고르기 <span className="muted">({KIND_LABEL[kind]} 수가 {items.length}개)</span></h3>
-            <button type="button" className="btn ghost small" onClick={fillExample}>예시 항목 채우기</button>
+            <span className="c-btns">
+              {canRecommend && (
+                <button type="button" className="btn small" onClick={fillRecommended} title="재진진찰료 + 무릎 X선 + 도수치료 30분 · 카드 결제">
+                  시연 추천 묶음
+                </button>
+              )}
+              <button type="button" className="btn ghost small" onClick={fillExample}>예시 항목 채우기</button>
+            </span>
           </div>
+          {canRecommend && (
+            <p className="muted">시연 추천 묶음: 재진진찰료 + 무릎 X선 + 도수치료 30분, 카드 결제 — 시연 대본의 &lsquo;병원에서 새 수납 → 다시 찾기&rsquo;에 맞춘 가상 진료예요.</p>
+          )}
           <div className="c-search">
             <label>항목 찾기
               <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="명칭·코드·분류 (예: 도수, 진찰료, MM)" />

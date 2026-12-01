@@ -4,9 +4,11 @@ import { AutoRefresh } from "@/components/consoles/AutoRefresh";
 import { CLAIM_KIND_LABEL, CLAIM_TAG, DOC_SOURCE_LABEL, REVIEW_STATUS, kst } from "@/components/consoles/labels";
 import { Crumbs } from "@/components/consoles/Shell";
 import { StaffCheckButton } from "@/components/consoles/StaffCheckButton";
+import { AdvanceDemoButton } from "@/components/consoles/AdvanceDemoButton";
 import { rangeText, won } from "@/lib/format";
 import {
-  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, getClaim, payDueDate, reviewTotalLabel,
+  PAID_AFTER_SEC, PAY_BUSINESS_DAYS, PAY_BUSINESS_DAYS_IF_INVESTIGATED, REVIEW_AFTER_SEC, STAFF_AFTER_SEC, STAGE_LABELS, claimDetail, getClaim, payDueDate,
+  reviewTotalLabel,
 } from "@/lib/insurer";
 import { maskName } from "@/lib/silson24";
 import { DOC_LABEL, type ClaimStatus, type DocType } from "@/lib/types";
@@ -31,6 +33,7 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
   const review = c.review;
   const at = STAGES.indexOf(c.status);
   const paidSum = c.cases.reduce((n, x) => n + x.paid, 0);
+  const checks = claimDetail(c.receiptNo)?.checks ?? [];
 
   return (
     <>
@@ -70,6 +73,10 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
           <li key={s} className={i < at ? "done" : i === at ? "done now" : undefined} aria-current={i === at ? "step" : undefined}>{STAGE_LABELS[s].label}</li>
         ))}
       </ol>
+      {/* (6차 A19) 시연: 기다리지 않고 다음 단계로 — 지급 규칙은 그대로(검토 결과를 기다리거나 담당자 확인이 필요하면 단추를 두지 않는다) */}
+      {c.status !== "paid" && c.staffCheck !== "needed" && !(c.status === "reviewing" && c.waitingForReview) && (
+        <AdvanceDemoButton receiptNo={c.receiptNo} next={STAGE_LABELS[STAGES[Math.min(at + 1, STAGES.length - 1)]].label} />
+      )}
       <p className="muted">
         시연용 진행: 접수 {REVIEW_AFTER_SEC}초 뒤 ‘심사 중’, {PAID_AFTER_SEC}초 뒤 ‘지급 완료’로 넘어갑니다(시간 경과로 흉내).
         실손24로 받은 서류가 있는 건은 서류를 다 읽은 검토 결과가 붙기 전에는 시간이 지나도 ‘심사 중’에 머뭅니다(어림 금액으로 지급하지 않음).
@@ -88,6 +95,23 @@ export default async function ClaimDetail({ params }: { params: Promise<{ receip
         </div>
         <div className="c-stat"><span>지급</span><b>{c.paidAmount != null ? won(c.paidAmount) : "지급 전"}</b></div>
       </div>
+
+      {/* (6차 A10) 담당자 점검표 — 같은 진료·이상 신호·금액·출처·전송을 한눈에. 확인할 줄은 눈에 띄게, 자동 거절은 없다(모의) */}
+      {checks.length > 0 && (
+        <section className="card" aria-labelledby="checks-h">
+          <h2 id="checks-h">점검표 (모의)</h2>
+          <ul className="c-checks">
+            {checks.map((k) => (
+              <li key={k.id} className={k.ok ? "ok" : "bad"}>
+                <span className={`tag ${k.ok ? "ok" : "warn"}`}>{k.ok ? "✓ 이상 없음" : "⚠ 확인 필요"}</span>{" "}
+                <strong>{k.label}</strong>
+                {k.note && <><br /><span className="muted">{k.note}</span></>}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">청구이음과 가상 우체국보험이 붙인 모의 점검입니다. &lsquo;확인 필요&rsquo; 줄이 있어도 자동으로 거절하지 않고, 담당자가 원본 서류로 확인합니다.</p>
+        </section>
+      )}
 
       <div className="c-cols2">
         <div className="card">

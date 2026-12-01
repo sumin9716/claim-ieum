@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { EnterAs, Login, type Persona } from "@/components/Login";
-import { ResetDemo } from "@/components/flow/ResetDemo";
+import { PrepareDemo, ResetDemo } from "@/components/flow/ResetDemo";
 import { SCOPE_LABEL } from "@/components/flow/text";
 import { age, delegationsOf, listUsers } from "@/lib/core";
 import { consolesEnabled, operatorToken } from "@/lib/limits/config";
@@ -135,11 +135,14 @@ export default function Entrance() {
             <Link className="btn ghost" href="/lab">🔬 서류 읽기(OCR) 실험실</Link>
           </div>
           {operatorOnly ? (
-            <p style={{ marginTop: 14 }}>시연 자료 되돌리기는 운영자만 할 수 있게 해 두었어요(운영자 토큰).</p>
+            <p style={{ marginTop: 14 }}>시연 자료 되돌리기는 운영자만 할 수 있게 해 두었어요(운영자 토큰). 시연 준비도 같아요.</p>
           ) : (
             <>
-              <p style={{ marginTop: 14 }}>시연을 여러 번 하려면 자료를 처음으로 되돌려요.</p>
-              <ResetDemo />
+              <p style={{ marginTop: 14 }}>시연을 여러 번 하려면 자료를 처음으로 되돌려요. &lsquo;시연 준비&rsquo;는 되돌린 뒤 이순돌·한옥분 님을 미리 찾아 둬요.</p>
+              <div className="f-actions">
+                <PrepareDemo />
+                <ResetDemo />
+              </div>
             </>
           )}
         </aside>

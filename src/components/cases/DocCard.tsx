@@ -2,12 +2,12 @@
 
 import { useMemo, useState } from "react";
 import type { DocDetail, UploadResult } from "@/lib/claims";
-import { api } from "@/components/client";
+import { ApiError, api } from "@/components/client";
 import { koDate, won } from "@/lib/format";
 import type { FieldKey, VisitKind } from "@/lib/types";
 import { DocViewer, fieldValueText } from "./DocViewer";
 import {
-  DATE_FIELDS, FIELD_LABEL, FIELD_ORDER, KIND_LABEL, MONEY_FIELDS, SOURCE_LABEL, checkText, fixJosa, nextStepFor,
+  DATE_FIELDS, FIELD_LABEL, FIELD_ORDER, KIND_LABEL, MONEY_FIELDS, SOURCE_LABEL, checkText, docTerm, fixJosa, nextStepFor,
 } from "./text";
 
 /** 이 확신도보다 낮게 읽힌 값은 사람이 봐야 한다 (계약: OcrField.confidence 60 미만) */
@@ -61,10 +61,110 @@ export function ocrMoneyValues(p: NonNullable<DocDetail["parsed"]>): Partial<Rec
   return out;
 }
 
+/** (6차 A09) 읽은 칸 하나의 자리만 잘라 크게 보인 사진 (/api/docs/{id}/image?crop=키). 불러오지 못하면 그리지 않는다 */
+function CropImage({ docId, field, alt }: { docId: string; field: FieldKey; alt: string }) {
+  const [gone, setGone] = useState(false);
+  if (gone) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className="fix-crop" src={`/api/docs/${docId}/image?crop=${field}`} alt={alt} loading="lazy" onError={() => setGone(true)} />;
+}
+
+/** (6차 A09) "혹시 '○○의원'인가요? [네, 맞아요][아니요, 고칠게요]" — 서류의 번호로 찾은 등록 이름과 견주는 부담을 예/아니요 하나로 */
+function RegisteredQuestion({ doc, name, crop, busy = false, onShow, onYes, onNo }: {
+  doc: DocDetail; name: string; crop: boolean; busy?: boolean; onShow: () => void; onYes: () => void; onNo: () => void;
+}) {
+  const h = `${doc.id}-reg-q`;
+  return (
+    <div className="ask-one" role="group" aria-labelledby={h}>
+      <p id={h} className="ask-q">혹시 &lsquo;{name}&rsquo;인가요?</p>
+      {crop && <CropImage docId={doc.id} field="hospitalName" alt="서류의 병원 이름 자리를 잘라 크게 보인 사진" />}
+      <p className="muted">
+        서류에 적힌 번호(사업자등록번호·요양기관기호)로 찾은 등록 병원이에요. 사진의 병원 이름이 흐려 한 번 여쭤봐요.
+        {crop ? " 위 사진 조각과 같은 이름인지 봐 주세요." : ""}
+      </p>
+      <div className="ask-btns">
+        <button type="button" className="btn primary" disabled={busy} onClick={onYes}>{busy ? "확인하고 있어요…" : "네, 맞아요"}</button>
+        <button type="button" className="btn secondary" disabled={busy} onClick={onNo}>아니요, 고칠게요</button>
+      </div>
+      {crop && <button type="button" className="btn ghost small" onClick={onShow}>서류에서 이 자리 보기</button>}
+    </div>
+  );
+}
+
+/**
+ * (6차 A09) 확인할 값이 하나뿐인 서류의 한 번 누르기 확인 — 병원 이름(등록 이름 예/아니요) 또는 환자 이름('○○ 님 서류가 맞나요?').
+ * 저절로 넘기지 않는다(형제·자매 서류 위험). '아니요'를 누르면 원래의 확인 칸(ConfirmForm)을 연다
+ */
+function OneTap({ doc, subjectName, onShow, onDone, onOpenForm, onRemove }: {
+  doc: DocDetail; subjectName: string; onShow: (k: FieldKey | null) => void; onDone: (r: UploadResult) => void;
+  onOpenForm: () => void; onRemove: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [notMine, setNotMine] = useState(false);
+  const p = doc.parsed!;
+  async function send(body: { acceptRegistered: true } | { nameConfirmed: true }) {
+    setBusy(true); setErr("");
+    try {
+      onDone(await api<UploadResult>(`/api/docs/${doc.id}`, "PATCH", body));
+    } catch (x) {
+      setErr((x as Error).message);
+      // 본체가 한 번 누르기를 받지 않으면(다른 칸도 확인해야 함 — 409) 확인 칸을 연다
+      if (x instanceof ApiError && x.status === 409) onOpenForm();
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (doc.registeredName) {
+    return (
+      <div className="confirm one-tap" aria-label={`${doc.label} 병원 이름 확인`}>
+        <RegisteredQuestion
+          doc={doc} name={doc.registeredName} crop={!!p.fields.hospitalName?.bbox} busy={busy} onShow={() => onShow("hospitalName")}
+          onYes={() => void send({ acceptRegistered: true })} onNo={onOpenForm}
+        />
+        {err && <p className="error" role="alert">{err}</p>}
+      </div>
+    );
+  }
+  const h = `${doc.id}-name-q`;
+  const crop = !!p.fields.patientName?.bbox;
+  return (
+    <div className="confirm one-tap" aria-label={`${doc.label} 본인 서류 확인`}>
+      <div className="ask-one" role="group" aria-labelledby={h}>
+        <p id={h} className="ask-q">{subjectName} 님 서류가 맞나요?</p>
+        {crop
+          ? <CropImage docId={doc.id} field="patientName" alt="서류의 환자 이름 자리를 잘라 크게 보인 사진" />
+          : <p className="muted">사진에서 이름을 읽지 못했어요. 아래 &lsquo;서류 크게 보기&rsquo;로 환자 이름을 봐 주세요.</p>}
+        <p className="muted">
+          서류에 적힌 환자 이름을 봐 주세요. 이름이 비슷한 가족(형제·자매)의 서류일 수 있어서, 저절로 넘기지 않고 한 번 여쭤봐요.
+        </p>
+        {!notMine ? (
+          <div className="ask-btns">
+            <button type="button" className="btn primary" disabled={busy} onClick={() => void send({ nameConfirmed: true })}>{busy ? "확인하고 있어요…" : "맞아요"}</button>
+            <button type="button" className="btn secondary" disabled={busy} onClick={() => setNotMine(true)}>아니에요</button>
+          </div>
+        ) : (
+          <div className="notice" role="note">
+            <p><strong>다른 분의 서류라면 지워 주세요.</strong> 가족의 서류는 그 가족의 화면에서 올려야 해요.</p>
+            <div className="ask-btns">
+              <button type="button" className="btn secondary" onClick={onRemove}>이 서류 지우기</button>
+              <button type="button" className="btn ghost" onClick={onOpenForm}>이름을 잘못 읽은 거예요 — 고쳐 적기</button>
+            </div>
+          </div>
+        )}
+        <button type="button" className="btn ghost small" onClick={() => onShow(crop ? "patientName" : null)}>{crop ? "서류에서 이 자리 보기" : "서류 크게 보기"}</button>
+      </div>
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
+  );
+}
+
 /** '확인 필요'인 서류의 값을 사람이 확인하고 고치는 폼 */
-function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
+function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons, startOpen = false }: {
   doc: DocDetail; subjectName: string; onShow: (k: FieldKey) => void; onDone: (r: UploadResult) => void;
   paidReasons: readonly PaidReasonOption[];
+  /** 한 번 누르기에서 '아니요, 고칠게요'를 눌러 연 확인 칸 — 등록 이름 질문을 다시 묻지 않고 칸을 바로 보인다 */
+  startOpen?: boolean;
 }) {
   const p = doc.parsed!;
   const present = useMemo(() => FIELD_ORDER.filter((k) => p.fields[k]), [p]);
@@ -139,27 +239,50 @@ function ConfirmForm({ doc, subjectName, onShow, onDone, paidReasons }: {
     }
   }
 
+  // (6차 A09) "혹시 '○○의원'인가요?" — 병원 이름이 확인 대상이고 서류의 번호로 등록 기관이 정해졌을 때. '네'는 칸에 등록 이름을 넣는다
+  const regAsk = !!doc.registeredName && ask.includes("hospitalName");
+  const [regAnswer, setRegAnswer] = useState<"yes" | "no" | null>(startOpen ? "no" : null);
   const field = (k: FieldKey, flagged: boolean) => {
     const f = p.fields[k]!;
     const money = MONEY_FIELDS.includes(k), date = DATE_FIELDS.includes(k);
     const why = f.value === null ? "읽지 못했어요. 서류를 보고 적어 주세요." : f.confidence < LOW ? "글자가 흐릿해요. 서류와 같은지 봐 주세요." : "서류와 같은지 봐 주세요.";
+    if (k === "hospitalName" && flagged && regAsk && regAnswer !== "no") {
+      return (
+        <div key={k} className="fix flagged">
+          {regAnswer === "yes" ? (
+            <p className="ok-line">
+              <span aria-hidden>✓ </span>{fixJosa(`병원 이름을 등록된 이름 ‘${doc.registeredName}’으로(로) 맞췄어요.`)}{" "}
+              <button type="button" className="btn ghost small" onClick={() => { set(k, initial[k] ?? ""); setRegAnswer("no"); }}>직접 고쳐 적기</button>
+            </p>
+          ) : (
+            <RegisteredQuestion
+              doc={doc} name={doc.registeredName!} crop={!!f.bbox} onShow={() => onShow(k)}
+              onYes={() => { set(k, doc.registeredName!); setRegAnswer("yes"); }} onNo={() => setRegAnswer("no")}
+            />
+          )}
+        </div>
+      );
+    }
+    // 긴 값(병원 이름·진단명)은 여러 줄 칸 — 한 줄 칸에서는 '수성튼톤정형외.'까지만 보였다 (T3b)
+    const long = k === "hospitalName" || k === "diagnosis";
+    const common = {
+      id: `${doc.id}-${k}`,
+      value: values[k] ?? "",
+      "aria-describedby": flagged ? `${doc.id}-${k}-why` : undefined,
+      autoComplete: "off",
+    };
     return (
       <div key={k} className={`fix${flagged ? " flagged" : ""}`}>
         <label htmlFor={`${doc.id}-${k}`}>{FIELD_LABEL[k]}{flagged && <span className="flag"> ⚠ 확인</span>}</label>
-        <input
-          id={`${doc.id}-${k}`}
-          type={date ? "date" : "text"}
-          inputMode={money ? "numeric" : undefined}
-          value={values[k] ?? ""}
-          onChange={(e) => set(k, e.target.value)}
-          aria-describedby={flagged ? `${doc.id}-${k}-why` : undefined}
-          autoComplete="off"
-        />
+        {flagged && f.bbox && <CropImage docId={doc.id} field={k} alt={`서류의 ${FIELD_LABEL[k]} 자리를 잘라 크게 보인 사진`} />}
+        {long
+          ? <textarea {...common} rows={2} onChange={(e) => set(k, e.target.value)} />
+          : <input {...common} type={date ? "date" : "text"} inputMode={money ? "numeric" : undefined} onChange={(e) => set(k, e.target.value)} />}
         {flagged && <p id={`${doc.id}-${k}-why`} className="muted">{why}{money && " 숫자만 적으면 돼요."}</p>}
         {f.bbox && <button type="button" className="btn ghost small" onClick={() => onShow(k)}>서류에서 이 자리 보기</button>}
         {k === "patientName" && flagged && nameOff && (
           <button type="button" className="btn secondary small" onClick={() => set(k, subjectName)}>
-            서류의 이름이 &lsquo;{subjectName}&rsquo;이 맞아요
+            {fixJosa(`서류의 이름이 ‘${subjectName}’이(가) 맞아요`)}
           </button>
         )}
       </div>
@@ -248,6 +371,10 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
   const [focus, setFocus] = useState<FieldKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // (6차 A09) 확인할 값이 한 칸뿐이면 한 번 누르기로 묻는다 — '아니요'를 누르면 확인 칸을 연다
+  const [formOpen, setFormOpen] = useState(false);
+  const oneTap = !doc.held && (doc.nameOnly || (!!doc.registeredName && doc.reviewFields.length === 1 && doc.reviewFields[0] === "hospitalName"))
+    && !doc.paidMismatch && !doc.amountHold && !(doc.parsed?.checks ?? []).some((c) => !c.ok && (MONEY_CHECKS.includes(c.id) || c.id === "kind"));
   // 실손24 로 받은 서류는 접수 뒤에 읽는다 — 아직 읽는 중이거나 읽지 못한 서류는 판정 대신 그 상태를 보여 준다
   const st = doc.readState === "pending" ? { icon: "⏳", label: "읽는 중", cls: "review" }
     : doc.readState === "failed" ? { icon: "⚠", label: "읽지 못함", cls: "bad" }
@@ -266,10 +393,12 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
     return null;
   };
   const failed = p ? p.checks.filter((c) => !c.ok) : [];
+  // 읽은 값을 접어 둘까: 통과한 서류, 확인할 것이 있는(확인 칸이 위에 있는) 서류
+  const fold = doc.status === "ok" || (doc.status === "review" && doc.readState === "done");
   const passed = p ? p.checks.filter((c) => c.ok && c.id !== "note" && c.id !== "kind_mark") : [];
 
   async function remove() {
-    if (!window.confirm(`이 서류(${doc.label})를 지울까요? 지우면 이 서류로 읽은 금액도 빠져요.`)) return;
+    if (!window.confirm(fixJosa(`이 서류(${doc.label})을(를) 지울까요? 지우면 이 서류로 읽은 금액도 빠져요.`))) return;
     setBusy(true); setErr("");
     try {
       await api(`/api/docs/${doc.id}`, "DELETE");
@@ -299,7 +428,7 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
           <span className="muted">{SOURCE_LABEL[doc.source]}{p ? ` · 읽기 확신도 ${doc.confidence}/100` : ""}</span>
           {/* 누가 올리고 누가 값을 확인했는지 — 가족이 대신 한 일도 서류마다 보이게 (v3 검토 access-3) */}
           {doc.source !== "s24" && doc.uploadedByName && doc.uploadedByName !== subjectName && <span className="muted">{doc.uploadedByName} 님이 올림</span>}
-          {doc.confirmedByName && doc.confirmedByName !== subjectName && <span className="muted">{doc.confirmedByName} 님이 읽은 값을 확인함</span>}
+          {doc.confirmedByName && doc.confirmedByName !== subjectName && <span className="muted">가족({doc.confirmedByName} 님)이 읽은 값을 확인함</span>}
         </div>
       </div>
       {/* 금액이 찾을 때와 달랐던 까닭을 누가 골랐는지 — 서류 확인 기록 (v3 2차 검토 R2-3) */}
@@ -312,13 +441,35 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
 
       {doc.issues.length > 0 && (
         <ul className="issues">
-          {doc.issues.map((i) => <li key={i}>{rejected ? "✕" : doc.readState === "pending" ? "⏳" : "⚠"} {fixJosa(i)}{/[.!?요]$/.test(i) ? "" : "."}</li>)}
+          {doc.issues.map((i) => <li key={i}>{rejected ? "✕" : doc.readState === "pending" ? "⏳" : "⚠"} {fixJosa(docTerm(i))}{/[.!?요]$/.test(i) ? "" : "."}</li>)}
         </ul>
       )}
       {rejected && nextStepFor(doc.issues[0] ?? "") && <p><strong>이렇게 하세요:</strong> {nextStepFor(doc.issues[0] ?? "")}</p>}
 
+      {doc.held && (
+        <p className="notice" role="note">
+          <strong>이대로 청구서에 담아 보낼 수 있어요.</strong> 다만 고친 금액은 보험사 담당자가 병원 기록과 맞춰 본 뒤 지급해요(모의) — 저절로 지급되지 않아요.
+        </p>
+      )}
+      {doc.status === "review" && doc.readState === "done" && p && (
+        canEdit
+          ? doc.held
+            ? (
+              <details className="held-fix">
+                <summary>금액을 다시 고치기 (서류에서 읽은 대로 되돌리기)</summary>
+                <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
+              </details>
+            )
+            : oneTap && !formOpen
+              ? <OneTap doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} onOpenForm={() => setFormOpen(true)} onRemove={() => void remove()} />
+              : <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} startOpen={formOpen} />
+          : doc.held ? null : <p className="notice" role="note">{lockedWhy ?? "읽은 값을 확인할 수 없어요."}</p>
+      )}
+
       {p && !rejected && (
-        <>
+        // (6차 A09·A03) 읽은 값과 검산 결과는 접어 둔다 — 확인할 서류는 질문·확인 칸이 맨 위에, 통과한 서류는 한 줄로 (T2·T3b: 서류 카드 글이 가장 길었다)
+        <details className="doc-more" open={!fold}>
+          <summary>{doc.status === "ok" && !failed.length ? <><span className="ok">✓ 맞게 읽었어요</span> — 읽은 값 보기</> : "읽은 값과 계산 결과 보기"}</summary>
           <h4>읽은 값 <span className="muted">— 누르면 서류에서 그 자리를 보여 줘요</span></h4>
           <ul className="read">
             {rows.map((k) => {
@@ -339,7 +490,7 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
               );
             })}
             {p.kind && <li><div className="read-row plain-row"><span className="read-k">진료 구분</span><span className="read-v">{KIND_LABEL[p.kind]}</span></div></li>}
-            {p.rows.length > 0 && <li><div className="read-row plain-row"><span className="read-k">세부내역 줄 수</span><span className="read-v">{p.rows.length}줄</span></div></li>}
+            {p.rows.length > 0 && <li><div className="read-row plain-row"><span className="read-k">세부내역서 줄 수</span><span className="read-v">{p.rows.length}줄</span></div></li>}
             {p.drugs.length > 0 && <li><div className="read-row plain-row"><span className="read-k">처방한 약</span><span className="read-v">{p.drugs.length}가지</span></div></li>}
           </ul>
 
@@ -348,33 +499,15 @@ export function DocCard({ doc, subjectName, canEdit, lockedWhy, onChanged, paidR
               <h4>계산이 맞는지 확인한 결과</h4>
               <ul>
                 {failed.map((c, i) => (
-                  <li key={`${c.id}-${i}`} className="bad"><span aria-hidden>⚠</span> {checkText(c)}{c.detail ? <small> — {c.detail}</small> : null}</li>
+                  <li key={`${c.id}-${i}`} className="bad"><span aria-hidden>⚠</span> {checkText(c)}{c.detail ? <small> — {fixJosa(docTerm(c.detail))}</small> : null}</li>
                 ))}
                 {passed.map((c, i) => (
-                  <li key={`${c.id}-${i}`} className="ok"><span aria-hidden>✓</span> {checkText(c)}{/^sum_|rows_sum/.test(c.id) && c.detail ? <small> — {c.detail}</small> : null}</li>
+                  <li key={`${c.id}-${i}`} className="ok"><span aria-hidden>✓</span> {checkText(c)}{(/^sum_|rows_sum/.test(c.id) || c.id === "confirm_by") && c.detail ? <small> — {fixJosa(docTerm(c.detail))}</small> : null}</li>
                 ))}
               </ul>
             </div>
           )}
-        </>
-      )}
-
-      {doc.held && (
-        <p className="notice" role="note">
-          <strong>이대로 청구서에 담아 보낼 수 있어요.</strong> 다만 고친 금액은 보험사 담당자가 병원 기록과 맞춰 본 뒤 지급해요(모의) — 저절로 지급되지 않아요.
-        </p>
-      )}
-      {doc.status === "review" && doc.readState === "done" && p && (
-        canEdit
-          ? doc.held
-            ? (
-              <details className="held-fix">
-                <summary>금액을 다시 고치기 (서류에서 읽은 대로 되돌리기)</summary>
-                <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
-              </details>
-            )
-            : <ConfirmForm key={`${doc.id}:${doc.reviewFields.join(",")}:${doc.issues.length}`} doc={doc} subjectName={subjectName} onShow={show} onDone={onChanged} paidReasons={paidReasons} />
-          : doc.held ? null : <p className="notice" role="note">{lockedWhy ?? "읽은 값을 확인할 수 없어요."}</p>
+        </details>
       )}
 
       {err && <p className="error" role="alert">{err}</p>}

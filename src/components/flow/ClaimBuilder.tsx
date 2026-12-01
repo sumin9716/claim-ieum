@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "@/components/client";
+import { ApiError, api } from "@/components/client";
 import { Speak } from "@/components/Speak";
+import { ACCOUNT_SCAM } from "@/components/Safety";
 import { daysLeftText, koDate, won } from "@/lib/format";
 import type { VisitKind } from "@/lib/types";
-import { Box, FlowSteps, NoBreak } from "./Parts";
+import { Box, ConfirmCard, FlowSteps, NoBreak } from "./Parts";
 import { roughShort, roughTotalNote, type RoughInfo } from "@/components/cases/text";
 import { KIND, isUpTo, josa, rangeIs, rangeText } from "./text";
 
@@ -47,6 +48,11 @@ export interface PickCase {
   alone: { low: number; high: number } | null;
   /** 어림의 까닭과 범위의 근거 (R2-11 · R2-13 · R4-6). 공통 안내는 합계 아래 한 번, 건 카드에는 짝 건 이름만 (R4-9) */
   rough: RoughInfo;
+  /**
+   * (6차 A12) 이 건이 이미 들어 있는 작성 중 청구서 번호 — '뒤로' 와서 고르기를 바꾸면 본체(draftClaim)가 새로 만들지 않고 그 청구서를 고친다.
+   * 아니면 null
+   */
+  inDraft?: string | null;
 }
 
 interface Props {
@@ -58,7 +64,8 @@ interface Props {
 
 interface DraftAnswer {
   ok: boolean;
-  claim?: { id: string };
+  /** revised: 겹치는 작성 중 청구서를 고쳐 돌려줬다 (6차 A12 — ClaimView.revised) */
+  claim?: { id: string; revised?: boolean };
   error?: string;
   missing?: { caseId: string; hospitalName: string; date: string; docs: { label: string }[] }[];
 }
@@ -86,7 +93,16 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
   // 단계는 주소(?step=2)에 둔다. 두 단계가 화면 안의 상태로만 갈리면, 휴대전화의 '뒤로'가 1단계가 아니라
   // 청구서 준비 자체를 떠나 고른 것과 동의가 사라졌다 (v3 검토 ux-7)
   const params = useSearchParams();
-  const wantStep2 = params.get("step") === "2";
+  // (6차 A12) 단계는 주소(?step=2)를 따르되, 화면 안의 상태로도 들고 '뒤로·앞으로'(popstate) 때 주소를 다시 읽는다.
+  // 다른 화면(보내기 화면)에서 뒤로 두 번 돌아온 뒤에는 useSearchParams 가 pushState 한 주소를 따라오지 않아, 주소는 step=2 인데
+  // 화면은 1단계에 머물렀다(뒤로 → 해제 → 다음이 막힘). 주소가 진짜 기준이다
+  const [wantStep2, setWantStep2] = useState(params.get("step") === "2");
+  useEffect(() => {
+    const read = () => setWantStep2(new URL(window.location.href).searchParams.get("step") === "2");
+    read();
+    window.addEventListener("popstate", read);
+    return () => window.removeEventListener("popstate", read);
+  }, [params]);
   // 고른 진료는 주소(?cases=)에도 적어 둔다 — 다른 화면에 갔다가 '뒤로' 와서 화면을 새로 그려도 고른 것이 그대로다
   const pushed = useRef(false);
   const touched = useRef(false);
@@ -99,6 +115,8 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [missing, setMissing] = useState<DraftAnswer["missing"]>([]);
+  // (6차 A12) 고른 진료가 다른 청구서와 겹쳐 고칠 수 없을 때 그 청구서 번호 — '그 청구서 열기'
+  const [conflict, setConflict] = useState<string | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
   const shown = useRef<1 | 2>(wantStep2 ? 2 : 1);
 
@@ -127,6 +145,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     u.searchParams.set("step", "2");
     pushed.current = true;
     window.history.pushState(null, "", `${u.pathname}${u.search}`);
+    setWantStep2(true);
   };
   const toStep1 = () => {
     // 이 화면에서 2단계로 넘어왔으면 브라우저의 '뒤로'와 같게 한 칸 돌아간다 (기록이 쌓이지 않게)
@@ -138,6 +157,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     const u = new URL(window.location.href);
     u.searchParams.delete("step");
     window.history.replaceState(null, "", `${u.pathname}${u.search}`);
+    setWantStep2(false);
   };
   // (v3 5차 K1) 청구서의 예상액은 그 청구서에 담긴 건만으로 계산한다. 같은 날 짝 건이 함께 담기지 않으면 — 고르지도 않았고,
   // 서류가 모자라 청구서를 만들 때 저절로 담기지도 못하면 — 그 건은 '이 건만 보낼 때'의 금액으로 세고 까닭을 말한다.
@@ -183,6 +203,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     setBusy(true);
     setErr("");
     setMissing([]);
+    setConflict(null);
     try {
       const r = await api<DraftAnswer>("/api/claims", "POST", { caseIds: chosen.map((c) => c.id) });
       if (!r.ok || !r.claim) {
@@ -191,9 +212,13 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
         setBusy(false);
         return;
       }
-      router.push(`/claim/${r.claim.id}?${viewer.isOwner ? "agreed=1" : "made=1"}`);
+      // (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 본체가 그 청구서를 고쳐 돌려준다 — 다음 화면이 '준비해 둔 청구서를 고쳤어요'라고 말한다
+      router.push(`/claim/${r.claim.id}?${viewer.isOwner ? "agreed=1" : "made=1"}${r.claim.revised ? "&revised=1" : ""}`);
     } catch (e) {
       setErr((e as Error).message);
+      // 고칠 수 없는 겹침(작성 중 청구서 둘에 나뉨 · 보내는 중 · 이미 보낸 진료)은 409 와 그 청구서 번호 — '그 청구서 열기'
+      const id = e instanceof ApiError ? e.body.conflictClaimId : undefined;
+      setConflict(typeof id === "string" && id ? id : null);
       setBusy(false);
     }
   }
@@ -255,6 +280,7 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
                       ? <span className="tag">🏥 병원이 서류를 바로 보내요</span>
                       : <span className="tag f-blue">📷 올린 서류 {c.uploaded}장으로 보내요</span>}
                     {c.urgent && <span className="tag red">⏰ 청구 기한 {daysLeftText(c.daysLeft)}</span>}
+                    {c.inDraft && <span className="tag f-grey">📄 준비해 둔 청구서에 있어요</span>}
                   </div>
                   {c.offline && <p className="notice">⚠️ 지금은 이 병원 전산이 쉬고 있어요. 청구서 준비는 할 수 있지만, 보내기는 병원이 문을 연 시간에 돼요.</p>}
                 </div>
@@ -327,16 +353,80 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
     ...chosen.map((c) => `${c.hospitalName}, ${koDate(c.date)}, 낸 돈 ${won(c.paid)}.`),
     `예상 보험금은 ${sumText}이에요. 심사 결과에 따라 달라질 수 있어요.`,
     `보험금은 ${owner.name} 님 본인 이름의 계좌로만 들어와요.`,
-    viewer.isOwner ? "맞으면 동의 칸에 표시하고 아래 단추를 눌러 주세요." : `준비를 끝내면 ${owner.name} 님께 알림이 가요. 마지막 보내기는 ${owner.name} 님이 직접 눌러요.`,
+    viewer.isOwner ? "맞으면 동의 칸에 표시하고 다음 단추를 눌러 주세요." : `준비를 끝내면 ${owner.name} 님께 알림이 가요. 마지막 보내기는 ${owner.name} 님이 직접 눌러요.`,
   ].join(" ");
 
+  // (6차 A03) 확인 내용(병원·건수·예상 금액·받는 계좌)과 동의, 다음 단추를 첫 화면 안에 — 건마다의 자세한 내용은 단추 아래에 펼쳐 둔다(접지 않는다)
+  const names = [...new Set(chosen.map((c) => c.hospitalName))];
   return (
     <>
       <FlowSteps now={2} />
-      <div className="f-head">
-        <h1 ref={top} tabIndex={-1} className="f-top">보낼 내용을 확인해 주세요</h1>
-        <Speak text={speakText} label="소리로 듣기" />
+      {/* 읽어 주기는 다음 단추 아래에 — 요약·동의·다음 단추가 큰 글씨에서도 첫 화면 안에 들게 (6차 A03) */}
+      <h1 ref={top} tabIndex={-1} className="f-top">보낼 내용을 확인해 주세요</h1>
+
+      <ConfirmCard
+        count={chosen.length} names={names} amountLabel={exact ? "예상 보험금" : "예상 보험금 (어림)"} amount={sumText}
+        account={owner.account} ownerName={owner.name}
+      />
+
+      {viewer.isOwner ? (
+        // 동의 묶음의 이름(legend)은 화면 읽기에만 — 칸마다의 글이 '…동의해요'로 이미 말한다. 다음 단추가 첫 화면 안에 들게 (6차 A03)
+        <fieldset className="card f-consent">
+          <legend className="sr">보내기 전에 동의해 주세요</legend>
+          {hasS24 && (
+            <label className="check">
+              <input type="checkbox" checked={agreeSend} onChange={(e) => { setAgreeSend(e.target.checked); setErr(""); }} />
+              <span>병원이 내 진료 서류(영수증·세부내역서·처방전)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요.</span>
+            </label>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={agreeInfo} onChange={(e) => { setAgreeInfo(e.target.checked); setErr(""); }} />
+            <span>보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요.</span>
+          </label>
+        </fieldset>
+      ) : (
+        <Box kind="info" icon="✍️" title={`동의와 보내기는 ${owner.name} 님이 직접 해요`}>
+          <p>{viewer.name} 님은 청구서를 준비해 두는 데까지 할 수 있어요. 준비를 끝내면 {owner.name} 님 휴대전화로 알림이 가요.</p>
+        </Box>
+      )}
+
+      {anyOffline && (
+        <Box kind="warn" title="쉬고 있는 병원이 들어 있어요">
+          <p>병원 전산이 쉬는 동안에는 보내기가 안 돼요. 청구서는 만들어 두고, 병원이 문을 연 시간에 보내 주세요.</p>
+        </Box>
+      )}
+
+      {chosen.some((c) => c.inDraft) && !err && (
+        <Box kind="info" icon="📄" title="준비해 둔 청구서를 고쳐요">
+          <p>새 청구서를 만들지 않고, 이미 준비해 둔 청구서를 지금 고른 대로 바꿔요. 뺀 진료는 &lsquo;받을 돈&rsquo;으로 돌아가요.</p>
+        </Box>
+      )}
+
+      {err && (
+        <Box kind="bad" role="alert" title={err}>
+          {conflict && <p><Link className="btn secondary small" href={`/claim/${conflict}`}>그 청구서 열기</Link></p>}
+          {missing && missing.length > 0 && (
+            <ul className="plain">
+              {missing.map((m) => (
+                <li key={m.caseId}>
+                  {m.hospitalName} {koDate(m.date)}: {m.docs.map((d) => d.label).join(", ")}{" "}
+                  <Link className="f-link" href={`/gaps/${m.caseId}`}>서류 올리러 가기</Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Box>
+      )}
+
+      <div className="f-actions">
+        <button type="button" className="btn primary" disabled={busy} onClick={make}>
+          {busy ? <><span className="f-spin" aria-hidden /> 청구서를 만들고 있어요…</> : viewer.isOwner ? "다음: 보내기 화면으로" : "청구서 준비 끝내기"}
+        </button>
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); toStep1(); }}>← 진료 다시 고르기</button>
       </div>
+      <p className="f-sub">{viewer.isOwner ? "아직 보내지는 않아요. 다음 화면에서 ‘보내기’를 눌러야 접수돼요." : `아직 접수되지 않아요. ${owner.name} 님이 ‘보내기’를 눌러야 접수돼요.`}</p>
+      <Speak text={speakText} label="소리로 듣기" />
+      {viewer.isOwner && <p className="f-sub">{hasS24 ? "실손24는 서류를 전달만 하고 내용을 보관하지 않아요. 고른 진료의 서류만 가요." : "고른 진료에 올리신 서류만 가요."}</p>}
 
       <h2 className="f-h2">청구할 진료 {chosen.length}건</h2>
       <ul className="list">
@@ -377,57 +467,8 @@ export function ClaimBuilder({ cases, preselected, owner, viewer }: Props) {
           {owner.product && <><dt>보험</dt><dd>{owner.product}</dd></>}
         </dl>
         <p className="f-sub">🔒 보험금은 {owner.name} 님 본인 이름의 계좌로만 들어와요. 가족 계좌나 다른 계좌로는 바꿀 수 없어요. (실손24의 가족 청구와 같은 규칙이에요)</p>
+        <p className="f-sub"><strong>⚠ {ACCOUNT_SCAM}</strong></p>
       </section>
-
-      {viewer.isOwner ? (
-        <fieldset className="card f-consent">
-          <legend className="f-strong">보내기 전에 동의해 주세요</legend>
-          {hasS24 && (
-            <label className="check">
-              <input type="checkbox" checked={agreeSend} onChange={(e) => { setAgreeSend(e.target.checked); setErr(""); }} />
-              <span>병원이 내 진료 서류(영수증·세부내역서·처방전)를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요.</span>
-            </label>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={agreeInfo} onChange={(e) => { setAgreeInfo(e.target.checked); setErr(""); }} />
-            <span>보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요.</span>
-          </label>
-          <p className="f-sub">{hasS24 ? "실손24는 서류를 전달만 하고 내용을 보관하지 않아요. 고른 진료의 서류만 가요." : "고른 진료에 올리신 서류만 가요."}</p>
-        </fieldset>
-      ) : (
-        <Box kind="info" icon="✍️" title={`동의와 보내기는 ${owner.name} 님이 직접 해요`}>
-          <p>{viewer.name} 님은 청구서를 준비해 두는 데까지 할 수 있어요. 준비를 끝내면 {owner.name} 님 휴대전화로 알림이 가요.</p>
-        </Box>
-      )}
-
-      {anyOffline && (
-        <Box kind="warn" title="쉬고 있는 병원이 들어 있어요">
-          <p>병원 전산이 쉬는 동안에는 보내기가 안 돼요. 청구서는 만들어 두고, 병원이 문을 연 시간에 보내 주세요.</p>
-        </Box>
-      )}
-
-      {err && (
-        <Box kind="bad" role="alert" title={err}>
-          {missing && missing.length > 0 && (
-            <ul className="plain">
-              {missing.map((m) => (
-                <li key={m.caseId}>
-                  {m.hospitalName} {koDate(m.date)}: {m.docs.map((d) => d.label).join(", ")}{" "}
-                  <Link className="f-link" href={`/gaps/${m.caseId}`}>서류 올리러 가기</Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Box>
-      )}
-
-      <div className="f-actions">
-        <button type="button" className="btn primary" disabled={busy} onClick={make}>
-          {busy ? <><span className="f-spin" aria-hidden /> 청구서를 만들고 있어요…</> : viewer.isOwner ? "다음: 보내기 화면으로" : "청구서 준비 끝내기"}
-        </button>
-        <button type="button" className="btn ghost" disabled={busy} onClick={() => { setErr(""); toStep1(); }}>← 진료 다시 고르기</button>
-      </div>
-      <p className="f-sub">{viewer.isOwner ? "아직 보내지는 않아요. 다음 화면에서 ‘보내기’를 눌러야 접수돼요." : `아직 접수되지 않아요. ${owner.name} 님이 ‘보내기’를 눌러야 접수돼요.`}</p>
     </>
   );
 }

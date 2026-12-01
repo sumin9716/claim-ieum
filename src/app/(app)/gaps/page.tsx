@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { FreshOnBack } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { GapList, type GapFilter } from "@/components/cases/GapList";
-import { KIND_LABEL, UPTO_HINT, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, isUpTo, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
+import { MoneyLayers } from "@/components/cases/parts";
+import { KIND_LABEL, UPTO_HINT, estimateCaveat, SKIP_TITLE, estimateNote, fixJosa, isUpTo, nextStepOf, rangeWon, rangeWonIs, toCard } from "@/components/cases/text";
 import { casesOf, summaryFor, urgentText, zeroText, type CaseView } from "@/lib/claims";
 import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
@@ -11,7 +13,8 @@ import type { SkipReason } from "@/lib/types";
 const FILTERS: readonly GapFilter[] = ["all", "send", "docs", "urgent"];
 /** 건너뛴 사유를 보여 주는 순서: 사용자가 가장 궁금해할 것부터 */
 const SKIP_ORDER: readonly SkipReason[] = [
-  "claimed", "below_deductible", "excluded_item", "rider_missing", "pharmacy_not_covered", "over_limit", "expired", "no_policy",
+  "claimed", "claimed_elsewhere", "below_deductible", "excluded_item", "rider_missing", "pharmacy_not_covered", "over_limit", "expired", "no_policy",
+  "plan_not_modeled",
 ];
 
 function SkippedLine({ c }: { c: CaseView }) {
@@ -57,7 +60,10 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       // 기한 임박 건수에는 보내기를 기다리는 청구서의 건도 들어 있어 따로 말한다 (v3 검토 flow-5)
       + urgentText(sum)
       + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${sum.needDocs + sum.review}건이에요.`
+      + (sum.waitMate ? ` 같은 날 다른 건과 함께 보내야 하는 건이 ${sum.waitMate}건 있어요.` : "")
+      + (sum.mayNotPay ? ` 받지 못할 수도 있는 건이 ${sum.mayNotPay}건 있어요. 서류를 떼기 전에 먼저 병원에 물어보세요.` : "")
       + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
+      + (open[0] ? ` 맨 위의 할 일: ${open[0].hospitalName} 진료 — ${nextStepOf(open[0], ctx.canDraft).doing}.` : "")
     : `지금은 청구할 진료가 없어요.${urgentText(sum)}`;
   // '많게는 …까지'의 덧말(서류를 읽으면 정확해져요)은 카드마다 되풀이하지 않고 위에 한 번 (v3 4차 검토 R4-9).
   // 덧말 문장(note)이 이미 그 말을 하면 따로 붙이지 않는다
@@ -70,6 +76,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
 
   return (
     <>
+      <FreshOnBack renderId={crypto.randomUUID()} />
       <div className="row between">
         <h1>{title}</h1>
         <Speak text={say} />
@@ -80,6 +87,9 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
           {sum.open}건 · 모두 받으면 <strong className="money">{rangeWon(sum.low, sum.high)}</strong>
           {note && <><br /><span className="muted">{note}</span></>}
         </p>
+      ) : null}
+      {sum.open > 0 ? (
+        <MoneyLayers sum={sum} />
       ) : (
         <div className="card center">
           <p className="big ok">✓ 지금은 청구할 진료가 없어요</p>
@@ -143,6 +153,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
       )}
 
       <Link href="/upload" className="card linkcard">📷 목록에 없는 진료가 있나요? 현금으로 냈거나 연결 안 된 병원이면 영수증 사진을 올려 주세요 ›</Link>
+      {open.length > 0 && <Link href="/print" className="card linkcard">🖨 받을 돈을 한 장으로 뽑기 — 병원 창구에 가져갈 서류 목록 ›</Link>}
 
       {skipped.length > 0 && (
         <section id="skipped" className="card" aria-labelledby="skipped-h">

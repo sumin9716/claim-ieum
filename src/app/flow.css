@@ -164,3 +164,13 @@
 
 /* 화면에는 안 보이고 화면 낭독기만 읽는 글 */
 .f-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* (6차 A03) 동의 칸은 큰 글씨에서 위아래 여백을 줄여 보내기 단추가 첫 화면 안에 들게 */
+.card.f-consent { padding-top: 10px; padding-bottom: 8px; }
+.f-confirm { padding-top: 10px; padding-bottom: 10px; }
+/* 청구서 단계 제목은 큰 글씨에서도 한 줄 (단계 표시가 이미 어디인지 말한다) */
+h1.f-top { font-size: min(1.6rem, 25px); }
+
+/* (6차 A15) 가족 화면 맨 위 '가장 급한 일' */
+.f-urgent { border: 3px solid var(--accent); }
+.f-urgent-one + .f-urgent-one { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.f-urgent-one p { margin: 6px 0; }

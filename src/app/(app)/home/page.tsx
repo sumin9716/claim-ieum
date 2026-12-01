@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { FreshOnBack } from "@/components/Actions";
+import { NoScamCard } from "@/components/Safety";
 import { Speak } from "@/components/Speak";
 import { Finder } from "@/components/cases/Finder";
-import { Dday } from "@/components/cases/parts";
+import { Dday, MoneyLayers } from "@/components/cases/parts";
 import {
-  BLOCK_SHORT, KIND_LABEL, UPTO_HINT, estimateCaveat, RIDER_MISSING, deadlineHint, estimateNote, estimateText, isUpTo, rangeShort, rangeWon,
+  BLOCK_SHORT, INPATIENT_DEADLINE, KIND_LABEL, UPTO_HINT, estimateCaveat, RIDER_MISSING, daysLeftSay, deadlineBasis, deadlineHint, estimateNote,
+  estimateText, isUpTo, nextStepOf, rangeShort, rangeWon,
 } from "@/components/cases/text";
-import { casesOf, claimsOf, summaryFor, urgentText } from "@/lib/claims";
+import { casesOf, claimsOf, consentOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
 import { koDate } from "@/lib/format";
 import { RIDER_KEYS, RIDER_LABEL, planSpec } from "@/lib/rules";
@@ -58,8 +61,9 @@ export default async function Home() {
   const policies = policiesOf(s.id);
   const policy = policies.find((p) => p.status === "active") ?? policies[0];
 
-  // ── 아직 한 번도 찾지 않았다: 서비스 소개와 동의 ──
+  // ── 아직 한 번도 찾지 않았다(또는 동의를 거뒀다): 서비스 소개와 동의 ──
   if (!s.linked) {
+    const consent = consentOf(s.id);
     const say = third
       ? `${s.name} 님은 아직 조회에 동의하지 않았어요. ${s.name} 님 본인이 동의해야 놓친 보험금을 찾을 수 있어요.`
       : `${s.name} 님, 안녕하세요. 병원에 다녀오고도 청구하지 않은 보험금이 있는지 찾아 드릴게요. 세 가지 조회에 동의하고 놓친 보험금 찾기 단추를 눌러 주세요.`;
@@ -70,6 +74,13 @@ export default async function Home() {
           <Speak text={say} />
         </div>
         <p className="where">우체국보험 앱(모의) 안의 청구이음이에요.</p>
+        {consent.revokedAt && (
+          // (6차 A18) 동의를 거둔 뒤: 무엇이 남았는지와 다시 동의하면 처음부터 찾는다는 것
+          <p className="notice" role="note">
+            {koDate(consent.revokedAt.slice(0, 10))}에 조회 동의를 거두셨어요. 다시 찾으려면 아래에서 세 가지 조회에 다시 동의해 주세요 — 처음부터 다시 찾아요.
+            {consent.keptClaims > 0 && <> 이미 보낸 청구 {consent.keptClaims}건은 <Link href="/claims">청구 내역</Link>에서 볼 수 있어요.</>}
+          </p>
+        )}
         <ol className="intro">
           <li><span aria-hidden>🔍</span><span>병원·약국에 다녀온 기록을 모아 <strong>아직 청구하지 않은 보험금</strong>을 찾아요.</span></li>
           <li><span aria-hidden>📄</span><span>필요한 서류는 병원이 바로 보내 주거나, <strong>사진을 찍어 올리면</strong> 읽어 드려요.</span></li>
@@ -104,39 +115,60 @@ export default async function Home() {
   // 지난 찾기에서 진료내역을 조회하지 못한 병원 — 그 병원의 진료는 목록에서 빠졌을 수 있다. 건이 하나도 없는 병원도 알린다
   const unreachable = sum.unreachable.filter((u) => !offline.includes(u.hospitalName));
 
-  const say = sum.open
-    ? `${whose}받을 수 있는 돈은 ${amount}, 모두 ${sum.open}건이에요.`
-      + (first ? ` 그중 ${first.hospitalName} 진료는 청구 기한이 ${first.daysLeft}일 남았어요.` : "")
-      + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
-      + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
-      // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게 (v3 검토 fidelity-5)
-      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
-    : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.${urgentText(sum)}`;
-
-  // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건
-  let next: { href: string; label: string; hint: string } | null = null;
+  // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건 (6차 A03 — 금액 카드보다 위에 둔다)
+  // hint 는 화면의 한 문단, doing 은 읽어 주기 끝의 '다음 할 일: …'
+  let next: { href: string; label: string; hint: string; doing: string } | null = null;
   if (waiting.length && ctx.canSend) {
     next = {
       href: `/claim/${waiting[0].id}`, label: "준비된 청구서 보내기",
       hint: `${waiting[0].draftedByOther ? `${waiting[0].draftedByName} 님이 ` : ""}청구서를 준비해 두었어요. 확인하고 보내기만 누르면 돼요.`,
+      doing: "준비된 청구서를 확인하고 보내기",
     };
   } else if (first) {
+    const step = nextStepOf({ ...first, counterDocs: first.counterDocs }, ctx.canDraft);
     next = {
       href: `/gaps/${first.id}`, label: "기한이 가까운 것부터 하기",
-      hint: deadlineHint(first.hospitalName, first.deadline, first.daysLeft),
+      hint: `${deadlineHint(first.hospitalName, first.deadline, first.daysLeft)} ${step.brief}.`,
+      doing: `${first.hospitalName} 진료 — ${step.brief}`,
     };
   } else if (sum.sendable > 0) {
-    next = { href: "/gaps?f=send", label: `바로 보낼 수 있는 ${sum.sendable}건 보기`, hint: "병원이 서류를 직접 보내 줘서, 청구서만 만들면 돼요." };
+    next = {
+      href: "/gaps?f=send", label: `바로 보낼 수 있는 ${sum.sendable}건 보기`, hint: "병원이 서류를 직접 보내 줘서, 청구서만 만들면 돼요.",
+      doing: `바로 보낼 수 있는 ${sum.sendable}건으로 청구서 만들기`,
+    };
   } else if (needWork > 0) {
-    next = { href: "/gaps?f=docs", label: `서류가 필요한 ${needWork}건 보기`, hint: "병원에서 서류를 받아 사진으로 올리면 돼요." };
+    next = {
+      href: "/gaps?f=docs", label: `서류가 필요한 ${needWork}건 보기`, hint: "병원에서 서류를 받아 사진으로 올리면 돼요.",
+      doing: "서류가 필요한 건부터 서류 챙기기",
+    };
   }
+
+  const say = sum.open
+    ? `${whose}받을 수 있는 돈은 ${amount}, 모두 ${sum.open}건이에요.`
+      + (first ? ` 그중 ${first.hospitalName} 진료는 청구 기한이 ${daysLeftSay(first.daysLeft)}.` : "")
+      + ` 바로 보낼 수 있는 건이 ${sum.sendable}건, 서류가 필요한 건이 ${needWork}건이에요.`
+      + (sum.waitMate ? ` 같은 날 다른 건과 함께 보내야 하는 건이 ${sum.waitMate}건 있어요.` : "")
+      + (sum.mayNotPay ? ` 받지 못할 수도 있는 건이 ${sum.mayNotPay}건 있어요. 서류를 떼기 전에 먼저 병원에 물어보세요.` : "")
+      + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
+      // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게 (v3 검토 fidelity-5)
+      + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
+      + (next ? ` 다음 할 일: ${next.doing}.` : "")
+    : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.${urgentText(sum)}`;
 
   return (
     <>
+      <FreshOnBack renderId={crypto.randomUUID()} />
       <div className="row between">
         <h1>{s.name} 님</h1>
         <Speak text={say} />
       </div>
+
+      {next && (
+        <section className="next card" aria-label="다음 할 일">
+          <p className="next-hint"><strong>다음 할 일</strong> — {next.hint}</p>
+          <Link className="btn primary" href={next.href}>{next.label}</Link>
+        </section>
+      )}
 
       {sum.open > 0 ? (
         <section className="card hero" aria-label="받을 수 있는 돈">
@@ -145,6 +177,7 @@ export default async function Home() {
           {/* 작은 쪽이 0원이면 위의 큰 글씨가 이미 '많게는 …까지'다 — 같은 말을 두 번 쓰지 않고 덧말을 단다 (R3-8) */}
           {isUpTo(sum.low, sum.high) ? <p>{UPTO_HINT}</p> : sum.low !== sum.high && <p>{amount}</p>}
           <p>청구하지 않은 진료 <strong>{sum.open}건</strong></p>
+          <MoneyLayers sum={sum} tone="hero" />
           {note && <p className="hero-note">{note}</p>}
         </section>
       ) : (
@@ -154,23 +187,22 @@ export default async function Home() {
         </section>
       )}
 
-      {next && (
-        <section className="next" aria-label="다음 할 일">
-          <p className="next-hint"><strong>다음 할 일</strong> — {next.hint}</p>
-          <Link className="btn primary" href={next.href}>{next.label}</Link>
-        </section>
-      )}
-
       {urgent.length > 0 && (
         <section className="card urgent" aria-labelledby="urgent-h">
           <h2 id="urgent-h" className="flat">⏰ 기한이 얼마 남지 않았어요</h2>
-          <p className="muted">보험금은 진료받은 날(입원은 퇴원한 날 — 모의 규칙)부터 3년 안에 청구해야 받을 수 있어요.</p>
+          <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요.</p>
+          {/* (6차 A18) 법률 근거와 기한을 센 방법은 '자세히'로 — 첫 화면은 기한과 할 일만 */}
+          <details className="deadline-why">
+            <summary>자세히 — 기한은 어떻게 셌나요?</summary>
+            <p className="muted">{deadlineBasis("outpatient")} 입원은 퇴원한 날로 셌어요 — 모의 규칙이라 보험사 확인이 필요해요.</p>
+          </details>
           <ul className="list tight">
             {urgent.slice(0, 3).map((c) => (
               <li key={c.id}>
                 <Link href={`/gaps/${c.id}`} className="urgent-row">
                   <span className="row between"><strong>{c.hospitalName}</strong><Dday daysLeft={c.daysLeft} urgent /></span>
                   <span className="muted">{koDate(c.date)} · {KIND_LABEL[c.kind]}</span>
+                  {c.kind === "inpatient" && <span className="muted">{INPATIENT_DEADLINE}</span>}
                   <span>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{estimateText(c.estimate)}</strong></span>
                   <span>{koDate(c.deadline)}까지 — <strong>{c.daysLeft}일 남음</strong></span>
                 </Link>
@@ -208,7 +240,7 @@ export default async function Home() {
           <Link href="/gaps?f=send" className="tile">
             <span className="tile-n">{sum.sendable}<small>건</small></span>
             <span className="tile-t"><span aria-hidden>⚡</span> 바로 보낼 수 있어요</span>
-            <span className="muted">병원이 서류를 보내 줘요</span>
+            <span className="muted">{sum.waitMate > 0 ? `같은 날 다른 건과 함께 ${sum.waitMate}건은 따로 셌어요` : "병원이 서류를 보내 줘요"}</span>
           </Link>
           <Link href="/gaps?f=docs" className="tile">
             <span className="tile-n">{needWork}<small>건</small></span>
@@ -245,6 +277,10 @@ export default async function Home() {
       {!third && <Link href="/assistant" className="card linkcard">💬 궁금한 것은 도우미에게 물어보세요 ›</Link>}
 
       {policy && <PolicyCard policy={policy} third={third} premium={premium} />}
+      {/* (6차 A18) 내 정보 — 조회 동의한 날·범위·마지막으로 찾은 날, 동의 거두기 */}
+      <Link href="/me" className="card linkcard">👤 {third ? `${s.name} 님의 정보` : "내 정보"} — 조회 동의 확인·거두기 ›</Link>
+      {/* (6차 A18) 사칭 연락 경고 — 일반 원칙과 공공 신고 번호(112·1332)만 */}
+      <NoScamCard />
       {sum.skipped > 0 && (
         <p className="muted">
           청구 대상이 아닌 진료 {sum.skipped}건(이미 청구했거나 내가 내는 몫보다 적은 진료 등)은 <Link href="/gaps#skipped">받을 돈 목록 아래</Link>에서 사유와 함께 볼 수 있어요.

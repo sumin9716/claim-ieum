@@ -14,7 +14,7 @@ export const scenarios = [];
 export function scenario(key, title, define, opts = {}) {
   const steps = [];
   define({ step: (name, fn) => steps.push({ name, fn }) });
-  scenarios.push({ key, title, steps, width: opts.width ?? 420 });
+  scenarios.push({ key, title, steps, width: opts.width ?? 420, height: opts.height ?? 900, fontStep: opts.fontStep ?? null, speech: !!opts.speech });
 }
 
 export class Check extends Error {}
@@ -42,8 +42,21 @@ export function makeRunner({ base, browser, shotsDir, log }) {
   /** 화면 예외와 서버 5xx — 마지막에 한꺼번에 본다 */
   const problems = [];
 
-  async function newPage(width) {
-    const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, locale: "ko-KR", timezoneId: "Asia/Seoul" });
+  /**
+   * height: 창 높이(기본 900). fontStep: 글씨 크기 단계(2 = 130%)를 처음부터 둔다. speech: 읽어 주기를 소리 대신 window.__spoken 에 쌓는다
+   * (6차 A03 — 어르신 검토 스크립트의 360×740·130% 와 읽어 주기 글 검사)
+   */
+  async function newPage(width, height = 900, fontStep = null, speech = false) {
+    const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: "ko-KR", timezoneId: "Asia/Seoul" });
+    if (fontStep !== null) await ctx.addInitScript((n) => { try { localStorage.setItem("fontStep", String(n)); } catch { /* 저장 못 해도 된다 */ } }, fontStep);
+    if (speech) {
+      await ctx.addInitScript(() => {
+        window.__spoken = [];
+        const fake = { speaking: false, cancel() {}, speak(u) { window.__spoken.push(u.text); }, getVoices() { return []; } };
+        Object.defineProperty(window, "speechSynthesis", { value: fake, configurable: true });
+        window.SpeechSynthesisUtterance = function SpeechSynthesisUtterance(t) { this.text = t; };
+      });
+    }
     ctx.setDefaultTimeout(20_000);
     // 개발 서버는 처음 여는 경로를 그때 컴파일하므로 화면 이동은 넉넉히 기다린다
     ctx.setDefaultNavigationTimeout(90_000);
@@ -120,7 +133,7 @@ export function makeRunner({ base, browser, shotsDir, log }) {
   }
 
   async function runScenario(sc) {
-    const { ctx, page } = await newPage(sc.width);
+    const { ctx, page } = await newPage(sc.width, sc.height, sc.fontStep, sc.speech);
     const c = helpers(page, sc.key, {});
     log(`\n■ ${sc.key}. ${sc.title}`);
     let broken = null;

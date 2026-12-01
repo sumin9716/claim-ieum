@@ -11,7 +11,7 @@ import { Reading, ResultNote, Uploader, useDocJob, type DocJob } from "./Uploade
  * 건 상세의 서류 구역: 올리기 → 판독 진행 → 결과, 서류마다 읽은 값과 확인, 시연 도우미.
  * 서류 목록은 서버가 그려 준 것(docs)을 쓰고, 올리거나 고친 뒤에는 화면을 새로 그린다.
  */
-export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true, paidReasons = [], confirmable = [] }: {
+export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo, upload = true, paidReasons = [], confirmable = [], showNext = false }: {
   caseId: string;
   subjectName: string;
   docs: DocDetail[];
@@ -29,10 +29,12 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
    * 서버 화면이 본체(claimView.waitingForReview.confirmDocs)를 보고 넘겨준다
    */
   confirmable?: readonly string[];
+  /** 판독 결과 상자 안에 다음 단추를 둘지 (청구 대상인 건 화면 — 6차 A03 S5) */
+  showNext?: boolean;
 }) {
   const router = useRouter();
   const refresh = useCallback(() => router.refresh(), [router]);
-  const { busy, ticket, result, err, run, clear } = useDocJob(refresh);
+  const { busy, ticket, result, err, cooldown, run, clear } = useDocJob(refresh);
   // 확인·지우기의 결과도 같은 자리에 알린다
   const [changed, setChanged] = useState<UploadResult | null>(null);
   const shown = changed ?? result;
@@ -47,6 +49,12 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
   const reviewRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const go = () => {
+      // (6차 A15) 다른 화면에서 '#upload'(서류 올리기)로 들어왔을 때: 머리말 높이(가족 띠가 붙으면 더 높다)를 ChromeSize 가 다시 잰 뒤
+      // 한 번 더 맞춰 '사진 찍기'가 머리말 밑에 숨지 않게 한다 — 화면을 옮기는 순간의 이동은 앞 화면의 머리말 높이로 계산됐다
+      if (window.location.hash === "#upload") {
+        requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("upload")?.scrollIntoView({ block: "start" })));
+        return;
+      }
       if (window.location.hash !== "#review") return;
       const el = reviewRef.current ?? document.getElementById("docs");
       el?.scrollIntoView({ block: "start" });
@@ -73,13 +81,13 @@ export function CaseDocs({ caseId, subjectName, docs, canDraft, lockedWhy, demo,
           <ul className="list">{toCheck.map(card)}</ul>
         </div>
       )}
-      {upload && <Uploader caseId={caseId} disabled={!canDraft || !!busy} disabledWhy={canDraft ? null : lockedWhy} run={start} />}
+      {upload && <Uploader caseId={caseId} disabled={!canDraft || !!busy} disabledWhy={canDraft ? null : lockedWhy} run={start} cooldown={cooldown} />}
       {busy && <Reading label={busy} ticket={ticket} />}
       {err && <p className="error" role="alert">{err}</p>}
       {/* 확인할 서류는 이 알림 위('읽은 값을 확인할 서류')에 있다 — '아래 서류에서'라고 하지 않는다 (D5-1) */}
-      {shown && !busy && <ResultNote result={shown} reviewAt="above" onClose={() => { clear(); setChanged(null); }} />}
+      {shown && !busy && <ResultNote result={shown} subjectName={subjectName} reviewAt="above" next={showNext && canDraft} onChanged={onChanged} onClose={() => { clear(); setChanged(null); }} />}
 
-      {demo && canDraft && <CaseDemo caseId={caseId} hasApp={demo.hasApp} types={demo.types} busy={!!busy} run={start} />}
+      {demo && canDraft && <CaseDemo caseId={caseId} hasApp={demo.hasApp} types={demo.types} busy={!!busy || cooldown > 0} run={start} />}
 
       {others.length > 0 && (
         <>

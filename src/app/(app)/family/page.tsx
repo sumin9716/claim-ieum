@@ -3,10 +3,12 @@ import { ActionButton } from "@/components/Actions";
 import { FamilyRequest } from "@/components/FamilyRequest";
 import { DecideRequest } from "@/components/flow/DecideRequest";
 import { Box } from "@/components/flow/Parts";
+import { ProxyGuide } from "@/components/Safety";
 import { SCOPE_LABEL, familyActs, koDateTime, rangeText, whereText } from "@/components/flow/text";
-import { claimsOf, summaryFor, type ClaimView } from "@/lib/claims";
+import { daysLeftSay, nextStepOf } from "@/components/cases/text";
+import { casesOf, claimsOf, summaryFor, type ClaimView } from "@/lib/claims";
 import { auditOf, delegationsOf, getUser, type DelegationView } from "@/lib/core";
-import { koDate } from "@/lib/format";
+import { koDate, won } from "@/lib/format";
 import { PERSONAS } from "@/lib/personas";
 import { requireCtx } from "@/lib/session";
 import type { User } from "@/lib/types";
@@ -145,10 +147,68 @@ function SeniorSide({ me, links }: { me: User; links: DelegationView[] }) {
         )}
         <p className="f-sub">※ 이 화면의 등록 정보는 모의예요. 청구이음에서는 지정대리청구인도 ‘청구서 준비까지’만 도와요.</p>
       </section>
+      <ProxyGuide self />
 
       <h2 className="f-h2">가족에게 허락하는 일</h2>
       <CanTable />
     </>
+  );
+}
+
+/**
+ * (6차 A15) 가족 화면 맨 위 '가장 급한 일' — 도와드리는 분마다 우선순위 첫 건(CaseView.priority 순)과 그 건의 할 일 단추 하나,
+ * 보내기를 기다리는 청구서, 지금까지 받은 보험금. 단추는 그분 화면으로 들어가며 그 건의 할 일 자리로 바로 간다
+ * ('서류 올리러 가기' → 건 화면의 #upload — 가족 화면에서 사진 찍기까지 누름 2번)
+ */
+function UrgentFirst({ links }: { links: DelegationView[] }) {
+  const rows = links.filter((d) => d.status === "active").flatMap((d) => {
+    const s = summaryFor(d.seniorId);
+    if (!s?.linked) return [];
+    const top = casesOf(d.seniorId).find((c) => c.open);
+    const claims = claimsOf(d.seniorId);
+    const waiting = claims.filter((c) => c.waitingForOwner);
+    const paid = claims.filter((c) => c.status === "paid" && (c.paidAmount ?? 0) > 0);
+    return [{ d, top, waiting, paid, paidSum: paid.reduce((a, c) => a + (c.paidAmount ?? 0), 0) }];
+  });
+  if (!rows.length) return null;
+  return (
+    <section className="card f-urgent" aria-labelledby="fam-top-h">
+      <h2 id="fam-top-h" className="flat">가장 급한 일</h2>
+      {rows.map(({ d, top, waiting, paid, paidSum }) => {
+        const canDraft = d.scope === "claim";
+        const step = top ? nextStepOf(top, canDraft) : null;
+        // 할 일 한 줄: 서류가 모자라면 장수만(창구에서 달라고 할 서류 목록은 건 화면의 '창구에서 이렇게 말하세요'에), 아니면 그 건의 할 일
+        const what = !top || !step ? ""
+          : step.tone === "docs" && top.missing.length ? `서류 ${top.missing.length}장이 더 필요해요`
+            : `${step.title.replace(/^\S+\s/, "")} — ${step.brief}`;
+        return (
+          <div key={d.id} className="f-urgent-one">
+            {top && step ? (
+              <>
+                <p className="f-title">{d.seniorName} 님 — {top.hospitalName} {koDate(top.date)} 진료</p>
+                <p><strong>{koDate(top.deadline)}까지</strong> · {daysLeftSay(top.daysLeft)} · {what}</p>
+                {top.priority?.why && <p className="f-sub"><span aria-hidden>👉 </span>{top.priority.why}</p>}
+                <ActionButton path="/api/acting" data={{ seniorId: d.seniorId }} goto={canDraft ? step.href : `/gaps/${top.id}`} busyText="들어가고 있어요…">
+                  {canDraft ? step.label : "자세히 보기"}
+                </ActionButton>
+                {!canDraft && <p className="f-sub">보기만 허락받아 서류를 올리거나 청구서를 준비할 수는 없어요. {d.seniorName} 님께 이 건을 알려 드리세요.</p>}
+              </>
+            ) : (
+              <p className="ok">✓ {d.seniorName} 님은 지금 놓친 보험금이 없어요</p>
+            )}
+            {waiting.length > 0 && (
+              <p className="notice">
+                📄 {d.seniorName} 님의 &lsquo;보내기&rsquo;를 기다리는 청구서 {waiting.length}개 — {whereText(waiting[0].cases)}.
+                {" "}보내기는 {d.seniorName} 님 본인만 눌러요.
+              </p>
+            )}
+            <p className="f-sub">
+              지금까지 받은 보험금: {paid.length ? <strong>{won(paidSum)} ({paid.length}건)</strong> : "아직 없어요"} · 본인 이름의 계좌로 들어가요.
+            </p>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -234,6 +294,9 @@ function HelperSide({ me, links, viewingId }: { me: User; links: DelegationView[
         })}
       </ul>
 
+      {/* (6차 A18) 어르신이 직접 보내기 어려워지면 — 대리 청구의 공식 길만 알려 준다 (docs/SOURCES.md 8절) */}
+      <ProxyGuide />
+
       <h2 className="f-h2">도와드릴 분께 요청 보내기</h2>
       <p className="f-sub">요청만으로는 아무것도 볼 수 없어요. 그분이 허락하셔야 해요.</p>
       <FamilyRequest samples={samples} />
@@ -268,6 +331,8 @@ export default async function Family({ searchParams }: { searchParams: Promise<{
           <p>아래는 {me.name} 님 본인의 가족 연결이에요. 맨 위 ‘내 화면으로’를 누르면 내 화면으로 돌아가요.</p>
         </Box>
       )}
+      {/* (6차 A15) 도와드리는 분의 가장 급한 일을 맨 위에 — 단추 하나로 그 건의 할 일 자리까지 */}
+      {!asSenior && <UrgentFirst links={helping} />}
       <p className="lead">
         {asSenior
           ? "가족이 내 받을 돈을 함께 보고, 청구서를 대신 준비해 줄 수 있어요."

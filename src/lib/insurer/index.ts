@@ -497,6 +497,30 @@ export function claimsOf(userId: string, now: Date = new Date()): InboxRow[] {
   return all<ClaimRow>("SELECT * FROM ins_claims WHERE userId = ? ORDER BY rowid DESC", userId).map((r) => toInboxRow(r, now));
 }
 
+// ───────────────────────── 시연: 다음 단계로 (6차 A19) ─────────────────────────
+
+/**
+ * [시연 도우미 — 실제 시간이 아님] 우체국보험(가상) 접수 화면의 '다음 단계로(시연)'. 접수 → 심사 중 → 지급 완료를 기다리지 않고 넘긴다:
+ * 경과 시간을 재는 실제 시각(clockAt)을 다음 단계의 문턱(REVIEW_AFTER_SEC·PAID_AFTER_SEC)만큼 앞당긴다. 한 번에 한 단계.
+ * 지급 규칙은 그대로다 — 서류 검토 결과를 기다리는 건은 시간이 지나도 '심사 중'에 머물고(어림으로 지급하지 않음), 담당자 확인이 필요하면
+ * '담당자 확인 완료(모의)'로 한다. 오류: 404 접수 건 없음 · 409 이미 지급 · 409 서류 검토 결과를 기다림 · 409 담당자 확인이 필요함
+ */
+export function advanceDemo(receiptNo: string, now: Date = new Date()): InboxRow {
+  return tx(() => {
+    const row = receiptNo ? get<ClaimRow>("SELECT * FROM ins_claims WHERE receiptNo = ?", receiptNo) : undefined;
+    if (!row) throw new AppError("접수 건을 찾지 못했어요.", 404);
+    const st = stageOf(row, now);
+    if (st.status === "paid") throw new AppError("이미 지급을 마친 접수 건이에요.", 409);
+    if (st.staffCheck === "needed") throw new AppError("담당자 확인이 필요한 건이에요. '담당자 확인 완료(모의)'로 진행해 주세요.", 409);
+    const sec = (now.getTime() - Date.parse(row.clockAt)) / 1000;
+    if (st.status === "reviewing" && st.waiting) throw new AppError("받은 서류의 검토 결과를 기다리는 중이에요. 서류를 다 읽으면 지급으로 넘어가요.", 409);
+    const target = sec < REVIEW_AFTER_SEC ? REVIEW_AFTER_SEC : PAID_AFTER_SEC;
+    const earlier = new Date(now.getTime() - (target + 1) * 1000).toISOString();
+    run("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?", earlier, receiptNo);
+    return toInboxRow({ ...row, clockAt: earlier }, now);
+  });
+}
+
 // ───────────────────────── 담당자 확인 (모의) ─────────────────────────
 
 /** 진료 구분의 말 — 청구이음이 붙이는 검토 결과 줄과 같은 말을 쓴다(통원·입원·약국, v3 3차 검토 R3-5) */

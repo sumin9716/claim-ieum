@@ -105,10 +105,30 @@ export const SKIP_TITLE: Record<SkipReason, string> = {
   rider_missing: "가입하지 않은 특약의 항목이에요",
   over_limit: "올해 한도를 다 썼어요",
   pharmacy_not_covered: "약값을 보장하지 않는 보험이에요",
-  // (6차 A18 — LOGIC-b 가 SkipReason 을 늘리며 넣은 최소 두 줄. 화면 정비는 UI 담당)
-  plan_not_modeled: "아직 계산하지 않는 계약(5세대)이에요",
+  // (6차 A18) 5세대 계약은 조용히 빠지지 않게 '아직 계산하지 않아요 — 보험사 확인'. 다른 곳 청구는 본인(또는 작성 허락 가족)의 표시
+  plan_not_modeled: "5세대 계약은 아직 계산하지 않아요 — 보험사 확인",
   claimed_elsewhere: "이미 다른 곳에서 청구했어요",
 };
+
+/**
+ * (6차 A06) 실손24 연계율 — docs/SOURCES.md 1절의 확인된 최신 수치만(검색 요약, 원문 대조 전). 다른 수치(누적 청구 건수 등)는 쓰지 않는다
+ */
+export const S24_LINK_RATE = "실손24에 연결된 병원·약국은 2026년 11월 18일 기준 약 절반(54.2%)이에요(보도 요약).";
+
+/**
+ * (6차 A06) 왜 병원 창구에서 서류를 받아야 하는지 한 줄 — 창구 카드 아래에 쓴다.
+ * 실손24 로 보내는 건이면 병원이 보내지 않는 추가 서류라서, 종이 경로면 그 까닭(연결 안 됨 · 시행 전 · 연결 전 · 준비 중)
+ */
+export function counterRouteLine(c: Pick<CaseView, "route" | "blocked" | "s24Now">): string | null {
+  if (c.route === "s24" && !c.s24Now) return "이 서류는 병원이 실손24로 보내 주지 않아서 창구에서 직접 받아야 해요.";
+  const why = c.route === "s24" ? c.s24Now : c.blocked;
+  if (!why || why === "HOSPITAL_OFFLINE") return null;
+  if (why === "NOT_LINKED") return `이 병원은 실손24에 연결되지 않아 서류를 창구에서 직접 받아야 해요. ${S24_LINK_RATE}`;
+  return `${BLOCK_SHORT[why]} — 그래서 서류를 창구에서 직접 받아야 해요.`;
+}
+
+/** (6차 A18) 입원 건의 기한 라벨 — 퇴원일부터 센 것은 모의 규칙이다 (docs/SOURCES.md 3절) */
+export const INPATIENT_DEADLINE = "기한은 퇴원한 날로 셌어요 — 모의 규칙, 보험사 확인 필요";
 
 /** 서류의 항목 이름 — 서식의 말과 쉬운 말을 함께 */
 export const FIELD_LABEL: Record<FieldKey, string> = {
@@ -154,8 +174,9 @@ export const DOC_WHERE: Record<DocType, string> = {
   pharmacy_receipt: "약을 지은 약국에서 받아요.",
   detail: "병원 원무과에서 '진료비 세부내역서'를 달라고 하면 돼요. 보통 무료예요.",
   prescription: "진료받은 날 받은 처방전(환자보관용)이에요. 없으면 병원에서 다시 받을 수 있어요.",
-  admission_cert: "병원 원무과에서 받아요. 발급 수수료(보통 3,000원 안팎)가 들 수 있어요.",
-  visit_cert: "병원 원무과에서 받아요. 발급 수수료(보통 3,000원 안팎)가 들 수 있어요.",
+  // 발급 수수료 금액은 확인하지 못한 수치라 쓰지 않는다 (docs/SOURCES.md 4절 — 기억 기반·미확인, 6차 A18)
+  admission_cert: "병원 원무과에서 받아요. 발급 수수료가 들 수 있어요(병원마다 달라요).",
+  visit_cert: "병원 원무과에서 받아요. 발급 수수료가 들 수 있어요(병원마다 달라요).",
   card_slip: "카드 전표는 청구에 쓸 수 없어요.",
 };
 
@@ -186,31 +207,44 @@ export function checkText(c: { id: string; label: string; ok: boolean; detail: s
   const ok: Record<string, string> = {
     sum_total: "금액 네 가지를 더하면 진료비 총액과 같아요",
     sum_patient: "내가 낸 돈 세 가지를 더하면 낸 돈 합계와 같아요",
-    rows_sum: "세부내역 줄을 모두 더하면 아래 합계와 같아요",
-    row_split: "세부내역의 줄마다 금액이 맞아요",
+    rows_sum: "세부내역서 줄을 모두 더하면 아래 합계와 같아요",
+    row_split: "세부내역서의 줄마다 금액이 맞아요",
     period_order: "진료 날짜의 앞뒤가 맞아요",
     identity: "서류의 환자 이름이 본인과 같아요",
     hospital: "어느 병원의 서류인지 찾았어요",
     quality: "사진이 또렷해요",
     repair: "잘못 읽힌 숫자를 합계로 바로잡았어요",
     paid_match: "찾을 때의 금액과 다른 까닭을 확인했어요",
+    confirm_by: "사람이 한 번 눌러 확인했어요",
+    id_edit: "사람이 고친 병원 정보가 등록된 병원과 맞아요",
   };
   const bad: Record<string, string> = {
     sum_total: "금액 네 가지를 더한 값이 진료비 총액과 달라요",
     sum_patient: "내가 낸 돈을 더한 값이 낸 돈 합계와 달라요",
-    rows_sum: "세부내역 줄을 더한 값이 아래 합계와 달라요",
-    row_split: "세부내역에 금액이 맞지 않는 줄이 있어요",
+    rows_sum: "세부내역서 줄을 더한 값이 아래 합계와 달라요",
+    row_split: "세부내역서에 금액이 맞지 않는 줄이 있어요",
     period_order: "진료 날짜의 앞뒤가 맞지 않아요",
     identity: "환자 이름을 확인해야 해요",
     hospital: "어느 병원의 서류인지 찾지 못했어요",
     quality: "사진이 또렷하지 않아요",
     totals_row: "금액 표의 합계 줄을 찾지 못했어요",
     columns: "금액이 어느 칸인지 확실하지 않아요",
-    table: "세부내역 표를 찾지 못했어요",
+    table: "세부내역서 표를 찾지 못했어요",
     kind: "외래인지 입원인지 확실하지 않아요",
     drugs: "처방한 약의 표를 읽지 못했어요",
   };
-  return (c.ok ? ok[c.id] : bad[c.id]) ?? c.label;
+  return docTerm((c.ok ? ok[c.id] : bad[c.id]) ?? c.label);
+}
+
+/**
+ * (6차 A06) 서류 이름은 '진료비 세부내역서' 하나로 보인다 — 본체·판독이 준 글('세부산정내역' · '세부내역 줄')도 화면에 그릴 때 이 이름으로 맞춘다.
+ * 판독 사유의 원문(lib/ocr)과 그 시험은 그대로 두고 화면 글만 다듬는다 (병원 창구에서 쓰는 말)
+ */
+export function docTerm(text: string): string {
+  return text
+    .replace(/진료비\s*세부산정내역서?/g, "진료비 세부내역서")
+    .replace(/세부산정내역서?/g, "세부내역서")
+    .replace(/세부내역(?!서)/g, "세부내역서");
 }
 
 /** 목록의 카드 한 장에 필요한 것만 추린 모양 (클라이언트로 넘기는 양을 줄인다) */
@@ -235,7 +269,20 @@ export interface CardData {
   missing: string[];
   groupKey: string;
   claimId: string | null;
+  /** (6차) 혼자 보내면 0원이고 같은 날 짝 건을 지금 함께 담을 수 없는 까닭 — 있으면 '바로 보낼 수 있는 건'에서 뺀다 (CaseView.waitMate) */
+  waitMate: string | null;
+  /** (6차 A02) 받지 못할 수도 있는 건의 까닭과 먼저 물어볼 말 (CaseView.mayNotPay) */
+  mayNotPay: { why: string; askFirst: string | null } | null;
+  /** (6차 A08) 목록에서 이 자리에 있는 까닭 (CaseView.priority.why) */
+  priorityWhy: string;
+  /** (6차 A08) 소액 묶음 열쇠 'small:<병원 id>' (CaseView.batchKey) */
+  batchKey: string | null;
+  /** (6차 A10) 이상 신호 — 화면은 글자 그대로 보인다 (CaseView.anomaly) */
+  anomaly: { why: string; mateId: string | null; inTotal: boolean } | null;
 }
+
+/** '바로 보낼 수 있는 건'인가: 청구서를 만들 수 있고, 같은 날 짝 건을 기다리지 않는다 (6차 — 5차 남은 한계) */
+export const canSendNow = (c: Pick<CaseView, "nextAction" | "waitMate">) => c.nextAction === "send" && !c.waitMate;
 
 export function toCard(c: CaseView): CardData {
   return {
@@ -245,7 +292,110 @@ export function toCard(c: CaseView): CardData {
     route: routeInfo({ ...c, missingCount: c.missing.length }),
     nextAction: c.nextAction, stage: c.stage, missing: [...new Set(c.missing.map((m) => m.label))],
     groupKey: c.groupKey, claimId: c.claimId,
+    waitMate: c.waitMate ?? null,
+    mayNotPay: c.mayNotPay ? { why: c.mayNotPay.why, askFirst: c.mayNotPay.askFirst } : null,
+    priorityWhy: c.priority?.why ?? "",
+    batchKey: c.batchKey ?? null,
+    anomaly: c.anomaly ? { why: c.anomaly.why, mateId: c.anomaly.mateId, inTotal: c.anomaly.inTotal } : null,
   };
+}
+
+// ───────────────────────── 지금 할 일 하나 (6차 A03) ─────────────────────────
+
+/** 받지 못할 수도 있는 건의 제목 (6차 A02 — 목록에서 숨기지 않는다) */
+export const MAY_NOT_PAY_TITLE = "받지 못할 수도 있어요";
+/** 받지 못할 수도 있는 건의 한 줄 할 일 */
+export const ASK_FIRST_LINE = "서류를 떼기 전에 먼저 병원에 물어보세요";
+
+/**
+ * 건 하나의 '지금 할 일'을 한 문장과 단추 하나로 (목록 카드·건 화면·처음 화면이 같은 말을 쓴다).
+ *   tone: 단추의 무게 — send(청구서) · docs(서류) · ask(먼저 물어보기) · mate(짝 건) · review(읽은 값 확인) · wait(병원 응답 없음)
+ *   doing: 할 일 한 문장 ('다음 할 일: …' 로 읽어 줄 때도 쓴다)
+ *   label/href: 단추. canDraft 가 아니면(보기만) 단추 대신 '보기' 글
+ */
+export interface NextStep {
+  tone: "send" | "docs" | "ask" | "mate" | "review" | "wait";
+  title: string;
+  doing: string;
+  /** 처음 화면처럼 자리가 좁은 곳의 짧은 할 일 (서류 이름을 늘어놓지 않는다) */
+  brief: string;
+  label: string;
+  href: string;
+}
+
+type StepInput = Pick<CaseView, "id" | "nextAction" | "waitMate" | "mayNotPay" | "missing" | "route" | "s24Now" | "hospitalName">
+  & { readyMates?: readonly { id: string }[]; counterDocs?: readonly { label: string }[] };
+
+export function nextStepOf(c: StepInput, canDraft: boolean): NextStep {
+  const offline = c.s24Now === "HOSPITAL_OFFLINE";
+  if (c.nextAction === "send" && c.waitMate) {
+    const doing = "같은 날 다른 건의 서류를 먼저 챙기기";
+    return { tone: "mate", title: "🔗 같은 날 다른 건과 함께 보내야 해요", doing, brief: doing, label: "함께 보낼 건 보기", href: `/gaps/${c.id}` };
+  }
+  if (c.nextAction === "send") {
+    const mates = c.readyMates ?? [];
+    const prep = offline ? "청구서 미리 준비하기" : "청구서 준비하기";
+    return {
+      tone: offline ? "wait" : "send",
+      title: offline ? "⏳ 병원이 지금 응답하지 않아요" : "✅ 청구서를 준비할 수 있어요",
+      doing: offline ? "청구서를 미리 준비해 두기" : "청구서를 준비해 보내기",
+      brief: offline ? "청구서를 미리 준비해 두기" : "청구서를 준비해 보내기",
+      label: mates.length > 0 ? `같은 날 ${mates.length + 1}건 함께 ${prep}` : prep,
+      href: `/claim?cases=${[c.id, ...mates.map((m) => m.id)].join(",")}`,
+    };
+  }
+  if (c.nextAction === "review") {
+    return { tone: "review", title: "⚠ 읽은 값을 확인해 주세요", doing: "올린 서류의 읽은 값 확인하기", brief: "읽은 값 확인하기", label: "읽은 값 확인하러 가기", href: `/gaps/${c.id}#review` };
+  }
+  if (c.mayNotPay) {
+    return {
+      tone: "ask", title: `⚠ ${MAY_NOT_PAY_TITLE}`,
+      doing: c.mayNotPay.askFirst ? `${ASK_FIRST_LINE}` : "보상받을 수 있는 진료였는지 확인하기",
+      brief: "서류를 떼기 전에 병원에 먼저 물어보기",
+      label: "무엇을 물어볼지 보기", href: `/gaps/${c.id}#ask`,
+    };
+  }
+  const need = c.missing[0]?.label;
+  const paper = c.route === "paper" || !!c.s24Now;
+  // 창구에서 처음부터 달라고 할 서류가 여럿이면 한꺼번에 말한다 — 영수증을 읽은 뒤 병원에 또 가지 않게 (6차 A06 · S4)
+  const counter = (c.counterDocs ?? []).map((d) => d.label);
+  const docs = counter.length > 1 ? counter.join(", ") : need;
+  return {
+    tone: "docs", title: "📷 서류가 더 필요해요",
+    doing: docs ? `${paper ? "병원 창구에서 " : ""}${docs}${josaOf(docs, "을", "를")} 받아 사진으로 올리기` : "서류를 사진으로 올리기",
+    brief: paper ? `병원에서 서류${counter.length > 1 ? ` ${counter.length}가지` : ""}를 받아 사진으로 올리기` : "병원에서 따로 받는 서류를 사진으로 올리기",
+    label: canDraft ? "서류 올리러 가기" : "필요한 서류 보기",
+    href: `/gaps/${c.id}#upload`,
+  };
+}
+
+/** 받침에 맞는 조사 (text.ts 안에서만 쓰는 작은 도우미 — 괄호로 끝나는 서류 이름도 앞 한글을 본다) */
+function josaOf(word: string, withJong: string, without: string): string {
+  const m = /[가-힣](?=[^가-힣]*$)/.exec(word.replace(/\([^)]*\)\s*$/, ""));
+  if (!m) return withJong;
+  return (m[0].charCodeAt(0) - 0xac00) % 28 ? withJong : without;
+}
+
+/** 남은 날을 읽어 줄 말로: '46일 남았어요' · '약 2년 5달 남았어요' · '오늘까지예요' (화면의 '46일 남음'을 말로 — 6차 A03 S9) */
+export function daysLeftSay(daysLeft: number): string {
+  if (daysLeft < 0) return "청구할 수 있는 기한이 지났어요";
+  return daysLeftText(daysLeft).replace(/^오늘까지$/, "오늘까지예요").replace(/ 남음$/, " 남았어요");
+}
+
+/**
+ * '다시 찾기' 결과 한 줄 (6차 A03 DEMO-2). found 는 청구할 수 있는 새 건, created 는 이번에 새로 만든 건 전체
+ * (공제 미만·이미 청구한 진료 포함) — 새 진료를 찾았는데 받을 보험금이 없으면 '달라진 것이 없어요'라고 하지 않는다.
+ */
+export function findAgainText(r: { found: number; created: number; upgraded: number }): string {
+  const none = Math.max(0, r.created - r.found);
+  const parts: string[] = [];
+  if (r.found > 0) parts.push(`이번에 새로 찾은 건은 ${r.found}건이에요.`);
+  if (none > 0) {
+    parts.push(`${r.found > 0 ? "그 밖에 " : ""}새 진료 ${none}건을 찾았지만 받을 보험금이 없어요 — 내가 내는 몫보다 적거나 이미 청구한 진료예요. 받을 돈 목록 아래 ‘청구 대상이 아닌 진료’에서 볼 수 있어요.`);
+  }
+  if (!parts.length) parts.push("지난번과 달라진 것은 없어요.");
+  if (r.upgraded > 0) parts.push(`${r.upgraded}건은 이제 병원이 서류를 바로 보내 줄 수 있어요.`);
+  return parts.join(" ");
 }
 
 /** 진료 기간을 말로: 하루면 그날, 입원이면 "…부터 …까지" */
@@ -394,8 +544,20 @@ export function roughTotalNote(
       : /정확해져요$/.test(head) ? " — 서류를 읽기 전에는 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요."
         : " — 공제를 빼고 얼마가 남을지 몰라, 적게는 0원일 수도 있어요.";
     out.push(head + tail);
-    const bases = [...new Set(own.map((c) => c.estimate.basis?.text).filter((t): t is string => !!t))];
-    out.push(...bases);
+    // 범위의 근거는 출처(카드 결제만 · 실손24 조회 · 급여·비급여 나눔)마다 한 문장 — 한 값 어림(singleBasis)과 범위 어림의 글이 달라
+    // 글자 단위로 겹침을 빼면 같은 뜻이 두 번 나왔다(UX-1, 6차 A15). 범위가 하나라도 있으면 범위 문장, 그중 긴 것(특약 안내 포함)을 쓴다
+    const bySource = new Map<string, string[]>();
+    for (const c of own) {
+      const b = c.estimate.basis;
+      if (!b?.text) continue;
+      const k = b.source || b.text;
+      bySource.set(k, [...(bySource.get(k) ?? []), b.text]);
+    }
+    for (const texts of bySource.values()) {
+      const uniq = [...new Set(texts)];
+      const range = uniq.filter((t) => /범위/.test(t));
+      out.push((range.length ? range : uniq).sort((a, b) => b.length - a.length)[0]);
+    }
   }
   if (rough.some((c) => waitsPartner(c.estimate))) out.push("같은 날 다른 건(약국 등)과 공제를 함께 나눠, 그 건의 서류를 기다리는 어림이 있어요.");
   if (rough.some((c) => isHeld(c.estimate))) out.push(HELD_WHY);

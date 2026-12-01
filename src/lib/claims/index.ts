@@ -9,6 +9,7 @@
  *             (6차) CaseView.mayNotPay · waitMate · priority · batchKey · counterDocs · anomaly, Summary.waitMate · sure · maybe · mayNotPay · mayNotPayHigh
  *             · anomaly · notCounted
  *   표시      markClaimedElsewhere(ctx, caseId, undo?) — '이미 다른 곳에서 청구했어요' (6차 A18)
+ *   동의      consentOf(userId) · giveConsent(ctx, scopes) · revokeConsent(ctx) — 조회 동의의 날·범위·마지막 찾기와 거두기 (6차 A18 should)
  *   서류      uploadDoc(판독까지 기다림) · startUpload(받자마자 돌려줌 — 6차 A05) · uploadProgress(진행과 결과) · confirmDoc · removeDoc
  *             · docDetail · docImage · looseDocs(건에 붙지 못한 확인 필요 서류)
  *             PAID_MISMATCH_REASONS(금액이 다른 까닭)
@@ -45,6 +46,11 @@ export {
 export { noticeProblem } from "./notice";
 /** (6차 A18) '이미 다른 곳에서 청구했어요' 표시·되돌리기 (POST /api/cases/{id}/elsewhere) */
 export { markClaimedElsewhere } from "./elsewhere";
+/** 6차 A18 — 조회 동의의 상태·거두기 ('내 정보' 화면) */
+export {
+  consentOf, giveConsent, revokeConsent, consentRevoked, CONSENT_SCOPES, CONSENT_LABEL,
+  type ConsentInfo, type ConsentScope, type RevokeResult,
+} from "./consent";
 export { LEASE_MS, RENEW_MS } from "./jobs";
 export { zeroText, PAID_MISMATCH_REASONS, type PaidMismatchReason, type PaidReasonRecord, type CaseEst } from "./board";
 export { tagOf, TAG_LABEL, type TagHit } from "./tags";

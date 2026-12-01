@@ -46,6 +46,8 @@ interface TicketState {
   /** (6차 A05) 이 표로 올린 서류와, 판독이 끝난 뒤의 붙인 결과(upload.ts 가 적는다 — 진행표가 결과를 돌려줄 때 쓴다) */
   docId?: string;
   outcome?: unknown;
+  /** (6차 A09) 판독 전에 사진만 보고 낸 안내(@/lib/ocr precheckPhoto 의 advice) — 기다리는 동안 화면이 보여 준다 */
+  advice?: string[];
 }
 interface GateState {
   active: number;
@@ -67,7 +69,9 @@ function setPhase(ticket: string | null, subjectId: string, phase: ReadPhase) {
   const s = state();
   const before = s.tickets.get(ticket);
   // 같은 사람이 같은 표로 올린 서류의 기록(docId·결과)은 이어 둔다 (끝난 뒤 결과를 다시 적는 것은 noteTicket 의 일)
-  const keep = before && before.subjectId === subjectId ? { docId: before.docId, outcome: phase === "done" ? before.outcome : undefined } : {};
+  const keep = before && before.subjectId === subjectId
+    ? { docId: before.docId, outcome: phase === "done" ? before.outcome : undefined, advice: before.advice }
+    : {};
   s.tickets.set(ticket, { subjectId, phase, at: Date.now(), ...keep });
   // 오래된 끝난 표는 치운다
   if (s.tickets.size > 200) {
@@ -126,6 +130,15 @@ export function openTicket(ticket: string | null, subjectId: string, docId: stri
   const t = state().tickets.get(ticket)!;
   t.docId = docId;
   t.outcome = undefined;
+  t.advice = undefined;
+}
+
+/** (6차 A09) 표에 판독 전 사진 안내를 적는다 (빈 배열이면 '그대로 읽어 봐요') — 끝난 뒤에도 남겨 결과와 함께 보일 수 있게 한다 */
+export function noteAdvice(ticket: string | null, subjectId: string, advice: readonly string[]): void {
+  if (!ticket || !validTicket(ticket)) return;
+  const t = state().tickets.get(ticket);
+  if (!t || t.subjectId !== subjectId) return;
+  t.advice = [...advice];
 }
 
 /** (6차 A05) 판독이 끝난 표에 결과를 적는다 (upload.ts 가 정한 모양) */
@@ -139,11 +152,11 @@ export function noteTicket(ticket: string | null, subjectId: string, outcome: un
 }
 
 /** (6차 A05) 표의 서류와 결과 (지금 보고 있는 가입자의 표만) */
-export function ticketInfo(subjectId: string, ticket: string): { phase: ReadPhase; docId: string | null; outcome: unknown } | null {
+export function ticketInfo(subjectId: string, ticket: string): { phase: ReadPhase; docId: string | null; outcome: unknown; advice: string[] } | null {
   if (!validTicket(ticket)) return null;
   const t = state().tickets.get(ticket);
   if (!t || t.subjectId !== subjectId) return null;
-  return { phase: t.phase, docId: t.docId ?? null, outcome: t.outcome };
+  return { phase: t.phase, docId: t.docId ?? null, outcome: t.outcome, advice: t.advice ?? [] };
 }
 
 /** 자리 하나를 다음 기다리는 사진에 넘긴다 (없으면 자리를 비운다) */

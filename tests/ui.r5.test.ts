@@ -357,10 +357,13 @@ describe("K1 (화면) 짝 건 없이 이 건만 보내면 0원인 건", () => {
     // 금액 칸: 이 금액은 '함께 보낼 때'의 금액이다
     expect(text).toContain(`같은 날 내당약국 건과 한 청구서로 함께 보낼 때의 금액이에요. 이 건만 보내면 공제를 따로 빼서 0원이에요(${RULE}).`);
 
-    // 고르기 화면: 청구서의 예상액은 담긴 건만으로 계산한다 — 이 건만 고르면 0원
+    // 고르기 화면: 이 건만 고르면 0원 — (6차) 이런 건은 본체가 CaseView.waitMate 로 알려 '바로 보낼 수 있는 건'에서 빠지고,
+    // 고르기 화면에서도 고를 수 없는 건으로 그 까닭(0원·짝 건의 모자란 서류)을 보인다. 전에는 고를 수 있게 두고 고르면 '약 0원'을 보였다
+    expect(cv.waitMate).toContain("이 건만 보내면 공제를 따로 빼서 0원이에요");
     const pick = await pickPage([c.id]);
-    expect(pick.text).toContain(`같은 날 내당약국 건과 공제를 함께 나눠요. 함께 보내면 이 건은 1,150원~1,320원, 이 건만 보내면 공제를 따로 빼서 0원이에요(${RULE}). 내당약국 건은 서류가 더 있어야 함께 담을 수 있어요.`);
-    expect(pick.text).toMatch(/고른 진료 1건 예상 보험금 약 0원/);
+    expect(pick.text).toContain(`고를 수 없는 까닭: ${cv.waitMate}`);
+    expect(pick.text).toContain("내당약국 건에 약제비 계산서·영수증이 더 필요해요");
+    expect(pick.text).toMatch(/고른 진료 0건/);
     expect(pick.text).not.toMatch(/고른 진료 1건 예상 보험금 \(어림\) 1,150원~1,320원/);
 
     // 약국 서류를 갖추면 평소처럼 함께 준비한다

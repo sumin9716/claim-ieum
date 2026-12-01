@@ -8,6 +8,7 @@
  *   K7  김영자 · 범어든든내과의원 · 2026-07-30 · 영양주사(보상 제외)가 섞여 서류를 읽으면 금액이 줄어든다
  *   K5  김영자 · 수성맑은빛안과의원 · 2026-10-28 · 현금·미연계 → 찾기에 안 나오고 영수증 사진으로만
  */
+import { createRequire } from "node:module";
 import { clean, eq, match, ok, scenario } from "./lib.mjs";
 
 // ───────────────────────── 여러 시나리오가 같이 쓰는 동작 ─────────────────────────
@@ -57,6 +58,19 @@ async function consentAndFind(c) {
 
 /** 받을 돈 목록의 카드 하나 (병원 이름 + 날짜 글로 고른다) */
 const card = (c, hospital, dateText) => c.page.getByRole("article", { name: hospital }).filter({ hasText: dateText });
+
+/**
+ * 받을 돈 목록의 접힌 칸('나머지 N건 보기' · 작은 금액 묶음 'N건 펼쳐 보기')을 모두 편다.
+ * (6차 A03) 목록은 맨 위 '지금 할 일' 몇 건만 먼저 보여 주고 나머지는 접어 둔다 — 카드를 고르거나 세는 단계는 먼저 편다
+ */
+async function openList(c) {
+  const p = c.page;
+  for (let i = 0; i < 30; i++) {
+    const closed = p.getByRole("main").locator("details:not([open]) > summary").filter({ hasText: /나머지 \d+건 보기|\d+건 펼쳐 보기/ }).filter({ visible: true });
+    if (!(await closed.count())) return;
+    await closed.first().click();
+  }
+}
 
 /** 그 사람의 건을 API 로 읽는다 (화면에 안 나오는 id 를 얻거나 상태를 확인할 때) */
 async function casesOf(c) {
@@ -127,24 +141,36 @@ scenario("A", "김영자(본인) — 찾기 → 연결된 병원 진료 2건 청
     await c.shot("요약");
   });
 
-  s.step("받을 돈 목록: 기한이 임박한 K1 이 맨 위, 청구 대상이 아닌 30건은 사유별로", async (c) => {
+  s.step("받을 돈 목록: 맨 위는 청구공백 점수 1위(달구벌대학교병원 4/30 입원), 기한이 임박한 K1 은 위 3건 안, 청구 대상이 아닌 30건은 사유별로", async (c) => {
     const p = c.page;
     await p.getByRole("navigation", { name: "주 메뉴" }).getByRole("link", { name: "받을 돈" }).click();
     await p.getByRole("heading", { name: "받을 돈", level: 1 }).waitFor();
     await c.settle();
     const cards = p.getByRole("main").getByRole("article");
-    eq(await cards.count(), 10, "목록의 건수");
+    // (6차 A03) 맨 위 '지금 할 일 3건'만 먼저 보이고 나머지 7건은 접혀 있다 — 펴면 10건
+    await p.getByRole("heading", { name: "지금 할 일 3건", level: 2 }).waitFor();
+    eq(await cards.count(), 3, "먼저 보이는 건수");
+    // (6차 A08) 순서는 청구공백 점수 v2 — 1위는 받을 돈이 큰 입원(달구벌대학교병원 2026-04-30), 기한 46일의 K1 은 위 3건 안
     const first = await c.text(cards.first());
-    match(first, /수성튼튼정형외과의원/, "맨 위 건의 병원");
-    match(first, /2024년 1월 12일/, "맨 위 건의 진료일");
-    match(first, /청구 기한 46일 남음/, "맨 위 건의 기한 표시");
-    match(first, /전산 청구가 시작되기 전의 진료/, "맨 위 건이 종이 서류 경로인 까닭");
+    match(first, /달구벌대학교병원/, "맨 위 건의 병원");
+    match(first, /2026년 4월 30일/, "맨 위 건의 진료일(입원)");
+    const top3 = (await cards.allInnerTexts()).map(clean);
+    const k1 = top3.find((t) => /수성튼튼정형외과의원/.test(t) && /2024년 1월 12일/.test(t));
+    ok(k1, `K1 이 위 3건 안에 있어야 한다 — ${top3.map((t) => t.slice(0, 30)).join(" / ")}`);
+    match(k1, /청구 기한 46일 남음/, "K1 의 기한 표시");
+    match(k1, /전산 청구가 시작되기 전의 진료/, "K1 이 종이 서류 경로인 까닭");
+    match(k1, /청구 기한이 46일 남았어요/, "K1 이 위에 있는 까닭(우선순위 한 줄)");
+    await openList(c);
+    eq(await cards.count(), 10, "목록의 건수(편 뒤)");
+    // 작은 금액 3건(범어든든내과의원 300원씩)은 한 줄 묶음 (6차 A08 batchKey)
+    await p.getByRole("region", { name: /범어든든내과의원 작은 금액 3건 묶음/ }).waitFor();
     // 거르기
     await p.getByRole("button", { name: /^기한 임박 1/ }).click();
     eq(await cards.count(), 1, "기한 임박으로 거른 건수");
     await p.getByRole("button", { name: /^바로 보낼 수 있는 건 3/ }).click();
     eq(await cards.count(), 3, "바로 보낼 수 있는 건으로 거른 건수");
     await p.getByRole("button", { name: /^전체 10/ }).click();
+    await openList(c);
     eq(await cards.count(), 10, "전체로 되돌린 건수");
     const skipped = p.getByRole("region", { name: /청구 대상이 아닌 진료 30건/ });
     await skipped.getByText("이미 청구했어요 — 2건").waitFor();
@@ -154,6 +180,7 @@ scenario("A", "김영자(본인) — 찾기 → 연결된 병원 진료 2건 청
 
   s.step("연결된 병원 진료 2건(달구벌대학교병원 4/16, 범어든든내과 7/30)을 골라 청구서를 준비한다", async (c) => {
     const p = c.page;
+    await openList(c);
     await card(c, "달구벌대학교병원", "2026년 4월 16일").getByRole("checkbox").check();
     await card(c, "범어든든내과의원", "2026년 7월 30일").getByRole("checkbox").check();
     const bar = p.getByRole("region", { name: "고른 건" });
@@ -253,6 +280,10 @@ scenario("A", "김영자(본인) — 찾기 → 연결된 병원 진료 2건 청
     match(t, /달구벌대학교병원/, "접수된 진료");
     match(t, /범어든든내과의원/, "접수된 진료");
     match(t, new RegExp(c.shared.txA), "실손24 전송번호");
+    // (6차 A10) 담당자 점검표 — 같은 진료·이상 신호·금액·출처·전송 다섯 줄, 확인할 줄은 '⚠ 확인 필요'
+    const checks = p.getByRole("region", { name: "점검표 (모의)" });
+    eq(await checks.getByRole("listitem").count(), 5, "점검표 줄 수");
+    match(await c.text(checks), /자동으로 거절하지 않고/, "점검표의 모의 안내");
     await c.shot("우체국보험 접수 건");
   });
 });
@@ -268,6 +299,11 @@ async function ensureFound(c) {
 const demoPhoto = (c, label) => c.page.getByRole("button", { name: `📷 종이 사진 흉내(시연) — ${label}`, exact: true });
 /** 올린 서류 카드 (이름은 "서류 종류 — 판정") */
 const docCard = (c, label, verdict) => c.page.getByRole("article", { name: `${label} — ${verdict}` });
+/** (6차 A09) 서류 카드의 읽은 값·검산 결과는 '✓ 맞게 읽었어요 — 읽은 값 보기'로 접혀 있다 — 펴서 읽는다 */
+async function openDocMore(doc) {
+  const d = doc.locator("details.doc-more");
+  if (!(await d.evaluate((el) => el.open))) await d.locator("summary").click();
+}
 /** "… 17,200원" 같은 글에서 금액만 */
 const wonIn = (text, label) => {
   const m = clean(text).match(new RegExp(`${label}\\s*([\\d,]+)원`));
@@ -317,6 +353,8 @@ scenario("B", "김영자 — 시행 전 진료(K1)를 종이 사진으로, 현�
     await waitRead(c);
     const doc = docCard(c, "진료비 계산서·영수증", "통과");
     await doc.waitFor({ timeout: 30_000 });
+    match(await c.text(doc), /✓ 맞게 읽었어요 — 읽은 값 보기/, "통과한 서류는 한 줄로 접힘");
+    await openDocMore(doc);
     const t = await c.text(doc);
     const h = c.state.hosp;
     eq(wonIn(t, "\\(본인부담금\\)"), h.coveredSelf, "읽은 본인부담금 = 병원 기록");
@@ -331,21 +369,23 @@ scenario("B", "김영자 — 시행 전 진료(K1)를 종이 사진으로, 현�
     match(t, /내가 낸 돈 세 가지를 더하면 낸 돈 합계와 같아요/, "검산: 환자부담 총액");
     match(t, /서류의 환자 이름이 본인과 같아요/, "검산: 환자 이름");
     // 영수증에서 비급여가 보였으니 세부내역서가 새로 필요해진다
-    match(await c.text(p.getByRole("region", { name: "필요한 서류" })), /진료비 세부산정내역 아직 없어요/, "비급여가 있어 세부내역서 요구");
+    match(await c.text(p.getByRole("region", { name: "필요한 서류" })), /진료비 세부내역서 아직 없어요/, "비급여가 있어 세부내역서 요구");
     await c.shot("영수증 읽음");
   });
 
   s.step("세부내역서를 올리면 항목 합계가 영수증과 맞는다", async (c) => {
-    await demoPhoto(c, "진료비 세부산정내역").click();
+    await demoPhoto(c, "진료비 세부내역서").click();
     await waitRead(c);
-    const doc = docCard(c, "진료비 세부산정내역", "통과");
+    const doc = docCard(c, "진료비 세부내역서", "통과");
     await doc.waitFor({ timeout: 30_000 });
+    await openDocMore(doc);
     const t = await c.text(doc);
-    match(t, /세부내역 줄 수 7줄/, "읽은 세부내역 줄 수 (병원 기록은 7줄)");
+    // (6차 A06) 화면의 서류 이름은 '진료비 세부내역서' 하나 — 줄 수 이름표도 '세부내역서 줄 수'
+    match(t, /세부내역서 줄 수 7줄/, "읽은 세부내역서 줄 수 (병원 기록은 7줄)");
     eq(wonIn(t, "\\(비급여\\)"), c.state.hosp.noncovered, "세부내역의 비급여 합계 = 병원 기록");
     eq(wonIn(t, "진료비 총액"), c.state.hosp.total, "세부내역의 총액 = 병원 기록");
-    match(t, /세부내역 줄을 모두 더하면 아래 합계와 같아요/, "검산: 줄 합계 = 하단 합계");
-    match(t, /세부내역의 줄마다 금액이 맞아요/, "검산: 금액×횟수×일수");
+    match(t, /세부내역서 줄을 모두 더하면 아래 합계와 같아요/, "검산: 줄 합계 = 하단 합계");
+    match(t, /세부내역서의 줄마다 금액이 맞아요/, "검산: 금액×횟수×일수");
     await c.shot("세부내역 읽음");
   });
 
@@ -354,6 +394,7 @@ scenario("B", "김영자 — 시행 전 진료(K1)를 종이 사진으로, 현�
     await demoPhoto(c, "처방전").click();
     await waitRead(c);
     await docCard(c, "처방전", "통과").waitFor({ timeout: 30_000 });
+    await openDocMore(docCard(c, "처방전", "통과"));
     match(await c.text(docCard(c, "처방전", "통과")), /M17\.9/, "처방전에서 읽은 질병분류기호");
     await p.getByRole("heading", { name: /청구서를 준비할 수 있어요/ }).waitFor();
     const r = await c.api("GET", `/api/cases/${c.state.k1}`);
@@ -493,7 +534,9 @@ scenario("A2", "김영자 — (A 에 이어) 시간이 지나 지급 완료, 다
     match(t, /서류 4장을 읽었어요/, "서류 읽기 알림");
     match(t, /예상 지급액은 약 63,300원이에요/, "서류를 읽은 뒤의 예상액 알림");
     match(t, /보험금 63,300원이 들어왔어요/, "지급 알림");
-    match(t, /우체국 7014\*\*-02-\*\*\*123 계좌로 지급됐어요/, "본인 계좌로 지급");
+    // (6차 A14r) 알림 문구에 계좌번호를 넣지 않는다 — '본인 명의 계좌로 지급됐어요'
+    match(t, /본인 명의 계좌로 지급됐어요/, "본인 계좌로 지급");
+    ok(!/7014/.test(t), "알림에 계좌번호가 없어야 한다");
     await c.shot("김영자 알림");
   });
 
@@ -549,7 +592,10 @@ scenario("C", "최은서(딸, 작성 권한) → 이순돌 — 가족이 청구�
     match(await c.text(p.getByRole("status").first()), /받을 수 있는 진료 18건/, "찾기 결과");
     await p.getByRole("button", { name: "결과 보기" }).click();
     const hero = await c.text(p.getByRole("region", { name: "받을 수 있는 돈" }));
-    match(hero, /약 668,580~764,090원/, "받을 수 있는 돈(범위)");
+    // (6차 A02) 받지 못할 수도 있는 건(칠곡효사랑병원 2026-01-31, 검진 진료과가 있는 병원의 큰 결제)의 작은 쪽을 0원으로 — 합계는 두 겹
+    match(hero, /약 458,580~764,090원/, "받을 수 있는 돈(범위)");
+    match(hero, /받을 것이 분명한 돈 약 458,580원/, "합계 두 겹 — 분명한 돈");
+    match(hero, /받지 못할 수도 있는 돈 1건, 많게는 240,000원/, "합계 두 겹 — 받지 못할 수도 있는 돈");
     const urgent = await c.text(p.getByRole("region", { name: /기한이 얼마 남지 않았어요/ }));
     match(urgent, /서구중앙병원/, "임박 건(L1)의 병원");
     match(urgent, /2026년 12월 13일까지 — 16일 남음/, "임박 건(L1)의 기한");
@@ -564,7 +610,8 @@ scenario("C", "최은서(딸, 작성 권한) → 이순돌 — 가족이 청구�
     const t = await c.text(mine);
     match(t, /청구서 준비까지/, "권한");
     match(t, /받지 못한 보험금 ?18건/, "어르신의 미청구 건수");
-    match(t, /바로 보낼 수 있음 5건/, "바로 보낼 수 있는 건수");
+    // (6차) 같은 날 짝 건을 함께 담을 수 없어 혼자 0원인 내당약국 2026-06-30(waitMate)은 '바로 보낼 수 있음'에서 빠진다 (5 → 4)
+    match(t, /바로 보낼 수 있음 4건/, "바로 보낼 수 있는 건수");
     await c.shot("가족 화면");
     await mine.getByRole("button", { name: "이순돌 님 화면으로 들어가기" }).click();
     await p.waitForURL(/\/home/);
@@ -573,17 +620,18 @@ scenario("C", "최은서(딸, 작성 권한) → 이순돌 — 가족이 청구�
     match(await c.text(p.getByRole("region", { name: "받을 수 있는 돈" })), /이순돌 님이 받을 수 있는 돈/, "어르신 화면의 요약");
   });
 
-  s.step("딸이 바로 보낼 수 있는 5건으로 청구서 준비를 끝낸다", async (c) => {
+  s.step("딸이 바로 보낼 수 있는 4건으로 청구서 준비를 끝낸다 (waitMate 1건은 '같은 날 다른 건과 함께'로 따로)", async (c) => {
     const p = c.page;
-    await p.getByRole("link", { name: /^5건 바로 보낼 수 있어요/ }).click();
+    match(await c.text(p.getByRole("link", { name: /^4건 바로 보낼 수 있어요/ })), /같은 날 다른 건과 함께 1건은 따로 셌어요/, "처음 화면의 waitMate 건수");
+    await p.getByRole("link", { name: /^4건 바로 보낼 수 있어요/ }).click();
     await p.getByRole("heading", { name: "이순돌 님이 받을 돈" }).waitFor();
     await c.settle();
     match(await c.text(p.getByRole("note").first()), /마지막 보내기는 이순돌 님 본인만 할 수 있어요/, "가족에게 보이는 안내");
-    await p.getByRole("button", { name: "바로 보낼 수 있는 5건 모두 고르기" }).click();
+    await p.getByRole("button", { name: "바로 보낼 수 있는 4건 모두 고르기" }).click();
     await p.getByRole("region", { name: "고른 건" }).getByRole("link", { name: "한꺼번에 청구서 준비" }).click();
     await p.getByRole("heading", { name: "이순돌 님의 청구서 준비" }).waitFor();
     await c.settle();
-    eq(await p.getByRole("main").getByRole("checkbox", { checked: true }).count(), 5, "미리 표시된 진료 수");
+    eq(await p.getByRole("main").getByRole("checkbox", { checked: true }).count(), 4, "미리 표시된 진료 수");
     await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
     await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
     await c.see("동의와 보내기는 이순돌 님이 직접 해요");
@@ -709,6 +757,7 @@ scenario("D", "박지훈(조회만) → 김영자 — 볼 수는 있지만 준�
     match(await c.text(p.getByRole("banner")), /김영자 님 화면을 아들\(박지훈\)로서 보고 있어요/, "누구 화면인지 알리는 띠");
     match(await c.text(p.getByRole("region", { name: "받을 수 있는 돈" })), /김영자 님이 받을 수 있는 돈/, "어르신 화면의 요약");
     await c.go("/gaps");
+    await openList(c);
     ok((await p.getByRole("main").getByRole("article").count()) >= 5, "받을 돈 목록이 보여야 한다");
     await c.shot("조회만 - 받을 돈");
   });
@@ -793,6 +842,7 @@ scenario("E", "거부 사례 — 카드 전표 · 남의 서류 · 같은 서류
   s.step("같은 서류를 두 번 올리면 두 번째는 '이미 올린 서류'로 거부한다", async (c) => {
     const p = c.page;
     await c.go("/gaps");
+    await openList(c);
     await p.getByRole("link", { name: "자세히 보기 — 범어든든내과의원 2025년 10월 23일" }).click();
     await p.getByRole("heading", { name: "범어든든내과의원", level: 1 }).waitFor();
     await c.settle();
@@ -844,6 +894,7 @@ scenario("H", "정만복(3세대 선택형) · 한옥분(4세대) · 박말순(�
 
   s.step("정만복: 비급여 주사 진료(8/14)를 보내면, 서류를 읽은 뒤 '특약 미가입'으로 받을 돈이 0원이 된다", async (c) => {
     const p = c.page;
+    await openList(c);
     const jc = card(c, "수성튼튼정형외과의원", "2026년 8월 14일");
     match(await c.text(jc), /낸 돈 91,500원/, "낸 돈");
     await jc.getByRole("link", { name: "청구서 준비하기" }).click();
@@ -905,6 +956,7 @@ scenario("H", "정만복(3세대 선택형) · 한옥분(4세대) · 박말순(�
     match(rx, /내당약국/, "약국 건");
     await skippedGroup(c, "내가 내는 몫보다 적어요 — 25건");
     // 고액 입원(대퇴골 골절)은 받을 돈 목록에 있다
+    await openList(c);
     const big = card(c, "달구벌대학교병원", "2026년 3월 22일");
     match(await c.text(big), /낸 돈 1,580,160원/, "입원 건의 낸 돈");
     await c.shot("박말순 건너뛴 건");
@@ -989,6 +1041,7 @@ scenario("F", "병원에서 새 수납 → 다시 찾기 → 병원 응답 없�
     eq(fresh.nextAction, "send", "새 건의 다음 할 일");
     c.state.fresh = fresh.id;
     await c.go("/gaps");
+    await openList(c);
     const jc = card(c, "수성튼튼정형외과의원", "2026년 11월 27일");
     match(await c.text(jc), /바로 보낼 수 있어요/, "새 건 카드");
   });
@@ -1184,8 +1237,10 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
     await c.go("/gaps");
     await p.getByRole("heading", { name: "받을 돈", level: 1 }).waitFor();
     // 단추는 '누르면 무엇이 되는지'를 말하고, 지금 크기는 이름(aria-label)으로 알린다
-    await p.getByRole("button", { name: "글씨 크기 바꾸기 — 지금 아주 크게, 누르면 보통" }).waitFor();
+    // (6차 A03 · S10) 접근 이름은 보이는 글로 시작한다 — 음성 조작('글씨 보통으로 눌러')이 단추를 찾게
+    await p.getByRole("button", { name: "글씨 보통으로 — 지금 아주 크게" }).waitFor();
     await c.see("글씨 보통으로");
+    await openList(c);
     const m = await p.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       root: getComputedStyle(document.documentElement).fontSize,
@@ -1260,6 +1315,8 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
     const inp = (await casesOf(c)).find((x) => x.kind === "inpatient" && (x.open || x.stage === "drafted"));
     ok(inp, "입원 건이 있어야 한다");
     await c.go(`/gaps/${inp.id}`);
+    // (6차 A03) 기한의 근거는 '자세히 보기'에 접혀 있다
+    await c.page.getByText(/^자세히 보기 — /).click();
     const t = await c.text(c.page.getByRole("region", { name: "청구할 수 있는 기한" }));
     match(t, /입원을 퇴원한 날부터 셌어요 — 모의 규칙이에요/, "입원 기한의 기준");
     match(t, /입원 첫날부터 따지면 기한이 더 이를 수 있으니/, "더 이를 수 있다는 안내");
@@ -1641,3 +1698,764 @@ scenario("J", "2~5차 검토 — 금액이 다른 까닭 · 고친 금액은 담
     for (const x of [rx, mate]) eq(back.find((v) => v.id === x.id)?.nextAction, "send", `${x.hospitalName} 건은 다시 청구서에 담을 수 있다`);
   });
 });
+
+// ───────────────────────── K. 어르신 실사용 (6차 A03): 360×740 · 글씨 130% ─────────────────────────
+// 어르신 검토 스크립트(senior/t2.js · probe-home.js · kbd2.js · a11y.js)를 옮긴 것. 화면마다 '다음 단추'가 스크롤 없이 보이는 칸
+// (머리말 아래 ~ 아래 메뉴 위) 안에 있는지 누르기 전에 잰다 — 누르기 전에 보이면 브라우저가 스크롤하지 않고 누른다.
+
+const AXE_PATH = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+
+/** 요소가 머리말 아래·아래 메뉴 위의 보이는 칸 안에 온전히 있는가 */
+async function inFirstView(loc) {
+  return loc.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const top = document.querySelector("header.top")?.getBoundingClientRect().bottom ?? 0;
+    const tabs = document.querySelector("nav.tabs")?.getBoundingClientRect().top ?? window.innerHeight;
+    return { ok: r.height > 0 && r.top >= top - 1 && r.bottom <= tabs + 1, top: Math.round(r.top), bottom: Math.round(r.bottom), header: Math.round(top), tabs: Math.round(tabs), scrollY: Math.round(window.scrollY) };
+  });
+}
+async function mustSee(loc, what) {
+  await loc.waitFor({ state: "visible" });
+  const v = await inFirstView(loc);
+  ok(v.ok, `${what}: 스크롤 없이 보이는 칸(머리말 ${v.header}px 아래 ~ 아래 메뉴 ${v.tabs}px 위) 안에 있어야 한다 — 실제 ${v.top}~${v.bottom}px (scrollY ${v.scrollY})`);
+  return v;
+}
+/** 읽어 주기 단추를 누르고 그때 읽은 글 (시나리오의 speech 옵션이 소리 대신 window.__spoken 에 쌓는다) */
+async function spoken(c, name = /^(읽어 주기|소리로 듣기)$/) {
+  await c.page.getByRole("button", { name }).first().click();
+  await c.page.waitForTimeout(150);
+  return clean(await c.page.evaluate(() => window.__spoken[window.__spoken.length - 1] ?? ""));
+}
+
+/** Tab 으로 화면을 한 바퀴 돌며, 초점이 간 요소를 머리말·아래 메뉴·아래에 붙은 띠가 덮는지 본다 (WCAG 2.2 2.4.11 — kbd2.js) */
+async function focusHidden(page) {
+  await page.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
+  let stops = 0;
+  const hidden = [];
+  const seen = new Set();
+  for (let i = 0; i < 250; i++) {
+    await page.keyboard.press("Tab");
+    const s = await page.evaluate(() => {
+      const e = document.activeElement;
+      if (!e || e === document.body || e.tagName.toLowerCase() === "nextjs-portal") return null;
+      const r = e.getBoundingClientRect();
+      const key = `${e.outerHTML.slice(0, 160)}@${Math.round(r.top + window.scrollY)}`;
+      const chrome = "header.top, nav.tabs, .f-bar, .selbar";
+      if (e.closest(chrome)) return { key, hidden: false };
+      // 초점이 간 요소 가운데(높은 요소는 윗부분)에 실제로 그려진 것이 붙박이 머리말·메뉴·띠라면 가려진 것이다
+      const x = Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1);
+      const y = Math.min(Math.max(r.top + Math.min(r.height / 2, 20), 1), window.innerHeight - 1);
+      const hit = document.elementFromPoint(x, y);
+      const covered = !!hit?.closest(chrome);
+      const out = r.bottom <= 0 || r.top >= window.innerHeight;
+      return { key, hidden: covered || out, name: (e.innerText || e.getAttribute("aria-label") || e.tagName).trim().replace(/\s+/g, " ").slice(0, 40) };
+    });
+    if (!s || seen.has(s.key)) break;
+    seen.add(s.key);
+    stops++;
+    if (s.hidden) hidden.push(s.name);
+  }
+  return { stops, hidden };
+}
+
+/** axe-core 로 한 화면을 검사한다 — serious·critical 위반만 돌려준다 (target-size · label-content-name-mismatch 를 켠다) */
+async function axeSerious(page) {
+  await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+  await page.waitForTimeout(300);
+  await page.addScriptTag({ path: AXE_PATH });
+  return page.evaluate(async () => {
+    const r = await window.axe.run(document, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
+      rules: { "target-size": { enabled: true }, "label-content-name-mismatch": { enabled: true } },
+      resultTypes: ["violations"],
+    });
+    return r.violations.filter((v) => v.impact === "serious" || v.impact === "critical")
+      .map((v) => `${v.id}(${v.impact}) ×${v.nodes.length}: ${v.nodes.slice(0, 2).map((n) => n.target.join(" ")).join(" | ")}`);
+  });
+}
+
+scenario("K", "어르신 실사용(6차 A03) — 360×740·글씨 130%: K1 을 스크롤 없이 단추만 따라 보내기, 겹침·초점 가림 0, 읽어 주기, axe 16화면", (s) => {
+  s.step("준비: 시연 자료를 처음으로 되돌리고 김영자로 찾는다 (이 시나리오는 마지막에 돈다)", async (c) => {
+    eq((await c.api("POST", "/api/demo/reset")).status, 200, "시연 자료 되돌리기");
+    await enterQuick(c, "김영자");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "동의하고 찾기");
+    await c.go("/home");
+    eq(await c.page.evaluate(() => getComputedStyle(document.documentElement).fontSize), "20.8px", "글씨 130%");
+    // 큰 글씨에서도 머리말은 한 줄 — 내용 칸을 넓게 (S2)
+    const h = await c.page.evaluate(() => Math.round(document.querySelector("header.top").getBoundingClientRect().height));
+    ok(h <= 72, `머리말 높이 ${h}px (한 줄)`);
+  });
+
+  s.step("처음 화면: 첫 화면 안에 '다음 할 일'(무엇을 할지)과 단추 — 아래 메뉴와 겹치지 않고, 읽어 주기 끝에 '다음 할 일'", async (c) => {
+    const p = c.page;
+    const next = p.getByRole("region", { name: "다음 할 일" });
+    match(await c.text(next), /수성튼튼정형외과의원 진료는 2027년 1월 12일까지 청구할 수 있어요\(46일 남음\)\. 병원에서 서류 3가지를 받아 사진으로 올리기/, "다음 할 일");
+    const btn = next.getByRole("link", { name: "기한이 가까운 것부터 하기" });
+    await mustSee(btn, "처음 화면의 '다음 할 일' 단추");
+    // 금액 카드는 그 아래
+    const order = await p.evaluate(() => {
+      const a = document.querySelector('[aria-label="다음 할 일"]').getBoundingClientRect().top;
+      const b = document.querySelector('[aria-label="받을 수 있는 돈"]').getBoundingClientRect().top;
+      return a < b;
+    });
+    ok(order, "'다음 할 일'이 '받을 수 있는 돈' 카드보다 위에 있어야 한다");
+    const say = await spoken(c);
+    match(say, /받을 수 있는 돈은 약 93만 6,140원/, "읽어 주기의 금액(만 단위)");
+    match(say, /46일 남았어요/, "읽어 주기의 남은 날");
+    match(say, /다음 할 일: 수성튼튼정형외과의원 진료 — 병원에서 서류 3가지를 받아 사진으로 올리기\.$/, "읽어 주기 끝의 다음 할 일");
+    await c.shot("처음 화면 첫 화면");
+    await mustSee(btn, "처음 화면의 '다음 할 일' 단추(읽어 주기 뒤)");
+    await btn.click();
+    await p.waitForURL(/\/gaps\/gc_/);
+    await c.settle();
+    c.state.k1 = p.url().match(/\/gaps\/(gc_\w+)/)[1];
+  });
+
+  s.step("건 화면(K1): 첫 화면 안에 제목·지금 할 일·단추 — 어떤 진료인가요·기한 근거·위험도는 '자세히 보기'에 접혀 있다", async (c) => {
+    const p = c.page;
+    await p.getByRole("heading", { name: "수성튼튼정형외과의원", level: 1 }).waitFor();
+    const card = p.getByRole("region", { name: /서류가 더 필요해요/ });
+    match(await c.text(card), /지금 할 일: 병원 창구에서 진료비 계산서·영수증, 처방전 \(없으면 통원확인서\), 진료비 세부내역서를 받아 사진으로 올리기/, "지금 할 일");
+    const btn = card.getByRole("link", { name: "서류 올리러 가기" });
+    await mustSee(btn, "건 화면의 '서류 올리러 가기'");
+    eq(await p.getByRole("region", { name: "청구할 수 있는 기한" }).count(), 0, "접혀 있는 기한 설명(보이는 수)");
+    await p.getByText(/^자세히 보기 — 어떤 진료인가요/).waitFor();
+    const say = await spoken(c);
+    match(say, /46일 남았어요/, "읽어 주기의 남은 날");
+    ok(!/남음이에요/.test(say), `'46일 남음이에요' 같은 어색한 말이 없어야 한다 — ${say}`);
+    match(say, /다음 할 일: 병원 창구에서 .*올리기\./, "읽어 주기의 다음 할 일");
+    match(say, /필요한 서류: 진료비 계산서·영수증, 처방전 \(없으면 통원확인서\)\.$/, "읽어 주기의 필요한 서류");
+    await c.shot("건 화면 첫 화면");
+    await btn.click();
+    await p.waitForTimeout(500);
+    // '서류 올리기'로 옮겨 가면 사진 찍기 단추가 첫 화면 안에
+    await mustSee(p.getByText("사진 찍기", { exact: false }).first(), "옮겨 간 뒤의 '사진 찍기'");
+  });
+
+  s.step("시연 사진(카메라 대신) 3장 — 판독 결과 상자 안의 다음 단추('다음 서류: …', '청구서 준비하기')가 첫 화면 안에서 이어 준다", async (c) => {
+    const p = c.page;
+    const docs = ["진료비 계산서·영수증", "진료비 세부내역서", "처방전"];
+    for (let i = 0; i < docs.length; i++) {
+      // 시연 단추는 '사진 찍기'(휴대전화 카메라)를 대신한다 — 단추가 아래쪽 시연 상자에 있어 브라우저가 스크롤해 누른다
+      await demoPhoto(c, docs[i]).click();
+      await waitRead(c);
+      const res = p.locator(".result").first();
+      await res.waitFor();
+      match(await c.text(res), /읽기 성공/, `${docs[i]} 판독 결과`);
+      const next = res.locator(".result-next").getByRole(i < docs.length - 1 ? "button" : "link").first();
+      await mustSee(next, `${docs[i]} 판독 결과 상자 안의 다음 단추`);
+      if (i < docs.length - 1) {
+        match(await c.text(next), /^다음 서류: .+ 올리기$/, "다음 서류 단추");
+        await next.click();
+        await p.waitForTimeout(400);
+        await mustSee(p.getByText("사진 찍기", { exact: false }).first(), "다음 서류 단추를 누른 뒤의 '사진 찍기'");
+      } else {
+        eq(await c.text(next), "청구서 준비하기", "마지막 판독 뒤의 다음 단추");
+        await c.shot("판독 결과 상자 안의 다음 단추");
+        await next.click();
+      }
+    }
+    await p.getByRole("heading", { name: "어떤 진료를 청구할까요?" }).waitFor();
+    await c.settle();
+  });
+
+  s.step("청구서 1단계 → 2단계 → 보내기: 단추와 동의 칸이 모두 첫 화면 안, 보내기 화면은 단추 위에 병원·건수·예상 금액·받는 계좌", async (c) => {
+    const p = c.page;
+    eq(await p.getByRole("main").getByRole("checkbox", { checked: true }).count(), 1, "미리 표시된 진료 수");
+    const step1 = p.getByRole("button", { name: "다음: 내용 확인하기" });
+    await mustSee(step1, "1단계의 '다음: 내용 확인하기'");
+    await step1.click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    const sum2 = await c.text(p.getByRole("region", { name: "보낼 내용 요약" }));
+    match(sum2, /수성튼튼정형외과의원 1건/, "2단계 요약의 병원·건수");
+    const boxes = p.getByRole("group", { name: /동의/ }).getByRole("checkbox");
+    for (let i = 0; i < (await boxes.count()); i++) {
+      await mustSee(boxes.nth(i), `2단계의 동의 칸 ${i + 1}`);
+      await boxes.nth(i).check();
+    }
+    const step2 = p.getByRole("button", { name: "다음: 보내기 화면으로" });
+    await mustSee(step2, "2단계의 '다음: 보내기 화면으로'");
+    await c.shot("2단계 첫 화면");
+    await step2.click();
+    await p.waitForURL(/\/claim\/cl_/, { timeout: 60_000 });
+    await p.getByRole("heading", { name: "확인하고 보내 주세요" }).waitFor();
+    await c.settle();
+    const summary = p.getByRole("region", { name: "보낼 내용 요약" });
+    await mustSee(summary, "보내기 화면의 확인 요약");
+    const t = await c.text(summary);
+    match(t, /수성튼튼정형외과의원/, "요약의 병원");
+    match(t, /1건/, "요약의 건수");
+    match(t, /약 87,200원/, "요약의 예상 금액");
+    match(t, /우체국 7014\*\*-02-\*\*\*123/, "요약의 받는 계좌(끝자리)");
+    const send = p.getByRole("button", { name: "보내기", exact: true });
+    await mustSee(send, "보내기 단추");
+    const above = await p.evaluate(() => document.querySelector('[aria-label="보낼 내용 요약"]').getBoundingClientRect().bottom
+      <= document.querySelector(".f-send").getBoundingClientRect().top);
+    ok(above, "확인 요약이 보내기 단추 위에 있어야 한다");
+    await c.shot("보내기 화면 첫 화면");
+    await send.click();
+    await p.getByRole("heading", { name: "보냈어요" }).waitFor({ timeout: 120_000 });
+    match(await c.text(p.getByRole("region", { name: "접수 내용" })), /EP-\d{8}-\d{5}/, "접수번호");
+  });
+
+  s.step("Tab 으로 6화면을 돌아도 초점이 머리말·아래 메뉴·합계 띠에 가려지지 않는다 (WCAG 2.4.11)", async (c) => {
+    const p = c.page;
+    const ready = (await casesOf(c)).filter((x) => x.open && x.nextAction === "send" && !x.waitMate);
+    ok(ready.length >= 1, "바로 보낼 수 있는 건");
+    const out = [];
+    for (const path of ["/home", "/gaps", `/gaps/${(await casesOf(c)).find((x) => x.open && x.nextAction === "need_docs").id}`, "/upload", `/claim?cases=${ready[0].id}`, "/assistant"]) {
+      await c.go(path);
+      const r = await focusHidden(p);
+      ok(r.stops >= 5, `${path}: Tab 으로 닿는 곳이 5곳 이상이어야 한다 — ${r.stops}`);
+      if (r.hidden.length) out.push(`${path}: ${r.hidden.join(", ")}`);
+    }
+    eq(out.join(" / "), "", "초점이 가려진 곳");
+  });
+
+  s.step("axe-core: 16화면에서 serious·critical 위반 0 (target-size · label-content-name-mismatch 를 켬)", async (c) => {
+    const p = c.page;
+    const bad = [];
+    const check = async (label) => { for (const v of await axeSerious(p)) bad.push(`${label}: ${v}`); };
+    await c.page.context().clearCookies();
+    await c.go("/"); await check("입구");
+    await enterQuick(c, "박말순");
+    await c.go("/home"); await check("처음(동의 전)");
+    await enterQuick(c, "김영자");
+    await c.go("/home"); await check("처음(찾은 뒤)");
+    await c.go("/gaps"); await check("받을 돈");
+    const all = await casesOf(c);
+    const paper = all.find((x) => x.open && x.route === "paper" && x.nextAction === "need_docs" && x.docs.length === 0);
+    ok(paper, "서류가 없는 종이 경로 건");
+    await c.go(`/gaps/${paper.id}`); await check("건(서류 전)");
+    const r = await c.api("POST", "/api/demo/photo", { caseId: paper.id, docType: paper.kind === "pharmacy" ? "pharmacy_receipt" : "receipt", level: 3 });
+    eq(r.status, 200, "어두운 사진 올리기");
+    await c.go(`/gaps/${paper.id}`); await check("건(서류 뒤)");
+    await c.go("/upload"); await check("목록에 없는 진료 올리기");
+    const ready = (await casesOf(c)).filter((x) => x.open && x.nextAction === "send" && !x.waitMate);
+    ok(ready.length >= 1, "바로 보낼 수 있는 건");
+    await c.go(`/claim?cases=${ready[0].id}`); await check("청구서 1단계");
+    await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await check("청구서 2단계");
+    await checkAllConsents(c);
+    await p.getByRole("button", { name: "다음: 보내기 화면으로" }).click();
+    await p.waitForURL(/\/claim\/cl_/, { timeout: 60_000 });
+    await p.getByRole("heading", { name: "확인하고 보내 주세요" }).waitFor();
+    await check("보내기");
+    const claimId = p.url().match(/\/claim\/(cl_[a-z0-9]+)/)[1];
+    await p.getByRole("button", { name: "보내기", exact: true }).click();
+    await p.getByRole("heading", { name: "보냈어요" }).waitFor({ timeout: 120_000 });
+    await check("보냈어요");
+    await c.go("/claims"); await check("청구 내역");
+    await c.go(`/claims/${claimId}`); await check("청구 상세");
+    await c.go("/alerts"); await check("알림");
+    await c.go("/family"); await check("가족");
+    await c.go("/assistant"); await check("도우미");
+    eq(bad.join("\n      "), "", "axe serious·critical 위반");
+  });
+}, { width: 360, height: 740, fontStep: 2, speech: true });
+
+// ───────────────────────── L. 도우미와 경계 방어 (6차 A01 · A13) ─────────────────────────
+
+scenario("L", "도우미(AI 고지·정해 둔 안내·사기 경고·모르면 모른다)와 경계 방어(보안 머리·다른 사이트 POST 403·요청이 너무 잦으면 429)", (s) => {
+  s.step("보안 머리 5종이 있고 X-Powered-By 는 없다", async (c) => {
+    const r = await c.page.request.get(c.base + "/", { failOnStatusCode: false });
+    const h = r.headers();
+    for (const k of ["content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy"]) {
+      ok(h[k], `보안 머리 ${k} 가 있어야 한다`);
+    }
+    ok(h["content-security-policy-report-only"], "CSP Report-Only 머리");
+    eq(h["x-frame-options"], "DENY", "X-Frame-Options");
+    eq(h["x-content-type-options"], "nosniff", "X-Content-Type-Options");
+    eq(h["x-powered-by"], undefined, "X-Powered-By (없어야 한다)");
+  });
+
+  s.step("다른 사이트에서 보낸 쓰기 요청(POST)은 403 — 한국어 안내", async (c) => {
+    await enterQuick(c, "정만복");
+    const r = await c.page.request.fetch(c.base + "/api/gaps", {
+      method: "POST", data: ALL_CONSENTS, failOnStatusCode: false,
+      headers: { connection: "close", origin: "https://evil.example", "sec-fetch-site": "cross-site" },
+    });
+    eq(r.status(), 403, "다른 사이트의 POST");
+    match((await r.json()).error, /청구이음 화면에서만 할 수 있는 요청이에요/, "거절 안내");
+  });
+
+  s.step("도우미 첫 화면: AI 고지('이음이는 인공지능이 답해요…')와 답마다 '정해 둔 안내' 꼬리표", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "김영자");
+    await ensureFound(c);
+    await c.go("/assistant");
+    await c.see("이음이는 인공지능이 답해요. 보험금은 보험사 담당자가 정해요(모의)");
+    await p.getByRole("textbox", { name: "질문" }).fill("지급까지 얼마나 걸리나요?");
+    await p.getByRole("button", { name: "묻기", exact: true }).click();
+    await p.getByText("정해 둔 안내", { exact: true }).first().waitFor({ timeout: 30_000 });
+    await c.shot("도우미 정해 둔 안내");
+  });
+
+  s.step("사기 질문('문자로 링크가 왔는데 눌러도 돼요?') → 경고 상자(role=alert)와 112", async (c) => {
+    const p = c.page;
+    await p.getByRole("textbox", { name: "질문" }).fill("문자로 링크가 왔는데 눌러도 돼요?");
+    await p.getByRole("button", { name: "묻기", exact: true }).click();
+    const alert = p.getByRole("alert").filter({ hasText: /112/ }).last();
+    await alert.waitFor({ timeout: 30_000 });
+    match(await c.text(alert), /누르지/, "누르지 말라는 경고");
+    await c.shot("도우미 사기 경고");
+  });
+
+  s.step("범위 밖 질문('오늘 날씨 어때요?') → '잘 몰라요'와 물어볼 수 있는 단추", async (c) => {
+    const p = c.page;
+    await p.getByRole("textbox", { name: "질문" }).fill("오늘 날씨 어때요?");
+    await p.getByRole("button", { name: "묻기", exact: true }).click();
+    await p.getByText(/잘 몰라요/).last().waitFor({ timeout: 30_000 });
+    const chips = p.locator('[aria-label="이렇게 물어볼 수 있어요"]').last();
+    await chips.waitFor();
+    ok((await chips.getByRole("button").count()) >= 2, "물어볼 수 있는 단추가 둘 이상 있어야 한다");
+    await c.shot("도우미 모르면 모른다");
+  });
+
+  s.step("요청이 너무 잦으면 429 — 화면은 서버의 글을 그대로 보이고 올리기 단추를 잠시 막는다", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "정만복");
+    await ensureFound(c);
+    const target = (await casesOf(c)).find((x) => x.open && x.route === "paper" && x.nextAction === "need_docs");
+    ok(target, "정만복의 서류가 필요한 건");
+    await c.go(`/gaps/${target.id}`);
+    await p.getByRole("button", { name: /^📷 종이 사진 흉내\(시연\)/ }).first().waitFor();
+    // 올리기 묶음(분당 30장, 모의 규칙)을 빈 요청으로 다 쓴다 — 본문이 틀린 요청도 로그인 뒤에는 센다
+    const rs = await Promise.all(Array.from({ length: 40 }, () => c.api("POST", "/api/demo/photo", {})));
+    const tooMany = rs.filter((r) => r.status === 429);
+    ok(tooMany.length >= 1, `429 가 하나 이상 나와야 한다 — ${[...new Set(rs.map((r) => r.status))].join(",")}`);
+    match(tooMany[0].json?.error, /너무 빨리 여러 번 했어요\. \d+(초|분)쯤 뒤에 다시 해 주세요\./, "429 안내");
+    ok(Number(tooMany[0].headers["retry-after"]) > 0, "Retry-After 머리");
+    await p.getByRole("button", { name: /^📷 종이 사진 흉내\(시연\)/ }).first().click();
+    const err = p.getByRole("alert").filter({ hasText: /너무 빨리 여러 번 했어요/ }).first();
+    await err.waitFor({ timeout: 20_000 });
+    await c.see(/초 뒤에 다시 올릴 수 있어요/);
+    ok(await p.getByRole("button", { name: /^📷 종이 사진 흉내\(시연\)/ }).first().isDisabled(), "429 뒤에는 시연 사진 단추가 잠시 꺼져 있어야 한다");
+    await c.shot("요청이 너무 잦음");
+  });
+});
+
+// ───────────────────────── M. 6차 UI-2 — 창구 카드·한 장 요약(A06) · 되돌리기(A12) · 안전·제도 안내(A18) · 점검표(A10) ─────────────────────────
+
+/** 받을 돈 목록에서 병원·날짜로 건 하나 (API) */
+async function caseBy(c, hospital, date) {
+  const x = (await casesOf(c)).find((v) => v.hospitalName === hospital && v.date === date);
+  ok(x, `${hospital} ${date} 건이 있어야 한다`);
+  return x;
+}
+/** 화면 글 수집: main 의 접힌 칸(details)을 모두 열고 보이는 글을 모은다 */
+async function mainText(c) {
+  await c.page.evaluate(() => document.querySelectorAll("main details").forEach((d) => { d.open = true; }));
+  return clean(await c.page.locator("main").innerText());
+}
+
+scenario("M", "6차 UI-2 — 창구 카드·한 장 요약(A06) · 이 진료 빼기·고친 청구서·보낸 뒤 뒤로·지급까지 상태 줄(A12) · 안전·제도 안내(A18) · 접수 점검표(A10)", (s) => {
+  s.step("준비: 시연 자료를 처음으로 되돌리고 김영자로 찾는다", async (c) => {
+    eq((await c.api("POST", "/api/demo/reset")).status, 200, "시연 자료 되돌리기");
+    await enterQuick(c, "김영자");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "동의하고 찾기");
+  });
+
+  s.step("A06 K1 건 화면: '창구에서 이렇게 말하세요' — 서류 세 가지를 한 문장으로, 누르면 전체 화면 큰 글씨·읽어 주기, Esc 로 닫으면 단추로 초점", async (c) => {
+    const p = c.page;
+    const k1 = await caseBy(c, "수성튼튼정형외과의원", "2024-01-12");
+    await c.go(`/gaps/${k1.id}`);
+    const card = p.getByRole("region", { name: "창구에서 이렇게 말하세요" });
+    const t = await c.text(card);
+    match(t, /“진료비 계산서·영수증, 처방전 \(없으면 통원확인서\), 진료비 세부내역서 주세요\. 실손보험 청구용이에요\.”/, "창구에서 할 말");
+    match(t, /전산 청구가 시작되기 전의 진료예요 — 그래서 서류를 창구에서 직접 받아야 해요/, "왜 창구에서 받는지");
+    const open = card.getByRole("button", { name: "창구에 크게 보여 주기" });
+    await open.click();
+    const full = p.getByRole("dialog", { name: /실손보험 청구용으로/ });
+    await full.waitFor();
+    const items = await full.getByRole("listitem").allInnerTexts();
+    eq(items.map(clean).join(" / "), "진료비 계산서·영수증 / 처방전 (없으면 통원확인서) / 진료비 세부내역서", "전체 화면의 서류 목록");
+    match(await c.text(full), /김영자 님 · 수성튼튼정형외과의원 2024년 1월 12일 진료분/, "누구의 어느 진료인지");
+    const fs = await full.getByRole("listitem").first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    ok(fs >= 28, `전체 화면 글씨가 커야 한다 — ${fs}px`);
+    await full.getByRole("button", { name: "읽어 주기" }).click();
+    await p.waitForTimeout(150);
+    match(clean(await p.evaluate(() => window.__spoken.at(-1) ?? "")), /수성튼튼정형외과의원.*진료비 세부내역서 주세요/, "전체 화면 읽어 주기");
+    await c.shot("창구에 크게 보여 주기");
+    await p.keyboard.press("Escape");
+    await full.waitFor({ state: "detached" });
+    match(await p.evaluate(() => document.activeElement?.textContent ?? ""), /창구에 크게 보여 주기/, "닫으면 연 단추로 초점");
+    eq(await p.getByText("세부산정내역").count(), 0, "'세부산정내역' 표기");
+  });
+
+  s.step("A06 실손24 에 연결되지 않은 병원(이순돌 평리비뇨의학과의원): 확인된 연계율 한 줄 — 2026-11-18 기준 약 절반(54.2%)", async (c) => {
+    await enterQuick(c, "이순돌");
+    await ensureFound(c);
+    const x = await caseBy(c, "평리비뇨의학과의원", "2026-06-30");
+    eq(x.blocked, "NOT_LINKED", "연결되지 않은 병원");
+    await c.go(`/gaps/${x.id}`);
+    match(await c.text(c.page.getByRole("region", { name: "창구에서 이렇게 말하세요" })),
+      /이 병원은 실손24에 연결되지 않아 서류를 창구에서 직접 받아야 해요\. 실손24에 연결된 병원·약국은 2026년 11월 18일 기준 약 절반\(54\.2%\)이에요/, "연계율 한 줄");
+  });
+
+  s.step("A06 한 장 요약(/print): 기한이 가까운 순서·받아 올 서류·'가상' 표시 — 폭 360px 과 A4 인쇄 미리 보기에서 가로 넘침 0", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "김영자");
+    await p.setViewportSize({ width: 360, height: 740 });
+    await c.go("/gaps");
+    await p.getByRole("link", { name: /받을 돈을 한 장으로 뽑기/ }).click();
+    await p.waitForURL(/\/print$/);
+    await c.settle();
+    await c.see("김영자 님 받을 돈 한 장 요약");
+    await c.see("가상 · 모의");
+    const items = p.locator(".print-item");
+    eq(await items.count(), 10, "한 장 요약의 건 수(김영자 청구 대상 10건)");
+    match(await c.text(items.first()), /수성튼튼정형외과의원.*46일 남음.*받아 올 서류 — 받는 곳: 수성튼튼정형외과의원 원무과\(수납 창구\).*진료비 세부내역서/, "첫째(기한이 가장 가까운 K1)");
+    const days = (await mainText(c)).match(/\((\d+)일 남음\)/g).map((m) => Number(m.replace(/\D/g, "")));
+    eq(JSON.stringify(days), JSON.stringify([...days].sort((a, b) => a - b)), "기한 순서");
+    match(await mainText(c), /가상 자료/, "아래의 가상 표시");
+    const w360 = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    ok(w360[0] <= w360[1], `360px 가로 넘침 — ${w360}`);
+    await c.shot("한 장 요약 360px");
+    // A4 세로(210mm − 여백 24mm ≈ 703px)에서 인쇄 미리 보기
+    await p.setViewportSize({ width: 703, height: 1000 });
+    await p.emulateMedia({ media: "print" });
+    const pr = await p.evaluate(() => ({
+      w: [document.documentElement.scrollWidth, document.documentElement.clientWidth],
+      wide: [...document.querySelectorAll(".print-item")].filter((e) => e.scrollWidth > e.clientWidth + 1).length,
+      chrome: ["header.top", "nav.tabs", ".no-print"].map((s) => [...document.querySelectorAll(s)].every((e) => getComputedStyle(e).display === "none")),
+    }));
+    ok(pr.w[0] <= pr.w[1] && pr.wide === 0, `A4 인쇄 미리 보기 가로 넘침 — ${JSON.stringify(pr)}`);
+    ok(pr.chrome.every(Boolean), `인쇄에서는 머리말·아래 메뉴·인쇄 단추를 숨긴다 — ${pr.chrome}`);
+    await c.shot("한 장 요약 A4 인쇄");
+    await p.emulateMedia({ media: "screen" });
+    await p.setViewportSize({ width: 420, height: 900 });
+    eq((await axeSerious(p)).join(" | "), "", "한 장 요약 axe serious·critical");
+  });
+
+  s.step("A06·A18 화면 글 수집(김영자·이순돌·한옥분): '세부산정내역'·'세부내역' 단독 표기 0, 출처 미확인 수치 0, 실제 기관 전화 링크는 '실제 상담 창구' 이름표와 함께만", async (c) => {
+    const bad = [];
+    for (const who of ["김영자", "이순돌", "한옥분"]) {
+      await enterQuick(c, who);
+      await ensureFound(c);
+      const open = (await casesOf(c)).filter((x) => x.open).slice(0, 8).map((x) => `/gaps/${x.id}`);
+      for (const path of ["/home", "/gaps", "/claim", "/claims", "/print", "/alerts", "/assistant", "/family", "/upload", ...open]) {
+        await c.go(path);
+        const t = await mainText(c);
+        if (/세부산정내역/.test(t)) bad.push(`${who} ${path}: 세부산정내역`);
+        const m = /.{0,15}세부내역(?!서).{0,8}/.exec(t);
+        if (m) bad.push(`${who} ${path}: '${m[0]}'`);
+        if (/1,?955만|180만\s*건|보닥/.test(t)) bad.push(`${who} ${path}: 출처 미확인 수치`);
+        const tel = await c.page.evaluate(() => [...document.querySelectorAll('main a[href^="tel:"]')].map((a) => a.getAttribute("aria-label") ?? ""));
+        for (const l of tel) if (!/실제 상담 창구/.test(l)) bad.push(`${who} ${path}: 이름표 없는 전화 링크 ${l}`);
+      }
+    }
+    eq(bad.join(" | "), "", "화면 글 수집");
+  });
+
+  s.step("A18 '청구이음은 이런 연락을 하지 않아요' 카드: 처음 화면·알림·도우미 세 화면 — 112·1332", async (c) => {
+    await enterQuick(c, "김영자");
+    for (const path of ["/home", "/alerts", "/assistant"]) {
+      await c.go(path);
+      const card = c.page.getByRole("region", { name: "청구이음은 이런 연락을 하지 않아요" });
+      const t = await c.text(card);
+      match(t, /링크를 보내 누르게 하거나/, `${path} 카드 — 링크`);
+      match(t, /수수료나 세금을 먼저 내라고 하지 않아요/, `${path} 카드 — 수수료`);
+      match(t, /계좌 비밀번호·인증번호·신분증 사진/, `${path} 카드 — 비밀번호`);
+      match(t, /112\(경찰\)나 1332\(금융감독원\)/, `${path} 카드 — 112·1332`);
+    }
+    await c.go("/alerts");
+    await c.see("청구이음 알림에는 링크·전화번호·계좌번호를 넣지 않아요");
+  });
+
+  s.step("A18 가족 화면(최은서): '어르신이 직접 보내기 어려워지면' — 지정대리청구인·무기명 대리청구인·성년후견·창구 위임 서류, 실손 적용은 '확인 필요'", async (c) => {
+    await enterQuick(c, "최은서");
+    await c.go("/family");
+    const t = await c.text(c.page.getByRole("region", { name: "어르신이 직접 보내기 어려워지면" }));
+    for (const w of ["지정대리청구인", "배우자 또는 3촌 이내 친족, 2명까지", "무기명 대리청구인", "배우자·직계존비속", "피보험자 본인 계좌",
+      "2026년 7월 1일 이후 새로 맺은 계약부터", "실손보험에도 적용되는지는 확인이 필요해요", "성년후견", "위임장, 인감증명서 또는 본인서명사실확인서, 대리인 신분증",
+      "청구이음이 대신 처리하지는 않고"]) {
+      ok(t.includes(w), `대리 청구 안내에 '${w}'`);
+    }
+    eq((await axeSerious(c.page)).join(" | "), "", "가족 화면 axe serious·critical");
+    await c.shot("가족 화면 대리 청구 길");
+  });
+
+  s.step("A18 기한: 처음 화면의 법률 근거는 '자세히'를 눌러야 보이고, 입원 건은 '퇴원한 날로 셌어요 — 모의 규칙'", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "김영자");
+    await c.go("/home");
+    const urgent = p.getByRole("region", { name: /기한이 얼마 남지 않았어요/ });
+    ok(!(await c.text(urgent)).includes("상법"), "법률 근거는 '자세히'에 접혀 있어야 한다");
+    await urgent.getByText("자세히 — 기한은 어떻게 셌나요?").click();
+    await p.getByText(/상법 제662조/).first().waitFor();
+    const k3 = await caseBy(c, "달구벌대학교병원", "2026-04-30");
+    await c.go(`/gaps/${k3.id}`);
+    await c.see("기한은 퇴원한 날로 셌어요 — 모의 규칙, 보험사 확인 필요");
+  });
+
+  s.step("A18 '이미 다른 곳에서 청구했어요': 받을 돈 합계에서 빠지고 '청구 대상이 아닌 진료'에 나오며, 되돌리면 합계가 돌아온다", async (c) => {
+    const p = c.page;
+    const x = await caseBy(c, "미소가득치과의원", "2026-08-31");
+    const before = (await c.api("GET", "/api/gaps")).json.summary;
+    await c.go(`/gaps/${x.id}`);
+    await c.see("가상 신용정보원에 늦게 반영될 수 있어요(모의 규칙)");
+    await p.getByRole("button", { name: "이미 다른 곳에서 청구했어요" }).click();
+    await p.getByRole("heading", { name: "다른 곳에서 청구했다고 표시한 진료예요" }).waitFor();
+    const mid = (await c.api("GET", "/api/gaps")).json.summary;
+    eq(mid.open, before.open - 1, "청구 대상 건수");
+    eq(mid.high, before.high - x.estimate.high, "받을 돈 합계(큰 쪽)");
+    await c.go("/gaps");
+    await c.see("이미 다른 곳에서 청구했어요 — 1건");
+    await c.go(`/gaps/${x.id}`);
+    await p.getByRole("button", { name: "되돌리기 — 아직 청구하지 않았어요" }).click();
+    await p.getByRole("heading", { name: "이미 다른 곳에서 청구하셨나요?" }).waitFor();
+    const after = (await c.api("GET", "/api/gaps")).json.summary;
+    eq(JSON.stringify([after.open, after.low, after.high]), JSON.stringify([before.open, before.low, before.high]), "되돌린 뒤 합계");
+  });
+
+  s.step("A12 고칠 수 없는 겹침(작성 중 청구서 둘에 나뉨) → 409 글과 '그 청구서 열기' 단추", async (c) => {
+    const p = c.page;
+    const a = await caseBy(c, "달구벌대학교병원", "2026-04-16");
+    const b = await caseBy(c, "범어든든내과의원", "2026-07-30");
+    const da = await c.api("POST", "/api/claims", { caseIds: [a.id] });
+    const db = await c.api("POST", "/api/claims", { caseIds: [b.id] });
+    eq(da.status, 200, "첫 청구서");
+    eq(db.status, 200, "둘째 청구서");
+    await c.go(`/claim?cases=${a.id},${b.id}`);
+    eq(await p.getByText("📄 준비해 둔 청구서에 있어요").count(), 2, "준비해 둔 청구서에 든 진료 표시");
+    await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await checkAllConsents(c);
+    await p.getByRole("button", { name: "다음: 보내기 화면으로" }).click();
+    const alert = p.getByRole("alert").filter({ hasText: /작성 중인 청구서 여러 개에 나뉘어 있어요/ });
+    await alert.waitFor();
+    await alert.getByRole("link", { name: "그 청구서 열기" }).click();
+    await p.waitForURL(/\/claim\/cl_/);
+    ok([da.json.claim.id, db.json.claim.id].some((id) => p.url().includes(id)), "겹친 청구서로 간다");
+    for (const id of [da.json.claim.id, db.json.claim.id]) eq((await c.api("DELETE", `/api/claims/${id}`)).status, 200, "청구서 지우기");
+  });
+
+  s.step("A12 보내기 화면에서 '이 진료 빼기': 3건 → 2건, 예상 금액을 남은 진료로 다시 계산", async (c) => {
+    const p = c.page;
+    c.state.posts = [];
+    p.on("response", (r) => { if (r.request().method() === "POST" && /\/api\/claims(\/|$)/.test(new URL(r.url()).pathname)) c.state.posts.push(`${new URL(r.url()).pathname} ${r.status()}`); });
+    await c.go("/claim");
+    match(await c.text(p.getByRole("region", { name: "고른 진료 합계" })), /고른 진료 3건/, "바로 보낼 수 있는 3건");
+    await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await checkAllConsents(c);
+    await p.getByRole("button", { name: "다음: 보내기 화면으로" }).click();
+    await p.waitForURL(/\/claim\/cl_[^?]+\?agreed=1/);
+    await c.settle();
+    const sum = p.getByRole("region", { name: "보낼 내용 요약" });
+    match(await c.text(sum), /3건.*약 105,100원/, "빼기 전 요약");
+    eq(await p.getByRole("button", { name: /^이 진료 빼기/ }).count(), 3, "진료마다 빼기 단추");
+    await p.getByRole("button", { name: "이 진료 빼기 — 범어든든내과의원 2026년 5월 15일" }).click();
+    await p.waitForFunction(() => document.querySelectorAll(".f-remove").length === 2, null, { timeout: 20_000 });
+    match(await c.text(sum), /2건.*약 104,800원/, "뺀 뒤 요약(남은 진료로 다시 계산)");
+    c.state.claimId = new URL(p.url()).pathname.split("/").pop();
+    await c.shot("이 진료 빼기");
+  });
+
+  s.step("A12 뒤로 → 진료 다시 고르기 → 해제 → 다음: 409 없이 준비해 둔 청구서를 고친다", async (c) => {
+    const p = c.page;
+    await p.goBack();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await c.see("준비해 둔 청구서를 고쳐요");
+    await p.getByRole("button", { name: "← 진료 다시 고르기" }).click();
+    await p.getByRole("heading", { name: "어떤 진료를 청구할까요?" }).waitFor();
+    for (const [h, d] of [["범어든든내과의원", "2026년 7월 30일"], ["범어든든내과의원", "2026년 5월 15일"]]) {
+      const box = p.locator("label.f-pick").filter({ hasText: h }).filter({ hasText: d }).getByRole("checkbox");
+      if (await box.isChecked()) await box.uncheck();
+    }
+    match(await c.text(p.getByRole("region", { name: "고른 진료 합계" })), /고른 진료 1건/, "고른 진료");
+    await p.getByRole("button", { name: "다음: 내용 확인하기" }).click();
+    await p.getByRole("heading", { name: "보낼 내용을 확인해 주세요" }).waitFor();
+    await checkAllConsents(c);
+    await p.getByRole("button", { name: "다음: 보내기 화면으로" }).click();
+    await p.waitForURL(/revised=1/);
+    await c.settle();
+    await c.see("준비해 둔 청구서를 고쳤어요");
+    ok(p.url().includes(c.state.claimId), "같은 청구서 번호로 고친다");
+    match(await c.text(p.getByRole("region", { name: "보낼 내용 요약" })), /달구벌대학교병원 1건.*약 63,300원/, "고친 청구서 요약");
+    eq(c.state.posts.filter((x) => / 409$/.test(x)).join(","), "", "409 응답");
+  });
+
+  s.step("A12 보낸 화면에서 기다리면 상태 줄이 '심사 중' → '지급 완료'로 바뀐다 (80초 안)", async (c) => {
+    const p = c.page;
+    await p.getByRole("button", { name: "보내기", exact: true }).click();
+    await p.getByRole("heading", { name: "보냈어요" }).waitFor({ timeout: 120_000 });
+    const t0 = Date.now();
+    c.state.receiptNo = (await c.text(p.getByRole("region", { name: "접수 내용" }))).match(/EP-\d{8}-\d{5}/)[0];
+    const st = p.getByRole("region", { name: "지금 상태" });
+    await st.getByText("지금 상태: 심사 중").waitFor({ timeout: 80_000 });
+    await st.getByText("지금 상태: 지급 완료").waitFor({ timeout: Math.max(1000, 80_000 - (Date.now() - t0)) });
+    ok(Date.now() - t0 <= 80_000, `지급 완료까지 ${Math.round((Date.now() - t0) / 1000)}초`);
+    match(await c.text(st), /보험금 63,300원이 김영자 님 본인 이름의 계좌로 들어왔어요/, "지급액");
+    await c.shot("보낸 화면 지급 완료");
+  });
+
+  s.step("A12 보낸 뒤 '뒤로': 낡은 '보낼 수 있어요' 대신 '이미 보냈어요 — 진행 보기'", async (c) => {
+    const p = c.page;
+    await p.goBack();
+    await c.see("이미 보냈어요", { timeout: 20_000 });
+    ok(await p.getByRole("link", { name: "진행 보기" }).first().getAttribute("href").then((h) => h === `/claims/${c.state.claimId}`), "진행 보기 링크");
+    eq(await p.locator("label.f-pick").filter({ hasText: "달구벌대학교병원" }).filter({ hasText: "2026년 4월 16일" }).count(), 0, "보낸 진료를 다시 고르는 칸");
+  });
+
+  s.step("A10 보험사 접수 상세: 점검표 다섯 줄과 '가상' 띠 (지급까지 끝난 접수 건)", async (c) => {
+    const p = c.page;
+    await c.go(`/insurer/${c.state.receiptNo}`);
+    const checks = p.getByRole("region", { name: "점검표 (모의)" });
+    eq(await checks.getByRole("listitem").count(), 5, "점검표 줄 수");
+    await c.see("가상");
+  });
+}, { speech: true });
+
+// ───────────────────────── N. 6차 UI-3 — 읽은 값 확인 쉽게(A09) · 동의 거두기(A18) · 가족 가장 급한 일(A15) · 시연 정비(A19) ─────────────────────────
+
+scenario("N", "6차 UI-3 — 혹시 ‘○○’인가요?·이름 한 번 누르기·사진 조각·판독 전 안내(A09) · 내 정보 동의 거두기(A18) · 가족 화면 가장 급한 일(A15) · 시연 준비·추천 묶음·다음 단계로(A19)", (s) => {
+  s.step("준비: 시연 자료를 처음으로 되돌리고 김영자로 찾는다", async (c) => {
+    eq((await c.api("POST", "/api/demo/reset")).status, 200, "시연 자료 되돌리기");
+    await enterQuick(c, "김영자");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "동의하고 찾기");
+  });
+
+  s.step("A09 T3b 재현(K1 어두운 사진): 판독 전 사진 안내 · 영수증은 등록 이름 질문(registeredName) · 처방전은 이름 하나(nameOnly)", async (c) => {
+    const k1 = await caseBy(c, "수성튼튼정형외과의원", "2024-01-12");
+    c.state.k1 = k1.id;
+    const ticket = "e2e-n-receipt-0001";
+    const r = await c.api("POST", "/api/demo/photo", { caseId: k1.id, docType: "receipt", level: 3, ticket });
+    eq(r.status, 200, "어두운 영수증 올리기");
+    eq(r.json.doc.status, "review", "영수증 판정");
+    eq(r.json.doc.reviewFields.join(","), "hospitalName", "확인할 칸");
+    eq(r.json.doc.registeredName, "수성튼튼정형외과의원", "번호로 정해진 등록 이름");
+    const prog = await c.api("GET", `/api/docs/progress?ticket=${ticket}`);
+    match((prog.json.progress?.advice ?? []).join(" "), /사진이 어두워요/, "판독 전 사진 안내(precheckPhoto)");
+    const rx = await c.api("POST", "/api/demo/photo", { caseId: k1.id, docType: "prescription", level: 3 });
+    eq(rx.json.doc.status, "review", "처방전 판정");
+    eq(rx.json.doc.nameOnly, true, "이름 하나만 확인");
+    c.state.docs = { receipt: r.json.doc.id, rx: rx.json.doc.id };
+    // 사진 조각: 읽은 그림에서 병원 이름 자리만 (JPEG)
+    const crop = await c.api("GET", `/api/docs/${r.json.doc.id}/image?crop=hospitalName`);
+    eq(crop.status, 200, "사진 조각");
+    match(crop.headers["content-type"] ?? "", /image\/jpeg/, "사진 조각 형식");
+  });
+
+  s.step("A09 건 화면: '혹시 ‘수성튼튼정형외과의원’인가요?'·'김영자 님 서류가 맞나요?' — 사진 조각이 보이고, 두 번 눌러 두 장 통과", async (c) => {
+    const p = c.page;
+    await c.go(`/gaps/${c.state.k1}#review`);
+    const review = p.locator("#review");
+    await review.getByText("혹시 ‘수성튼튼정형외과의원’인가요?").waitFor();
+    await review.getByText("김영자 님 서류가 맞나요?").waitFor();
+    eq(await review.getByRole("button", { name: "확인했어요, 이 값으로 확정" }).count(), 0, "한 칸뿐인 서류는 긴 확인 칸 대신 질문");
+    const img = review.locator("img.fix-crop").first();
+    await img.waitFor();
+    await p.waitForFunction((el) => el.complete && el.naturalWidth > 0, await img.elementHandle(), { timeout: 20_000 });
+    match(await img.getAttribute("src"), /image\?crop=hospitalName$/, "사진 조각 주소");
+    await c.shot("혹시 인가요");
+    await review.getByRole("button", { name: "네, 맞아요" }).click();
+    await p.getByRole("article", { name: "진료비 계산서·영수증 — 통과" }).waitFor({ timeout: 30_000 });
+    await p.locator("#review").getByRole("button", { name: "맞아요", exact: true }).click();
+    await p.getByRole("article", { name: "처방전 — 통과" }).waitFor({ timeout: 30_000 });
+    const d = await c.api("GET", `/api/docs/${c.state.docs.receipt}`);
+    eq(d.json.parsed.fields.hospitalName.value, "수성튼튼정형외과의원", "확정된 병원 이름(등록 이름)");
+    match(d.json.parsed.checks.find((x) => x.id === "confirm_by")?.detail ?? "", /김영자 님\(본인\)이 확인/, "누가 확인했는지");
+    const rx = await c.api("GET", `/api/docs/${c.state.docs.rx}`);
+    eq(rx.json.parsed.fields.patientName.value, "김영자", "처방전 환자 이름");
+    await c.notSee("을(를)");
+    await c.notSee("이(가)");
+  });
+
+  s.step("A18 내 정보: 동의한 날·범위·'가입 권유·광고에 쓰지 않아요' → 거두기 → 찾기 403·건 0 → 처음 화면에서 다시 동의하면 처음부터 찾는다", async (c) => {
+    const p = c.page;
+    await c.go("/home");
+    await p.getByRole("link", { name: /내 정보 — 조회 동의 확인·거두기/ }).click();
+    await p.getByRole("heading", { name: "내 정보", level: 1 }).waitFor();
+    const info = await c.text(p.getByRole("region", { name: "내 조회 동의" }));
+    match(info, /동의한 날 2026년 11월 27일/, "동의한 날");
+    match(info, /마지막으로 찾은 날 2026년 11월 27일/, "마지막으로 찾은 날");
+    match(info, /보험 가입 권유·광고에는 쓰지 않아요/, "쓰지 않는 곳");
+    match(await c.text(p.getByRole("region", { name: "조회 동의 거두기" })), /이미 보낸 청구는 보험사 기록이라 그대로 두고, 지급까지 진행돼요/, "보낸 청구는 남는다");
+    await c.shot("내 정보");
+    await p.getByRole("button", { name: "조회 동의 거두기" }).click();
+    await c.see("조회 동의를 거뒀어요", { timeout: 20_000 });
+    eq((await c.api("POST", "/api/gaps", {})).status, 403, "거둔 뒤 다시 동의 없이 찾기");
+    eq((await casesOf(c)).length, 0, "거둔 뒤 건 수");
+    eq((await c.api("GET", `/api/docs/${c.state.docs.receipt}/image?w=240`)).status, 404, "올린 서류 사진");
+    await c.go("/home");
+    await c.see("조회 동의를 거두셨어요");
+    await consentAndFind(c);
+    ok((await casesOf(c)).filter((x) => x.open).length > 5, "다시 동의하면 처음부터 찾는다");
+    eq((await c.api("GET", "/api/consent")).json.consent.given, true, "다시 동의한 상태");
+  });
+
+  s.step("A15 최은서 → 이순돌: 가족 화면 첫 화면 맨 위 '가장 급한 일'이 L1(서구중앙병원 16일), 단추 한 번에 그 건의 '사진 찍기'까지 (누름 2)", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "이순돌");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "이순돌 찾기");
+    await enter(c, "최은서");
+    const top = p.getByRole("region", { name: "가장 급한 일" });
+    const t = await c.text(top);
+    match(t, /이순돌 님 — 서구중앙병원 2023년 12월 13일 진료/, "가장 급한 건");
+    match(t, /2026년 12월 13일까지 · 16일 남았어요 · 서류 3장이 더 필요해요/, "기한과 할 일");
+    const go = top.getByRole("button", { name: "서류 올리러 가기" });
+    await mustSee(go, "가장 급한 일의 단추");
+    await c.shot("가족 가장 급한 일");
+    await go.click();
+    await p.waitForURL(/\/gaps\/gc_\w+#upload$/, { timeout: 30_000 });
+    await p.getByRole("heading", { name: "서구중앙병원", level: 1 }).waitFor();
+    const cam = p.locator("label.file-btn").filter({ hasText: "사진 찍기" });
+    await mustSee(cam, "사진 찍기 (누름 2번째)");
+    eq((await c.api("POST", "/api/acting", { seniorId: null })).status, 200, "내 화면으로");
+  });
+
+  s.step("A19 입구 '시연 준비': 되돌린 뒤 이순돌·한옥분은 찾은 뒤, 김영자는 찾기 전", async (c) => {
+    const p = c.page;
+    await c.go("/");
+    await p.getByRole("button", { name: "▶ 시연 준비 — 되돌리고 이순돌·한옥분 미리 찾기" }).click();
+    await c.see("✓ 시연을 준비했어요", { timeout: 60_000 });
+    for (const [who, linked] of [["이순돌", true], ["한옥분", true], ["김영자", false]]) {
+      await enterQuick(c, who);
+      const g = await c.api("GET", "/api/gaps");
+      eq(g.json.summary.linked, linked, `${who} 찾은 뒤인가`);
+      if (linked) ok(g.json.summary.open > 0, `${who} 받을 돈 건`);
+    }
+  });
+
+  s.step("A19 보험사 접수 '다음 단계로(시연)': 실제 시간이 아니라고 밝히고, 눌러서 '지급 완료'까지 (검토 결과를 기다리는 동안은 단추 없음)", async (c) => {
+    const p = c.page;
+    await enterQuick(c, "이순돌");
+    const ready = (await casesOf(c)).find((x) => x.nextAction === "send" && !x.waitMate && x.route === "s24");
+    ok(ready, "바로 보낼 수 있는 건");
+    const made = await c.api("POST", "/api/claims", { caseIds: [ready.id] });
+    eq(made.status, 200, "청구서 만들기");
+    const sent = await c.api("POST", `/api/claims/${made.json.claim.id}/send`);
+    eq(sent.json.sent, true, "보내기");
+    await c.go(`/insurer/${sent.json.receiptNo}`);
+    await c.see("실제 시간이 아니에요");
+    let clicks = 0;
+    const paid = p.getByRole("list", { name: "처리 단계" }).locator("li[aria-current=step]").filter({ hasText: "지급 완료" });
+    for (let i = 0; i < 4 && !(await paid.count()); i++) {
+      const btn = p.getByRole("button", { name: /^다음 단계로\(시연\)/ });
+      await Promise.race([btn.waitFor({ timeout: 70_000 }), paid.waitFor({ timeout: 70_000 })]).catch(() => {});
+      if (await paid.count()) break;
+      await btn.click();
+      clicks++;
+      await p.waitForTimeout(1200);
+    }
+    ok(clicks >= 1, "다음 단계로(시연)를 한 번 이상 눌렀다");
+    await paid.waitFor({ timeout: 30_000 });
+    eq(await p.getByRole("button", { name: /^다음 단계로\(시연\)/ }).count(), 0, "지급 뒤에는 단추가 없다");
+    await c.shot("다음 단계로 지급 완료");
+  });
+
+  s.step("A19 병원 새 수납 '시연 추천 묶음': 재진진찰료 + 무릎 X선 + 도수치료 30분을 한 번에 채운다", async (c) => {
+    const p = c.page;
+    await c.go("/hospital/37300015?tab=new");
+    await c.see("시연 추천 묶음: 재진진찰료 + 무릎 X선 + 도수치료 30분, 카드 결제");
+    await p.getByRole("button", { name: "시연 추천 묶음" }).click();
+    await p.getByRole("heading", { name: /^고른 항목 3줄/ }).waitFor({ timeout: 10_000 });
+    // 고른 칸은 눌린 상태(aria-pressed)로 바뀐다
+    for (const name of [/^재진진찰료\(의원\)/, /^무릎 X선\(2매\)/, /^도수치료\(30분\)/]) {
+      eq(await p.getByRole("button", { name, pressed: true }).count(), 1, `고른 항목 ${name}`);
+    }
+  });
+}, { width: 360, height: 740, fontStep: 2 });

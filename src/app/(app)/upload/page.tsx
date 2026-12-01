@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Speak } from "@/components/Speak";
 import { UploadFlow } from "@/components/cases/UploadFlow";
+import { consolesEnabled } from "@/lib/limits/config";
 import { demoUnlistedPhotos, looseDocs } from "@/lib/claims";
 import { requireCtx } from "@/lib/session";
 
@@ -44,7 +45,10 @@ export default async function Upload() {
           <li className="wait"><span className="mark" aria-hidden>3</span><span><strong>새 진료가 목록에 생겨요</strong><br /><span className="muted">그 진료 화면으로 옮겨 가서 더 필요한 서류를 알려 드려요</span></span></li>
         </ol>
         {/* loose: 아직 어느 진료에도 붙지 못한 '확인 필요' 서류 — 여기서 확인해야 건이 생기거나 건에 붙는다 (v3 5차 검토 D5-1) */}
-        <UploadFlow canDraft={ctx.canDraft} lockedWhy={lockedWhy} unlisted={ctx.canDraft ? demoUnlistedPhotos(ctx) : []} loose={looseDocs(ctx)} subjectName={s.name} />
+        <UploadFlow
+          canDraft={ctx.canDraft} lockedWhy={lockedWhy} unlisted={ctx.canDraft && consolesEnabled() ? demoUnlistedPhotos(ctx) : []} loose={looseDocs(ctx)}
+          subjectName={s.name} demo={consolesEnabled()}
+        />
       </section>
 
       <details className="card">

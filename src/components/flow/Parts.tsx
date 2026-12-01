@@ -94,10 +94,12 @@ export function CallCenters({ post, s24 }: { post: string; s24: string }) {
   return (
     <section className="card" aria-label="물어볼 곳">
       <p className="f-strong">궁금하거나 잘 안 될 때</p>
+      {/* (6차 A18) 실제 기관의 상담 번호다 — 이 모의 시연의 청구는 그곳에 없다는 것을 번호 바로 위에 밝힌다 */}
+      <p className="tag f-grey">실제 상담 창구 — 이 시연의 청구 내역은 없어요</p>
       <div className="f-call">
-        <p>우체국보험 고객센터 <a href={`tel:${post}`}>{post}</a><br /><span className="f-sub">평일 오전 9시~오후 6시 · 심사와 지급에 대한 것</span></p>
-        <p>실손24 고객센터 <a href={`tel:${s24}`}>{s24}</a><br /><span className="f-sub">병원 서류 전송에 대한 것</span></p>
-        <p className="f-sub">가까운 우체국 창구에서도 도와드려요. 이 화면은 모의라 실제 접수 내역은 없어요.</p>
+        <p>우체국보험 고객센터 <a href={`tel:${post}`} aria-label={`${post} — 우체국보험 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{post}</a><br /><span className="f-sub">평일 오전 9시~오후 6시 · 심사와 지급에 대한 것</span></p>
+        <p>실손24 고객센터 <a href={`tel:${s24}`} aria-label={`${s24} — 실손24 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{s24}</a><br /><span className="f-sub">병원 서류 전송에 대한 것</span></p>
+        <p className="f-sub">가까운 우체국 창구에서도 도와드려요. 이 화면은 모의라 실제 접수 내역은 없어요. 위 번호로 전화해도 이 시연의 청구는 찾을 수 없어요.</p>
       </div>
     </section>
   );
@@ -126,4 +128,21 @@ export function NoBreak({ text }: { text: string | null | undefined }) {
   const parts = String(text ?? "").split(" ").filter(Boolean);
   // 띄어쓰기는 묶음 밖에 둔다 (묶음 안 끝의 빈칸은 화면에서 사라진다)
   return <>{parts.map((t, i) => <Fragment key={i}>{i > 0 ? " " : ""}<span className="f-nb">{t}</span></Fragment>)}</>;
+}
+
+/**
+ * 보내기 전 확인 요약 (6차 A03): 병원·건수·예상 금액·받는 계좌를 다음 단추 바로 위에 — 큰 글씨 좁은 화면에서도 첫 화면 안에 들게
+ * 이름표와 값을 한 줄씩 붙여 쓴다. '자세히'로 접지 않는다(건마다의 내용은 단추 아래에 펼쳐 둔다)
+ */
+export function ConfirmCard({ count, names, amountLabel, amount, account, ownerName }: {
+  count: number; names: readonly string[]; amountLabel: string; amount: string; account: string; ownerName: string;
+}) {
+  const where = names.slice(0, 2).join(", ") + (names.length > 2 ? ` 외 ${names.length - 2}곳` : "");
+  return (
+    <section className="card f-confirm" aria-label="보낼 내용 요약">
+      <p><span className="f-sub">청구할 진료</span> <strong>{where}</strong> {count}건</p>
+      <p><span className="f-sub">{amountLabel}</span> <strong className="money">{amount}</strong></p>
+      <p><span className="f-sub">받는 계좌({ownerName} 님 본인)</span> <strong><NoBreak text={account} /></strong></p>
+    </section>
+  );
 }

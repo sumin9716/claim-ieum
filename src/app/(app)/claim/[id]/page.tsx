@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ActionButton } from "@/components/Actions";
+import { ActionButton, FreshOnBack } from "@/components/Actions";
+import { ACCOUNT_SCAM } from "@/components/Safety";
 import { Speak } from "@/components/Speak";
-import { Box, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
+import { Box, ConfirmCard, FlowSteps, NeedSenior, NoBreak } from "@/components/flow/Parts";
 import { Refresher } from "@/components/flow/Refresher";
 import { SendPanel } from "@/components/flow/SendPanel";
 import { roughShort, roughTotalNote } from "@/components/cases/text";
@@ -13,7 +14,7 @@ import { koDate, won } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
 import "../../../flow.css";
 
-type Search = { made?: string; agreed?: string; removed?: string };
+type Search = { made?: string; agreed?: string; removed?: string; revised?: string };
 
 /** 짝 건을 빼려 할 때의 경고 — 본체(claims.partnerNotes 'separate')와 같은 말. 모의 규칙이라 약관 확인 필요를 단다 (R3-3) */
 const SEPARATE_WARN = "따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — 실제로는 보험사가 합쳐 볼 수 있어요, 약관 확인 필요).";
@@ -58,8 +59,9 @@ export default async function SendPage({ params, searchParams }: { params: Promi
       </>
     );
   }
-  // 이미 보낸 청구서는 진행 화면에서 본다
+  // 이미 보낸 청구서는 진행 화면에서 본다 (보낸 뒤 '뒤로·앞으로'로 돌아와도 FreshOnBack 이 새로 그려 여기로 온다 — 6차 A12)
   if (claim.state === "sent") redirect(`/claims/${claim.id}`);
+  const fresh = <FreshOnBack renderId={crypto.randomUUID()} />;
 
   const views = new Map(casesOf(subject.id).map((v) => [v.id, v]));
   const policy = policiesOf(subject.id).find((p) => p.id === claim.policyId);
@@ -82,7 +84,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
     `보험금은 ${subject.name} 님 본인 이름의 계좌로 들어와요.`,
     // 보낼 수 없는 청구서(K1)에 '보내기 단추를 눌러 주세요'라고 읽어 주지 않는다
     claim.sendBlock ? `이 청구서는 지금 보낼 수 없어요. ${claim.sendBlock}`
-      : isOwner ? "맞으면 아래 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
+      : isOwner ? "맞으면 큰 보내기 단추를 눌러 주세요." : `마지막 보내기는 ${subject.name} 님이 직접 눌러야 해요.`,
   ].join(" ");
 
   // 담긴 건이 모두 '짝 건 없이 이 건만 보내면 공제를 따로 빼서 0원'인 청구서는 보낼 수 없다 (v3 5차 K1 — 본체 sendClaim 도 같은 글로 409).
@@ -96,6 +98,8 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   // 같은 날 공제를 나누는 짝 건 (R3-3): 저절로 함께 넣었으면 알리고 뺄 수 있게, 빠져 있으면 경고
   const nameOfCase = (id: string) => claim!.cases.find((c) => c.id === id)?.hospitalName ?? views.get(id)?.hospitalName ?? "같은 날 다른";
   const canEditDraft = ctx.canDraft && !claim.sending && (isOwner || claim.draftedBy === ctx.me.id);
+  // 이 건을 빼면 같은 날 짝 건과 공제를 따로 빼게 되는가 (청구서에 짝이 함께 담겨 있다)
+  const mateIn = (id: string) => (views.get(id)?.groupMates ?? []).some((m) => claim!.caseIds.includes(m));
   const partnerBoxes = claim.partnerNotes.map((n, i) => n.kind === "added" ? (
     <Box key={`p${i}`} kind="info" icon="🔗" title={n.text}>
       <p>같은 날 같은 병으로 받은 진료와 약값은 한 청구서로 보내면 &lsquo;내가 내는 몫&rsquo;(공제)을 한 번만 빼요.</p>
@@ -130,11 +134,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
     </Box>
   );
 
-  const summary = (
-    <>
-      {checksBox}
-      {partnerBoxes}
-      <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
+  const summaryList = (
       <ul className="list">
         {claim.cases.map((c) => {
           const v = views.get(c.id);
@@ -150,10 +150,26 @@ export default async function SendPage({ params, searchParams }: { params: Promi
               <p>{c.estimate.exact ? "예상 보험금" : "예상 보험금 (어림)"} <strong className="money">{rangeText(c.estimate.low, c.estimate.high)}</strong></p>
               {why && <p className="f-sub">{why.text}</p>}
               <p className="f-sub"><span aria-hidden>{c.route === "s24" ? "🏥" : "📷"}</span> {howSent(v, c)}</p>
+              {/* (6차 A12) 보내기 전에 진료 하나를 뺀다 — 뺀 진료는 '받을 돈'으로 돌아가고 청구서의 예상액은 남은 진료로 다시 계산한다
+                  (본체 removeFromDraft · POST /api/claims/{id}/without). 같은 날 짝 건이면 공제를 따로 빼는 경고를 함께 묻는다 */}
+              {canEditDraft && claim.cases.length > 1 && (
+                <div className="f-remove">
+                  <ActionButton
+                    path={`/api/claims/${claim.id}/without`} data={{ exclude: [c.id] }} className="btn ghost small"
+                    confirmText={`${c.hospitalName} ${koDate(c.date)} 진료를 이 청구서에서 뺄까요? 뺀 진료는 ‘받을 돈’에 그대로 남아 나중에 청구할 수 있어요.${mateIn(c.id) ? ` ${SEPARATE_WARN}` : ""}`}
+                    busyText="빼고 있어요…"
+                  >
+                    이 진료 빼기<span className="sr"> — {c.hospitalName} {koDate(c.date)}</span>
+                  </ActionButton>
+                </div>
+              )}
             </li>
           );
         })}
       </ul>
+  );
+  const summaryMoney = (
+    <>
       <section className="card" aria-label="예상 보험금과 받는 계좌">
         <p className="f-strong">{claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"}</p>
         <p className="f-amount big">{sum}</p>
@@ -170,8 +186,18 @@ export default async function SendPage({ params, searchParams }: { params: Promi
           <dt>준비한 때</dt><dd>{koDateTime(claim.createdAt)}</dd>
         </dl>
         <p className="f-sub">🔒 보험금은 본인 이름의 계좌로만 들어와요. 다른 계좌로 바꿀 수 없어요.</p>
+        <p className="f-sub"><strong>⚠ {ACCOUNT_SCAM}</strong></p>
       </section>
       {claim.premium?.message && <Box kind="warn" icon="📈" title="보험료 안내">{claim.premium.message}</Box>}
+    </>
+  );
+  const summary = (
+    <>
+      {checksBox}
+      {partnerBoxes}
+      <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
+      {summaryList}
+      {summaryMoney}
     </>
   );
 
@@ -181,6 +207,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   if (claim.sending) {
     return (
       <>
+        {fresh}
         <FlowSteps now={3} />
         <h1>{isOwner ? "보내고 있어요" : `${subject.name} 님의 청구서를 보내고 있어요`}</h1>
         <Box kind="info" icon="📨" title="이 청구서를 보내고 있어요" role="status">
@@ -201,6 +228,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
     const mine = claim.draftedBy === ctx.me.id;
     return (
       <>
+        {fresh}
         <FlowSteps now={3} />
         <div className="f-head">
           <h1>{claim.sendBlock ? `${subject.name} 님의 청구서 — 지금은 보낼 수 없어요` : `${subject.name} 님의 보내기를 기다리고 있어요`}</h1>
@@ -263,6 +291,7 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   if (claim.sendBlock) {
     return (
       <>
+        {fresh}
         <FlowSteps now={3} />
         <div className="f-head">
           <h1>이 청구서는 보낼 수 없어요</h1>
@@ -285,20 +314,23 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   }
 
   // ───────────────────────── 본인 ─────────────────────────
-  // 보내기 전의 안내(intro)와 지우기(footer)는 SendPanel 이 보낸 뒤·실패했을 때 결과 화면으로 바꿔 보여 준다
+  // (6차 A03) 보내기 단추 위 첫 화면에: 병원·건수·예상 금액·받는 계좌(끝자리까지 보이게 가린 번호). '자세히'로 접지 않는다 —
+  // 건마다의 내용·계좌·보험은 단추 바로 아래에 펼쳐 둔다. 돈이 걸린 경고(담당자 확인·병원 응답 없음·지난 실패)는 단추보다 위
+  const names = [...new Set(claim.cases.map((c) => c.hospitalName))];
   const intro = (
     <>
       <FlowSteps now={3} />
-      <div className="f-head">
-        <h1>확인하고 보내 주세요</h1>
-        <Speak text={speakText} label="소리로 듣기" />
-      </div>
-      {claim.draftedByOther ? (
-        <Box kind="good" icon="👪" title={`${drafter}이 준비했어요`}>
-          <p>아래 내용이 맞는지 보시고, 맞으면 맨 아래 ‘보내기’를 눌러 주세요. 보내기는 본인만 할 수 있어요.</p>
+      {/* 읽어 주기는 보내기 단추 바로 아래에 둔다 — 확인 요약·동의·보내기 단추가 큰 글씨에서도 첫 화면 안에 들게 (6차 A03) */}
+      <h1>확인하고 보내 주세요</h1>
+      {claim.draftedByOther && <p className="lead">👪 {drafter}이 준비했어요. 맞으면 &lsquo;보내기&rsquo;를 눌러 주세요. 보내기는 본인만 할 수 있어요.</p>}
+      <ConfirmCard
+        count={claim.cases.length} names={names} amountLabel={claim.estExact ? "예상 보험금" : "예상 보험금 (어림)"} amount={sum}
+        account={claim.account} ownerName={subject.name}
+      />
+      {sp.revised === "1" && (
+        <Box kind="good" role="status" title="준비해 둔 청구서를 고쳤어요">
+          <p>새 청구서를 만들지 않고, 준비해 둔 청구서를 고른 대로 바꿨어요. 뺀 진료는 ‘받을 돈’에 그대로 있어요.</p>
         </Box>
-      ) : (
-        <p className="lead">아래 내용이 맞으면 맨 아래 <strong>‘보내기’</strong>를 눌러 주세요.</p>
       )}
       {sp.removed && (
         <Box kind="info" title="보내지 못한 진료를 뺐어요">
@@ -315,9 +347,17 @@ export default async function SendPage({ params, searchParams }: { params: Promi
           <p>{offline.map((c) => c.hospitalName).join(", ")} — 병원이 문을 연 시간에 보내야 해요. 지금 눌러도 접수되지 않을 수 있어요.</p>
         </Box>
       )}
-
-      {summary}
-
+      {checksBox}
+    </>
+  );
+  // 보내기 단추 아래: 건마다의 내용(같은 날 짝 건 안내 포함)과 받는 계좌·보험 — 접지 않고 펼쳐 둔다
+  const below = (
+    <>
+      <Speak text={speakText} label="소리로 듣기" />
+      {partnerBoxes}
+      <h2 className="f-h2">청구할 진료 {claim.cases.length}건</h2>
+      {summaryList}
+      {summaryMoney}
       <h2 className="f-h2">마지막 확인</h2>
       <p className="big">“{where}의 보험금을 청구해요. 예상 보험금은 {sum}이고, 내 계좌로 받아요.”</p>
     </>
@@ -336,16 +376,20 @@ export default async function SendPage({ params, searchParams }: { params: Promi
   );
 
   return (
-    <SendPanel
-      claimId={claim.id}
-      ownerName={subject.name}
-      account={claim.account}
-      hasS24={hasS24}
-      before={{ low: claim.estLow, high: claim.estHigh, exact: claim.estExact }}
-      agreed={sp.agreed === "1" && !claim.draftedByOther}
-      cases={claim.cases.map((c) => ({ id: c.id, hospitalName: c.hospitalName, date: c.date, route: c.route }))}
-      intro={intro}
-      footer={footer}
-    />
+    <>
+      {fresh}
+      <SendPanel
+        claimId={claim.id}
+        ownerName={subject.name}
+        account={claim.account}
+        hasS24={hasS24}
+        before={{ low: claim.estLow, high: claim.estHigh, exact: claim.estExact }}
+        agreed={sp.agreed === "1" && !claim.draftedByOther}
+        cases={claim.cases.map((c) => ({ id: c.id, hospitalName: c.hospitalName, date: c.date, route: c.route }))}
+        intro={intro}
+        below={below}
+        footer={footer}
+      />
+    </>
   );
 }

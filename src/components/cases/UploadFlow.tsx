@@ -23,7 +23,7 @@ const RECEIPTS: readonly DocType[] = ["receipt", "simple_receipt", "pharmacy_rec
  * 남는다 — 여기서 값을 확인해 확정하면 진료 건이 생기거나 있던 건에 붙고, 그 건 화면으로 옮겨 간다 (v3 5차 검토 D5-1.
  * 전에는 '아래 서류에서 확정을 눌러 주세요'라고만 하고 그 서류를 어디에서도 볼 수 없었다).
  */
-export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectName = "" }: {
+export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectName = "", demo = true }: {
   canDraft: boolean;
   lockedWhy: string | null;
   /** [시연 도우미] 찾기에 나오지 않은 가상 진료 (현금 + 연결 안 된 병원) */
@@ -31,6 +31,8 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectN
   /** 아직 어느 진료에도 붙지 못한 '확인 필요' 서류 (본체 looseDocs — 서버 화면이 넘겨준다) */
   loose?: DocDetail[];
   subjectName?: string;
+  /** 시연 도우미 상자를 보일지 (DEMO_CONSOLES=off 면 서버 화면이 false 로 넘긴다 — 그 API 도 404) */
+  demo?: boolean;
 }) {
   const router = useRouter();
   const [moving, setMoving] = useState(false);
@@ -43,8 +45,8 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectN
       router.push(`/gaps/${r.case.id}?up=${r.createdCase ? "new" : "added"}#docs`);
     } else router.refresh();
   }, [router]);
-  const { busy, ticket, result, err, run, clear } = useDocJob(onDone);
-  const off = !canDraft || !!busy || moving;
+  const { busy, ticket, result, err, cooldown, run, clear } = useDocJob(onDone);
+  const off = !canDraft || !!busy || moving || cooldown > 0;
   const start: typeof run = (label, job) => { setChanged(null); return run(label, job); };
   // 확인을 기다리는 서류를 확정했거나 지웠다: 건에 붙었으면 올렸을 때와 같이 그 건으로 옮겨 가고, 아니면 이 화면에 결과를 알린다
   const onChanged = (r: UploadResult | null) => {
@@ -57,7 +59,7 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectN
 
   return (
     <>
-      <Uploader caseId={null} disabled={off} disabledWhy={canDraft ? null : lockedWhy} run={start} />
+      <Uploader caseId={null} disabled={off} disabledWhy={canDraft ? null : lockedWhy} run={start} cooldown={cooldown} />
       {busy && <Reading label={busy} ticket={ticket} />}
       {err && <p className="error" role="alert">{err}</p>}
       {moving && shown?.case && (
@@ -86,7 +88,7 @@ export function UploadFlow({ canDraft, lockedWhy, unlisted, loose = [], subjectN
         </div>
       )}
 
-      {canDraft && (
+      {canDraft && demo && (
         <DemoFrame intro="서랍 속에 넣어 둔 종이 영수증을 찍어 올리는 것처럼, 찾기에 나오지 않은 가상 진료의 서류를 만들어 올려요. 올라간 뒤의 판독·확인은 실제 기능 그대로예요.">
           <h3>현금으로 냈고 연결 안 된 병원의 진료</h3>
           {unlisted.length === 0 && <p className="muted">지금은 찾기에 나오지 않은 가상 진료가 없어요. (이미 올렸거나, 이 인물에게는 그런 진료가 없어요.)</p>}

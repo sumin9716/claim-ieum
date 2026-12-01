@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { FindResult } from "@/lib/claims";
 import { api } from "@/components/client";
-import { ESTIMATE_CAVEAT, ieyo, rangeWon } from "./text";
+import { ESTIMATE_CAVEAT, findAgainText, ieyo, rangeWon } from "./text";
 
 /** 처음 찾기 전에 받는 동의 세 가지 — 무엇을, 왜 보는지 (모두 가상 설정) */
 const CONSENTS = [
@@ -119,16 +119,15 @@ export function Finder({ mode, name, third, blocked }: {
           <p>모두 받으면 <strong className="money">{rangeWon(result.summary.low, result.summary.high)}</strong>{ieyo(rangeWon(result.summary.low, result.summary.high))}.</p>
           {/* 찾은 직후의 금액은 낸 돈으로 어림한 것 — 한 값으로 보여도 확정이 아니다 (v3 검토 fidelity-5) */}
           <p className="muted">{result.summary.exact ? "실제 보험금은 심사에 따라 달라질 수 있어요." : ESTIMATE_CAVEAT}</p>
-          {mode === "again" && (
-            <p className="muted">
-              {result.found > 0 ? `이번에 새로 찾은 건은 ${result.found}건이에요.` : "지난번과 달라진 것은 없어요."}
-              {result.upgraded > 0 && ` ${result.upgraded}건은 이제 병원이 서류를 바로 보내 줄 수 있어요.`}
-            </p>
-          )}
+          {mode === "again" && <p className="muted">{findAgainText(result)}</p>}
           {urgentOpen > 0 && <p className="warn-line">⏰ {urgentOpen}건은 청구할 수 있는 기한이 석 달도 남지 않았어요.</p>}
         </>
       ) : (
-        <p className="big"><strong>✓ 놓친 보험금이 없어요.</strong></p>
+        <>
+          <p className="big"><strong>✓ 놓친 보험금이 없어요.</strong></p>
+          {/* 새 진료를 찾았지만 받을 보험금이 없으면 그렇게 말한다 — '달라진 것이 없어요'로 뭉개지 않는다 (6차 A03 DEMO-2) */}
+          {mode === "again" && result.created > 0 && <p className="muted">{findAgainText(result)}</p>}
+        </>
       )}
       {result.unreachable.length > 0 && (
         <div className="notice">

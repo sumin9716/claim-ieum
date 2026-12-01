@@ -288,3 +288,13 @@ body:has(.console) { background: #eceff3; }
 .journey .j-title { font-weight: 700; }
 .journey .j-desc { display: block; color: var(--muted, #5d5a54); font-size: 0.95rem; }
 .journey a { font-weight: 600; }
+
+/* (6차 A10) 담당자 점검표: 확인할 줄은 왼쪽 굵은 띠와 글자로 함께 알린다 (색만으로 알리지 않는다) */
+.console .c-checks { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.console .c-checks li { border: 1px solid #ddd8cc; border-left: 6px solid #b9d9c3; border-radius: 8px; padding: 8px 10px; background: #fff; }
+.console .c-checks li.bad { border-left-color: #b3400e; background: #fff6ef; }
+
+/* (6차 A19) 새 수납 등록의 단추 묶음(시연 추천 묶음 · 예시 항목 채우기) · 보험사 접수의 다음 단계로(시연) */
+.c-btns { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.c-demo-next { margin: 8px 0 14px; }
+.c-demo-next .muted { margin: 4px 0 0; }

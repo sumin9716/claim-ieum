@@ -316,8 +316,8 @@ describe("R4-6 고친 금액 때문에 담당자 확인으로 가는 건 (roughR
     const d = draftClaim(kim, [c.id]);
     expect(d.estExact).toBe(false);
     const { text } = await sendPage(d.id);
-    // 범위는 찾을 때의 낸 돈(카드 10,300원)으로 어림한 것 — 건 카드와 합계 모두 '(어림)'
-    expect(count(text, new RegExp(`예상 보험금 \\(어림\\) ${rangeWon(d.estLow, d.estHigh)}`))).toBe(2);
+    // 범위는 찾을 때의 낸 돈(카드 10,300원)으로 어림한 것 — 건 카드와 합계, 보내기 단추 위의 확인 요약(6차 A03 ConfirmCard) 모두 '(어림)'
+    expect(count(text, new RegExp(`예상 보험금 \\(어림\\) ${rangeWon(d.estLow, d.estHigh)}`))).toBe(3);
     expect(count(text, /고친 영수증 금액은 보험사 담당자가 병원 기록으로 확인해 정해요\(모의\)/)).toBe(1);
     expect(text).not.toContain("병원 서류는 보내는 순간에 가요");
     expect(text).not.toContain("정확해져요");
@@ -347,8 +347,8 @@ describe("R4-9 어림 안내는 한 화면에 한 번, 건 카드에는 '(어림
     const { text } = await sendPage(d.id);
     expect(count(text, HINT)).toBe(1);
     expect(count(text, /적게는 0원/)).toBe(1);
-    // 건 카드 4장 + 합계의 이름표
-    expect(count(text, /예상 보험금 \(어림\) 많게는/)).toBe(5);
+    // 건 카드 4장 + 합계의 이름표 + 보내기 단추 위의 확인 요약 (6차 A03 — 병원·건수·예상 금액·계좌를 단추 위에)
+    expect(count(text, /예상 보험금 \(어림\) 많게는/)).toBe(6);
     const basis = (four[0].estimate as { basis?: { text: string } }).basis!.text;
     expect(count(text, new RegExp(basis.replace(/[.()]/g, "\\$&")))).toBe(1);
     // 3차 R3-8 의 덧말은 그대로 (합계에서)

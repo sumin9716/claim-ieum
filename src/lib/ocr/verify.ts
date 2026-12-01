@@ -12,6 +12,7 @@
  * 읽지 못한 항목이 하나뿐이면 식으로 채우되(origin "derived"), 그 값을 따로 확인해 줄 식이 없으면 확신도를 60 아래로 둔다.
  */
 import type { FieldOrigin, OcrCheck } from "../types";
+import { josa } from "../format";
 
 export type MoneyKey = "coveredSelf" | "coveredInsurer" | "fullSelf" | "noncovered" | "totalAmount" | "patientTotal";
 
@@ -123,8 +124,8 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
           // 다시 읽은 값이면 글자를 읽은 것(ocr), 다른 자리의 값을 가져온 것이면 계산한 것(derived). 어느 쪽이든 확신도는 중간으로 둔다
           const reread = isReread(k, v);
           notes.push(reread
-            ? `${MONEY_LABEL[k]}을(를) 다시 읽은 값 ${won(v)}으로 맞췄어요`
-            : `${MONEY_LABEL[k]}은(는) 서류의 다른 자리에 찍힌 값 ${won(v)}으로 맞췄어요`);
+            ? `${josa(MONEY_LABEL[k], "을/를")} 다시 읽은 값 ${won(v)}으로 맞췄어요`
+            : `${josa(MONEY_LABEL[k], "은/는")} 서류의 다른 자리에 찍힌 값 ${won(v)}으로 맞췄어요`);
           out[k] = { value: v, confidence: 75, origin: reread ? "ocr" : "derived", raw: input[k].raw };
         });
         eq = equations(vals(), o.hasPatientTotal);
@@ -163,7 +164,7 @@ export function verifyMoney(input: Record<MoneyKey, MoneyIn>, o: VerifyOpts): { 
     }
     if (value !== null && value >= 0) {
       out[k] = { value, confidence: conf, origin: "derived", raw: input[k].raw };
-      notes.push(`${MONEY_LABEL[k]}은(는) 읽지 못해 다른 금액에서 계산했어요 (${won(value)})`);
+      notes.push(`${josa(MONEY_LABEL[k], "은/는")} 읽지 못해 다른 금액에서 계산했어요 (${won(value)})`);
       eq = equations(vals(), o.hasPatientTotal);
     } else unconfirmed = [];
   }

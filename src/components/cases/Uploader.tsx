@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UploadResult } from "@/lib/claims";
-import { apiForm } from "@/components/client";
-import { fixJosa, ieyo, nextStepFor } from "./text";
+import { ApiError, api, uploadDoc } from "@/components/client";
+import { DOC_LABEL } from "@/lib/types";
+import { canSendNow, docTerm, fixJosa, ieyo, nextStepFor } from "./text";
 
 /** 화면에서 먼저 걸러 주는 한도 — 서버(/api/docs)도 같은 값으로 다시 확인한다 */
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -20,13 +21,22 @@ function newTicket(): string {
   return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** 서류 한 장을 올리고 읽는 일의 진행 상태. 한 번에 한 장만 한다 */
+/**
+ * 서류 한 장을 올리고 읽는 일의 진행 상태. 한 번에 한 장만 한다.
+ * cooldown: 요청이 너무 잦거나(429) 붐벼서(503) '잠시 뒤에'라고 거절됐을 때 남은 초 — 그동안 올리기 단추를 막는다 (6차 A05·A13 계약)
+ */
 export function useDocJob(onDone?: (r: UploadResult) => void) {
   const [busy, setBusy] = useState<string | null>(null);
   const [ticket, setTicket] = useState<string | null>(null);
   const [result, setResult] = useState<UploadResult | null>(null);
   const [err, setErr] = useState("");
+  const [cooldown, setCooldown] = useState(0);
   const running = useRef(false);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
   const run = useCallback(async (label: string, job: DocJob) => {
     if (running.current) return;
     running.current = true;
@@ -38,18 +48,40 @@ export function useDocJob(onDone?: (r: UploadResult) => void) {
       onDone?.(r);
     } catch (e) {
       setErr((e as Error).message);
+      if (e instanceof ApiError && e.retryAfter && (e.status === 429 || e.status === 503)) setCooldown(Math.min(e.retryAfter, 120));
     } finally {
       running.current = false;
       setBusy(null);
       setTicket(null);
     }
   }, [onDone]);
-  return { busy, ticket, result, err, run, clear: () => { setResult(null); setErr(""); } };
+  return { busy, ticket, result, err, cooldown, run, clear: () => { setResult(null); setErr(""); } };
+}
+
+/** '잠시 뒤에' 거절의 안내 한 줄 — 서버가 준 글 아래에 남은 시간을 함께 보인다 */
+export function CooldownNote({ seconds }: { seconds: number }) {
+  if (seconds <= 0) return null;
+  return <p className="muted" role="status">{seconds}초 뒤에 다시 올릴 수 있어요. 그동안 올리기 단추를 잠시 막아 두었어요.</p>;
 }
 
 const READ_STEPS = ["사진을 올리고 있어요", "서류의 글자를 읽고 있어요", "금액이 맞는지 계산해 보고 있어요", "거의 다 됐어요"];
 
-type Progress = { phase: "waiting" | "reading" | "done"; ahead: number; label: string } | null;
+type Progress = { phase: "waiting" | "reading" | "done"; ahead: number; label: string; advice?: string[] } | null;
+
+/**
+ * (6차 A09·A11) 판독 전 사진 안내 — 서버가 사진의 밝기·선명도·크기만 재서 낸 원인별 한 문장(@/lib/ocr precheckPhoto, 모의 규칙 문턱).
+ * 읽기를 막지 않는다: 다 읽은 뒤의 결과를 보고 다시 찍을지 정하면 된다
+ */
+export function PhotoAdvice({ advice }: { advice: readonly string[] }) {
+  if (!advice.length) return null;
+  return (
+    <div className="photo-advice" role="note">
+      <p><strong><span aria-hidden>📸 </span>읽기 전에 사진을 먼저 봤어요</strong></p>
+      <ul>{advice.map((a) => <li key={a}>{a}</li>)}</ul>
+      <p className="muted">그래도 지금 사진으로 끝까지 읽어 볼게요. 결과를 보고 다시 찍을지 정하시면 돼요.</p>
+    </div>
+  );
+}
 
 /**
  * 판독 진행 표시. 한 장에 2~4초쯤 걸리므로 화면이 멈춘 것처럼 보이지 않게 지금 하는 일과 흐른 시간을 알린다.
@@ -101,6 +133,7 @@ export function Reading({ label, ticket }: { label: string; ticket?: string | nu
       ) : (
         <p>{READ_STEPS[step]}… <span className="muted">({sec}초째 · 보통 2~4초 걸려요)</span></p>
       )}
+      <PhotoAdvice advice={progress?.advice ?? []} />
     </div>
   );
 }
@@ -116,9 +149,67 @@ const HELD = { icon: "🧑‍💼", label: "보험사 담당자가 확인 (모�
 /** 본체 message 앞의 '등록된 이름은 …이에요. 서류에 적힌 번호(…)로 찾은 기관이라 이 이름으로 정리했어요.' (R3-6) */
 const REGISTERED_LEAD = /^등록된 이름은 [^.]*\. 서류에 적힌 번호[^.]*정리했어요\.\s*/;
 
+/** 판독 결과 상자 안의 다음 단추 (6차 A03 S5): 이 서류가 끝난 뒤 이 건에서 할 일 하나 */
+function NextInResult({ result, onChanged }: { result: UploadResult; onChanged?: (r: UploadResult | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const cv = result.case;
+  const doc = result.doc;
+  if (!cv || doc.status === "rejected") return null;
+  if (doc.status === "review" && !doc.held) {
+    return <a className="btn primary" href="#review">읽은 값 확인하러 가기</a>;
+  }
+  // 이 진료의 요건에도, 창구에서 달라고 할 서류에도 없는 서류 — 필요 없다고 말하고 지울 수 있게 한다
+  const label = DOC_LABEL[doc.docType as keyof typeof DOC_LABEL] ?? doc.label;
+  const needed = cv.required.some((r) => r.anyOf.includes(doc.docType as never))
+    || cv.counterDocs.some((d) => d.label.includes(label))
+    || cv.missing.some((m) => m.anyOf.includes(doc.docType as never));
+  if (!needed && doc.docType !== "unknown") {
+    return (
+      <>
+        <p><strong>{fixJosa(`이 진료에는 ${label}이(가) 필요 없어요.`)}</strong> 잘못 올렸다면 지워도 돼요.</p>
+        <button
+          type="button" className="btn secondary" disabled={busy}
+          onClick={async () => {
+            setBusy(true); setErr("");
+            try { await api(`/api/docs/${doc.id}`, "DELETE"); onChanged?.(null); } catch (e) { setErr((e as Error).message); setBusy(false); }
+          }}
+        >
+          {busy ? "지우고 있어요…" : "이 서류는 필요 없어요 — 지우기"}
+        </button>
+        {err && <p className="error" role="alert">{err}</p>}
+      </>
+    );
+  }
+  if (canSendNow(cv)) {
+    return <Link className="btn primary" href={`/claim?cases=${cv.id}`}>청구서 준비하기</Link>;
+  }
+  if (cv.waitMate) return <p className="notice" role="note"><span aria-hidden>🔗 </span>{cv.waitMate}</p>;
+  if (cv.nextAction === "review") return <a className="btn primary" href="#review">읽은 값 확인하러 가기</a>;
+  const need = cv.missing[0];
+  if (need) {
+    return (
+      <button
+        type="button" className="btn primary"
+        onClick={() => {
+          // 이 건 화면의 '서류 올리기'(사진 찍기 단추)로 옮긴다
+          const el = document.getElementById("upload");
+          el?.scrollIntoView({ block: "start" });
+          el?.focus({ preventScroll: true });
+        }}
+      >
+        다음 서류: {need.label} 올리기
+      </button>
+    );
+  }
+  return null;
+}
+
 /** 올린 결과를 알리는 상자: 판정, 사유, 다음에 할 일 */
-export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClose }: {
+export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClose, next: withNext = false, onChanged, subjectName }: {
   result: UploadResult;
+  /** 서류의 주인(지금 보고 있는 분) 이름 — 한 번 누르기 질문('○○ 님 서류가 맞나요?')을 가리킬 때 */
+  subjectName?: string;
   /** 올린 사진을 작게 함께 보여 줄지 (어느 사진의 결과인지 알 수 있게) */
   thumb?: boolean;
   /** 서류가 붙은 건으로 가는 링크를 보여 줄지 (/upload 화면에서) */
@@ -130,6 +221,10 @@ export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClos
    */
   reviewAt?: "above" | "below" | "loose-below";
   onClose?: () => void;
+  /** 결과 상자 안에 다음 단추를 둘지 (건 화면 — 6차 A03) */
+  next?: boolean;
+  /** 다음 단추로 서류를 지웠을 때 */
+  onChanged?: (r: UploadResult | null) => void;
 }) {
   const st = result.doc.held ? HELD : STATUS[result.doc.status];
   const issue = result.doc.issues[0] ?? "";
@@ -157,7 +252,7 @@ export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClos
           <br /><span className="muted">서류에 적힌 번호(사업자등록번호·요양기관기호)로 찾은 기관이라, 진료 건과 서류의 병원 이름을 이 이름으로 정리했어요. 서류에서 읽은 이름이 한두 글자 달랐을 수 있어요.</span>
         </p>
       )}
-      {message && <p>{fixJosa(message)}</p>}
+      {message && <p>{fixJosa(docTerm(message))}</p>}
       {next && <p><strong>이렇게 하세요:</strong> {next}</p>}
       {needsReview && (reviewAt === "loose-below" ? (
         <p><strong>이렇게 하세요:</strong> 바로 아래 &lsquo;확인을 기다리는 서류&rsquo;에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>
@@ -167,9 +262,16 @@ export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClos
           <strong>이렇게 하세요:</strong> 아직 어느 진료에도 붙지 못한 서류예요. &lsquo;목록에 없는 진료 올리기&rsquo; 화면의 &lsquo;확인을 기다리는 서류&rsquo;에서 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.{" "}
           <Link className="btn secondary small" href="/upload#loose">확인하러 가기</Link>
         </p>
+      ) : result.doc.registeredName || result.doc.nameOnly ? (
+        // (6차 A09) 확인할 값이 한 칸뿐이면 서류 카드가 한 번 누르기로 묻는다 — 그 질문을 가리킨다
+        <p>
+          <strong>이렇게 하세요:</strong> {reviewAt === "above" ? "위의 ‘읽은 값을 확인할 서류’에서" : "아래 서류에서"}{" "}
+          {result.doc.nameOnly ? `‘${subjectName ? `${subjectName} 님` : "본인"} 서류가 맞나요?’에 답해 주세요.` : `‘혹시 ${result.doc.registeredName}인가요?’에 답해 주세요.`}
+        </p>
       ) : (
         <p><strong>이렇게 하세요:</strong> {reviewAt === "above" ? "위의 ‘읽은 값을 확인할 서류’에서" : "아래 서류에서"} 표시된 값을 확인하고 &lsquo;확정&rsquo;을 눌러 주세요.</p>
       ))}
+      {withNext && <div className="result-next"><NextInResult result={result} onChanged={onChanged} /></div>}
       {caseLink && result.case && (
         <Link className="btn primary" href={`/gaps/${result.case.id}`}>
           {result.createdCase ? "새로 찾은 진료 보러 가기" : "이 진료 보러 가기"}
@@ -184,12 +286,15 @@ export function ResultNote({ result, caseLink, thumb, reviewAt = "below", onClos
  * 서류 사진 올리기: 사진 찍기(휴대전화 카메라)와 파일 고르기.
  * 올리는 일 자체는 부모가 준 run 에 맡긴다(시연 도우미와 진행 표시를 함께 쓰려고).
  */
-export function Uploader({ caseId, disabled, disabledWhy, run }: {
+export function Uploader({ caseId, disabled, disabledWhy, run, cooldown = 0 }: {
   caseId: string | null;
   disabled: boolean;
   disabledWhy: string | null;
   run: (label: string, job: DocJob) => void;
+  /** '잠시 뒤에' 거절 뒤 남은 초 (useDocJob.cooldown) — 그동안 단추를 막는다 */
+  cooldown?: number;
 }) {
+  const off = disabled || cooldown > 0;
   const [err, setErr] = useState("");
 
   function pick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -205,26 +310,28 @@ export function Uploader({ caseId, disabled, disabledWhy, run }: {
       form.append("source", "photo");
       if (caseId) form.append("caseId", caseId);
       form.append("ticket", ticket);
-      return apiForm<UploadResult>("/api/docs", form);
+      // 판독을 기다리지 않는 올리기(202) → 진행표에서 결과를 받는다 (6차 A05)
+      return uploadDoc<UploadResult>(form);
     });
   }
 
   return (
     <div className="uploader">
       <div className="upload-btns">
-        <label className={`btn primary file-btn${disabled ? " off" : ""}`}>
+        <label className={`btn primary file-btn${off ? " off" : ""}`}>
           <span aria-hidden>📷</span> 사진 찍기
-          <input type="file" accept="image/*" capture="environment" disabled={disabled} onChange={pick} aria-describedby="upload-tip" />
+          <input type="file" accept="image/*" capture="environment" disabled={off} onChange={pick} aria-describedby="upload-tip" />
         </label>
-        <label className={`btn secondary file-btn${disabled ? " off" : ""}`}>
+        <label className={`btn secondary file-btn${off ? " off" : ""}`}>
           <span aria-hidden>🖼️</span> 찍어 둔 사진 고르기
-          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={disabled} onChange={pick} aria-describedby="upload-tip" />
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={off} onChange={pick} aria-describedby="upload-tip" />
         </label>
       </div>
       {disabled && disabledWhy
         ? <p id="upload-tip" className="notice" role="note">{disabledWhy}</p>
         : <p id="upload-tip" className="muted">서류 한 장이 화면에 다 들어오게, 밝은 곳에서 반듯하게 찍어 주세요. 한 번에 한 장씩 올려요.</p>}
       {err && <p className="error" role="alert">{err}</p>}
+      <CooldownNote seconds={cooldown} />
     </div>
   );
 }

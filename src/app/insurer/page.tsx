@@ -79,6 +79,8 @@ export default function InsurerInbox() {
                     {r.staffCheck === "needed" ? <div className="nowrap"><span className="tag warn">담당자 확인 필요(모의)</span></div>
                       : r.waitingForReview && r.status === "reviewing" && <div className="muted nowrap">서류 읽는 중 — 지급 대기</div>}
                     {r.staffCheck === "done" && <div className="muted nowrap">담당자가 원본으로 확인(모의)</div>}
+                    {/* (6차 A10) 청구이음이 넘긴 이상 신호 — 자동 거절은 없고 담당자가 접수 상세의 점검표로 확인한다 */}
+                    {r.review?.holds?.some((h) => h.reason === "anomaly") && <div className="nowrap"><span className="tag warn">⚠ 이상 신호 — 점검표 확인</span></div>}
                   </td>
                   <td data-label="피보험자">{maskName(r.insuredName)}</td>
                   <td data-label="상품">{r.product}</td>

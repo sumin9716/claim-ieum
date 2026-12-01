@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@/components/client";
 import { koDate, won } from "@/lib/format";
 import type { ClaimView, SendResult } from "@/lib/claims";
-import { Box, FlowSteps, NoBreak, ReadMeter } from "./Parts";
+import { Box, FlowSteps, NoBreak, ReadMeter, StatusProgress } from "./Parts";
 import { koDateTime, rangeText, sentHold, sentHoldNote } from "./text";
 
 interface Props {
@@ -21,6 +21,8 @@ interface Props {
   cases: { id: string; hospitalName: string; date: string; route: "s24" | "paper" }[];
   /** 보내기 전에 보여 주는 내용(제목·요약·마지막 확인). 보낸 뒤와 실패했을 때는 결과 화면으로 바꾼다 */
   intro?: ReactNode;
+  /** 보내기 단추 바로 아래에 펼쳐 두는 자세한 확인 내용 (6차 A03 — 단추 위에는 요약만) */
+  below?: ReactNode;
   /** 보내기 전에만 보이는 아래쪽 내용(청구서 지우기) */
   footer?: ReactNode;
 }
@@ -34,7 +36,7 @@ const reading = (c: ClaimView) => c.review.state === "queued" || c.review.state 
  * 본인만 쓰는 '보내기' 화면: 내용 확인(intro) → 동의 → 큰 단추 → 보내는 동안의 단계 → 결과(성공·실패).
  * 결과가 나오면 '확인하고 보내 주세요' 같은 보내기 전 안내를 치우고 결과만 보여 준다 — 끝났는지 헷갈리지 않게.
  */
-export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed, cases, intro, footer }: Props) {
+export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed, cases, intro, below, footer }: Props) {
   const router = useRouter();
   const [okSend, setOkSend] = useState(agreed);
   const [okInfo, setOkInfo] = useState(agreed);
@@ -58,18 +60,20 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     return () => clearInterval(t);
   }, [phase, stages.length]);
 
-  // 보낸 뒤: 병원에서 온 서류를 읽는 진행을 몇 초마다 다시 본다
+  // 보낸 뒤: 병원에서 온 서류를 읽는 진행과 심사 단계(접수 → 심사 중 → 지급 완료, 또는 담당자 확인)를 몇 초마다 다시 본다.
+  // 지급이 끝날 때까지 상태 줄이 바뀐다 — 보낸 화면에 머물러도 '지급 완료'까지 볼 수 있게 (6차 A12 · DEMO-1). 보이지 않는 탭에서는 쉰다
   useEffect(() => {
     if (phase !== "done") return;
-    if (live && !reading(live)) return;
+    if (live && live.status === "paid" && !reading(live)) return;
     const t = setInterval(async () => {
+      if (document.hidden) return;
       try {
         const r = await api<{ claim: ClaimView }>(`/api/claims/${claimId}`);
         setLive(r.claim);
       } catch {
         // 잠깐 끊겨도 다음 차례에 다시 본다
       }
-    }, 2500);
+    }, !live || reading(live) ? 2500 : 4000);
     return () => clearInterval(t);
   }, [phase, live, claimId]);
 
@@ -156,6 +160,14 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
           <p>{hold === "confirm" ? "받은 서류에 확인할 곳이 있어요. 청구 내역에서 서류를 확인하면 심사가 이어져요."
             : hold === "staff" ? "이제 기다리시면 돼요. 보험사 담당자가 확인한 뒤 지급해요(모의)." : "이제 기다리시면 돼요. 더 하실 일은 없어요."}</p>
         </Box>
+        {/* (6차 A12) 지금 상태 — 접수 → 심사 중 → 지급 완료(또는 담당자 확인). 바뀌면 화면 읽기에도 알린다 */}
+        <section className="card" aria-label="지금 상태">
+          <StatusProgress status={c.status ?? "received"} />
+          <p className="f-strong" role="status">지금 상태: {c.statusLabel}</p>
+          {c.status === "paid" && (c.nothingPaid
+            ? <p>{c.nothingPaid.title}. {c.nothingPaid.why}</p>
+            : <p><span aria-hidden>💰 </span>보험금 <strong className="f-amount">{won(c.paidAmount ?? 0)}</strong>이 {ownerName} 님 본인 이름의 계좌로 들어왔어요(모의).</p>)}
+        </section>
         <section className="card" aria-label="접수 내용">
           <dl className="f-kv">
             <dt>접수번호</dt><dd><NoBreak text={done.receiptNo} /></dd>
@@ -197,17 +209,18 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
           </section>
         )}
 
-        {hold ? (
+        {/* 지급을 마쳤으면 지급 기한 안내는 접는다 — 위의 '지금 상태'가 지급액을 말한다 (6차 A12) */}
+        {c.status !== "paid" && <>{hold ? (
           <Box kind="info" icon="🧑‍💼" title="확인이 끝난 뒤 지급돼요 (모의)">
-            <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
+            <p>우체국보험은 접수하고 주말 빼고 3일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
             <p className="f-sub">{sentHoldNote(hold)}</p>
           </Box>
         ) : (
-          <Box kind="info" icon="📅" title={c.payDue ? `실제라면 ${koDate(c.payDue)}까지 지급돼요` : "접수 후 3영업일 안에 지급돼요"}>
-            <p>우체국보험은 접수하고 3영업일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
-            <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요{total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}.</p>
+          <Box kind="info" icon="📅" title={c.payDue ? `실제라면 ${koDate(c.payDue)}까지 지급돼요` : "접수하고 주말 빼고 3일 안에 지급돼요"}>
+            <p>우체국보험은 접수하고 주말 빼고 3일 안에 지급해요(조사가 필요하면 더 걸려요).</p>
+            <p className="f-sub">이 모의 화면에서는 20초쯤 뒤 ‘심사 중’, 1분쯤 뒤 ‘지급 완료’로 바뀌어요{total > 0 ? " — 병원이 보낸 서류는 다 읽은 뒤에 지급돼요" : ""}. 이 화면에 있어도 바뀌는 대로 보여 드려요.</p>
           </Box>
-        )}
+        )}</>}
         <div className="f-actions">
           <Link className="btn primary" href={`/claims/${claimId}`}>청구 내역에서 진행 보기</Link>
           <Link className="btn ghost" href="/home">처음 화면으로</Link>
@@ -282,17 +295,18 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
     <div>
       {intro}
       {!sending && (
+        // 앞 화면(내용 확인)에서 동의하고 넘어왔으면 표시된 채로 짧게 보인다 — 보내기 단추가 첫 화면 안에 들게 (6차 A03)
         <fieldset className="card f-consent">
-          <legend className="f-strong">보내기 전에 동의해 주세요</legend>
+          <legend className="f-strong">{agreed ? "✓ 앞 화면에서 동의했어요" : "보내기 전에 동의해 주세요"}</legend>
           {hasS24 && (
             <label className="check">
               <input type="checkbox" checked={okSend} onChange={(e) => { setOkSend(e.target.checked); setErr(""); }} />
-              <span>병원이 내 진료 서류를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요.</span>
+              <span>{agreed ? "실손24로 서류 보내기 동의" : "병원이 내 진료 서류를 실손24를 거쳐 우체국보험으로 보내는 데 동의해요."}</span>
             </label>
           )}
           <label className="check">
             <input type="checkbox" checked={okInfo} onChange={(e) => { setOkInfo(e.target.checked); setErr(""); }} />
-            <span>보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요.</span>
+            <span>{agreed ? "우체국보험에 서류 내기 동의" : "보험금 심사를 위해 내 진료 정보와 서류를 우체국보험에 내는 데 동의해요."}</span>
           </label>
         </fieldset>
       )}
@@ -316,6 +330,7 @@ export function SendPanel({ claimId, ownerName, account, hasS24, before, agreed,
       </button>
       {err && <p className="error" role="alert">{err}</p>}
       {!sending && <p className="f-sub center">누르면 {ownerName} 님 이름으로 우체국보험에 접수돼요.</p>}
+      {below}
       {!sending && footer}
     </div>
   );
