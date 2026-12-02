@@ -3,14 +3,18 @@ import { redirect } from "next/navigation";
 import { ActionButton, FreshOnBack } from "@/components/Actions";
 import { Speak } from "@/components/Speak";
 import { CONSENT_LABEL, consentOf } from "@/lib/claims";
+import { kstDate } from "@/lib/db";
 import { koDate } from "@/lib/format";
 import { requireCtx } from "@/lib/session";
 
-/** 화면에 보이는 날: 감사 기록의 시각(ISO)에서 날짜만 */
-const dayOf = (iso: string | null) => (iso ? koDate(iso.slice(0, 10)) : "—");
+/**
+ * 화면에 보이는 날: 감사 기록의 시각(UTC ISO)을 한국 날짜로. ISO 의 앞 10자는 UTC 날짜라 한국 시각 0~9시에는 하루 앞 날짜가 된다
+ * (0시 30분에 동의하면 전날로 보였다)
+ */
+const dayOf = (iso: string | null) => (iso ? koDate(kstDate(new Date(iso))) : "—");
 
 /**
- * (6차 A18) 내 정보 — 조회 동의: 동의한 날·범위·마지막으로 찾은 날, 쓰는 곳(가입 권유·광고에 쓰지 않음), 동의 거두기.
+ * 내 정보 — 조회 동의: 동의한 날·범위·마지막으로 찾은 날, 쓰는 곳(가입 권유·광고에 쓰지 않음), 동의 거두기.
  * 거두기는 본인만. 무엇이 지워지고 무엇이 남는지를 누르기 전에 먼저 보여 준다(모의 규칙 — src/lib/claims/consent.ts).
  */
 export default async function MyInfo() {
@@ -53,7 +57,7 @@ export default async function MyInfo() {
           <>
             <p><strong>{dayOf(c.revokedAt)}에 조회 동의를 거뒀어요.</strong> 찾아 둔 진료와 준비 중이던 청구서·서류 사진은 지웠어요.</p>
             {c.keptClaims > 0 && <p>이미 보낸 청구 {c.keptClaims}건은 보험사 기록이라 그대로 두었고, 지급까지 진행돼요. <Link href="/claims">청구 내역 보기</Link></p>}
-            {/* (6차 검증 ADV-09) '이미 다른 곳에서 청구했어요' 표시는 원본 진료 열쇠와 표시만 남겼다 — 다시 찾아도 받을 돈으로 잡히지 않는다 */}
+            {/* '이미 다른 곳에서 청구했어요' 표시는 원본 진료 열쇠와 표시만 남겼다 — 다시 찾아도 받을 돈으로 잡히지 않는다 */}
             {c.elsewhereMarked > 0 && (
               <p>{`다른 곳에서 청구했다고 알려 주신 ${c.elsewhereMarked}건은 그 표시만 남겨 두었어요(모의 규칙). 다시 찾아도 그 진료는 받을 돈으로 잡히지 않고, 진료 화면에서 되돌릴 수 있어요.`}</p>
             )}
@@ -78,7 +82,7 @@ export default async function MyInfo() {
             <li>
               <strong>이미 보낸 청구{c.keptClaims ? ` ${c.keptClaims}건은` : "는"}</strong> 보험사 기록이라 그대로 두고, <strong>지급까지 진행돼요.</strong>
             </li>
-            {/* (6차 검증 ADV-09) 사용자가 밝힌 청구 사실은 표시만 남긴다 — 다시 찾을 때 같은 진료가 두 번 청구되지 않게 */}
+            {/* 사용자가 밝힌 청구 사실은 표시만 남긴다 — 다시 찾을 때 같은 진료가 두 번 청구되지 않게 */}
             {c.elsewhereMarked > 0 && (
               <li>{`다른 곳에서 청구했다고 알려 주신 ${c.elsewhereMarked}건은 같은 진료가 다시 받을 돈으로 잡히지 않도록 그 표시만 남겨요(모의 규칙).`}</li>
             )}

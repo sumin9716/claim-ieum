@@ -1,5 +1,5 @@
 /**
- * 조회 동의 — 언제 무엇에 동의했고 언제 마지막으로 찾았는지, 그리고 동의 거두기 (6차 A18 should).
+ * 조회 동의 — 언제 무엇에 동의했고 언제 마지막으로 찾았는지, 그리고 동의 거두기.
  *
  * 동의는 따로 표를 두지 않고 감사 기록(core audit)에서 읽는다: 처음 찾을 때 POST /api/gaps 가 'consent.give'(범위)를 남기고,
  * 거두면 'consent.revoke' 를 남긴다. 그 전의 기록(시연 시작 때 찾기만 한 경우)은 마지막으로 거둔 뒤 처음 찾은 때를 동의한 때로 본다.
@@ -8,7 +8,7 @@
  *   - 이미 보낸 청구(심사 중·지급 완료)는 보험사 쪽 기록이라 그대로 두고 지급까지 진행한다 — 그 청구에 담긴 건·서류도 남긴다
  *     (보험사 담당자가 서류 원본을 보거나 받은 서류를 읽어야 할 수 있다)
  *   - 작성 중 청구서는 지우고, 찾아 둔 진료(건)·올린 서류와 그 사진·조회하지 못한 병원 기록·이상 신호는 지운다
- *   - (6차 검증 ADV-09) '이미 다른 곳에서 청구했어요' 표시는 사용자가 밝힌 청구 사실이라, 그 진료의 원본 열쇠(visitId·cardPaymentId)와 표시만
+ *   - '이미 다른 곳에서 청구했어요' 표시는 사용자가 밝힌 청구 사실이라, 그 진료의 원본 열쇠(visitId·cardPaymentId)와 표시만
  *     남긴다(ci_elsewhere — 금액·병원 이름·서류는 남기지 않는다). 다시 찾으면 그 진료는 claimed_elsewhere 로 서고 되돌릴 수 있다.
  *     전에는 표시가 함께 지워져, 다시 찾으면 같은 진료가 받을 돈으로 되살아나 두 번 청구될 수 있었다. 열쇠가 없는 건(올린 서류로만 생긴 건)은
  *     다시 찾아도 생기지 않으므로 남기지 않는다
@@ -45,7 +45,7 @@ export interface ConsentInfo {
   /** 거둔 뒤에도 남아 있는 보낸 청구 수 (보험사 기록 — 지급까지 진행) */
   keptClaims: number;
   /**
-   * (6차 검증 ADV-09) '이미 다른 곳에서 청구했어요'로 표시한 진료 가운데 동의를 거둬도 표시만 남기는(남긴) 건 수 —
+   * '이미 다른 곳에서 청구했어요'로 표시한 진료 가운데 동의를 거둬도 표시만 남기는(남긴) 건 수 —
    * 동의한 동안은 거두면 남길 수, 거둔 뒤에는 남겨 둔 수. '내 정보'가 거두기 전에 이것을 말한다
    */
   elsewhereMarked: number;
@@ -85,7 +85,7 @@ export function consentOf(userId: string): ConsentInfo {
   };
 }
 
-/** 동의를 거둘 때 표시만 남길 '다른 곳에서 청구' 건의 원본 열쇠 — 보낸 청구에 담긴 건(어차피 남는다)과 열쇠가 없는 건은 빼고 (6차 검증 ADV-09) */
+/** 동의를 거둘 때 표시만 남길 '다른 곳에서 청구' 건의 원본 열쇠 — 보낸 청구에 담긴 건(어차피 남는다)과 열쇠가 없는 건은 빼고 */
 function elsewhereKeys(userId: string): { caseId: string; visitId: string | null; cardPaymentId: string | null }[] {
   return casesOfUser(userId)
     .filter((c) => c.stage === "skipped" && c.skipReason === "claimed_elsewhere" && (c.visitId || c.cardPaymentId))
@@ -111,7 +111,7 @@ export interface RevokeResult {
   removed: { cases: number; drafts: number; docs: number };
   /** 남긴 보낸 청구 수 (지급까지 진행) */
   keptClaims: number;
-  /** (6차 검증 ADV-09) 표시만 남긴 '이미 다른 곳에서 청구했어요' 건 수 — 다시 찾으면 그 진료는 받을 돈으로 잡히지 않는다 */
+  /** 표시만 남긴 '이미 다른 곳에서 청구했어요' 건 수 — 다시 찾으면 그 진료는 받을 돈으로 잡히지 않는다 */
   keptMarks: number;
 }
 
@@ -131,7 +131,7 @@ export function revokeConsent(ctx: Ctx): RevokeResult {
     // 보낸 청구에 담긴 건은 남긴다 (보험사 기록 — 지급까지 진행)
     const keep = new Set(cases.filter((c) => c.claimId && sent.has(c.claimId)).map((c) => c.id));
     const dropCases = cases.filter((c) => !keep.has(c.id)).map((c) => c.id);
-    // (6차 검증 ADV-09) '이미 다른 곳에서 청구했어요' 표시는 원본 열쇠와 표시만 남긴다 (모의 규칙 — 다시 찾을 때 find.ts 가 쓴다)
+    // '이미 다른 곳에서 청구했어요' 표시는 원본 열쇠와 표시만 남긴다 (모의 규칙 — 다시 찾을 때 find.ts 가 쓴다)
     const marks = elsewhereKeys(subject.id).filter((m) => !keep.has(m.caseId));
     const at = demoNow().toISOString();
     for (const m of marks) run("INSERT INTO ci_elsewhere (userId, visitId, cardPaymentId, at) VALUES (?,?,?,?)", subject.id, m.visitId, m.cardPaymentId, at);

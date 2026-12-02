@@ -1,13 +1,13 @@
 /**
  * 청구공백 점수 v2 — '받을 돈' 목록의 순서를 정하는 점수와 소액 묶음 열쇠. 순수 함수(DB·시계를 읽지 않는다).
  *
- * 6차 A08 (AI 검토 A2·A10): 지금 목록 순서(rules/risk.ts 위험도)는 '안 할 위험'만 봐서 작고 서류가 번거로운 건이 위로 올라왔다
+ * 왜 바꿨나: 예전 목록 순서(rules/risk.ts 위험도)는 '안 할 위험'만 봐서 작고 서류가 번거로운 건이 위로 올라왔다
  * (한옥분 1~4위 모두 0원, 정만복 1~4위 3,500원 약국 — NDCG@5 0.549). v2 는 '지금 하면 얼마를 지키는가'로 센다.
  *
  *   점수 = 기한 긴급도 × 보상 가능성 × 기대 금액(어림 가운데값) − 수고(원으로 환산)
  *
  *   기한 긴급도   남은 날 30일 이하 3 · 90일 이하 2 · 180일 이하 1.3 · 365일 이하 1.1 · 그 밖 1
- *   보상 가능성   '받지 못할 수도 있어요'(6차 A02 mayNotPay) 신호가 있으면 0.1, 없으면 1
+ *   보상 가능성   '받지 못할 수도 있어요'(CaseView.mayNotPay) 신호가 있으면 0.1, 없으면 1
  *   수고          수수료 서류 1장마다 3,000원 · 서류를 받으러 병원에 한 번 더 가면 5,000원 · 종이 서류를 사진으로 올리면 2,000원
  *
  * ※ 모의 규칙 — 설계 가정이다. 가중치(3·2·1.3·1.1, 0.1, 3,000·5,000·2,000원)는 실증값이 아니고, 조정 묶음(시연 인물 다섯)으로만
@@ -21,7 +21,7 @@ export interface PriorityInput {
   /** 예상 보험금의 어림 범위 (CaseView.estimate.low·high — 확정이면 둘이 같다) */
   estLow: number;
   estHigh: number;
-  /** 6차 A02 '받지 못할 수도 있어요' 신호가 붙었는가 (CaseView.mayNotPay !== null) */
+  /** '받지 못할 수도 있어요' 신호가 붙었는가 (CaseView.mayNotPay !== null) */
   mayNotPay: boolean;
   /** 실손24 로 보낼 수 없어 종이 서류를 사진으로 올려야 하는가 (CaseView.route === "paper") */
   paperRoute: boolean;
@@ -100,7 +100,7 @@ export function batchKeyOf(x: { hospitalKey: string; estHigh: number; daysLeft: 
 /** 발급 수수료가 드는 서류 (통원확인서·입퇴원확인서). 처방전으로도 채울 수 있는 요구는 수수료 서류로 세지 않는다 */
 const FEE_DOCS: readonly string[] = ["visit_cert", "admission_cert"];
 
-/** CaseView(또는 그 일부)에서 priorityOf 입력을 만든다 — 본체(LOGIC-b)와 평가(eval:gaps)가 같은 뜻으로 쓰게 */
+/** CaseView(또는 그 일부)에서 priorityOf 입력을 만든다 — 본체(src/lib/claims/view.ts)와 평가(eval:gaps)가 같은 뜻으로 쓰게 */
 export function priorityInputOf(c: {
   daysLeft: number;
   estimate: { low: number; high: number };
@@ -122,7 +122,7 @@ export function priorityInputOf(c: {
   };
 }
 
-/** 목록 정렬용 비교 — 점수 큰 순, 같으면 기한이 가까운 순 (LOGIC-b 의 view.order 가 open 건에 쓴다) */
+/** 목록 정렬용 비교 — 점수 큰 순, 같으면 기한이 가까운 순 (src/lib/claims/view.ts 의 order 가 open 건에 쓴다) */
 export function byPriority<T extends { priority: { score: number }; deadline: string; id: string }>(a: T, b: T): number {
   return b.priority.score - a.priority.score || a.deadline.localeCompare(b.deadline) || a.id.localeCompare(b.id);
 }

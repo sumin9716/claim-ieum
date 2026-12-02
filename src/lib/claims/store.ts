@@ -9,7 +9,7 @@ import type {
 } from "../types";
 
 /**
- * 기록에 남기는 시각(createdAt 등): 시연 시계 — 날짜는 today()(DEMO_TODAY), 하루 안의 시각은 실제 (v3 2차 검토 R2-12).
+ * 기록에 남기는 시각(createdAt 등): 시연 시계 — 날짜는 today()(DEMO_TODAY), 하루 안의 시각은 실제.
  * 보낸 때·알림·접수 시각과 같은 시계여야 '준비한 때'가 '보낸 때'보다 늦게 보이지 않는다.
  * (경과 시간을 재는 값 — 보내는 중 표시 등 — 은 실제 시계를 쓴다)
  */
@@ -141,10 +141,10 @@ export interface DocRow extends CaseDoc {
   readState: "pending" | "done" | "failed";
   /** 읽은 값을 사람이 마지막으로 확인·수정한 사용자 (본인 또는 가족). 확인한 적이 없으면 null */
   confirmedBy?: string | null;
-  /** (6차 A04·A05) 지금 이 서류를 읽는 프로세스의 표와 리스가 끝나는 실제 시각(epoch ms). readState 'pending' + 살아 있는 리스 = 읽는 중 */
+  /** 지금 이 서류를 읽는 프로세스의 표와 리스가 끝나는 실제 시각(epoch ms). readState 'pending' + 살아 있는 리스 = 읽는 중 */
   leaseOwner?: string | null;
   leaseUntil?: number | null;
-  /** (6차 A05) 올릴 때의 판독 대기표 */
+  /** 올릴 때의 판독 대기표 */
   ticket?: string | null;
 }
 
@@ -219,15 +219,15 @@ export function updateDoc(id: string, patch: Partial<Omit<DocRow, "id" | "userId
 }
 
 /**
- * 보관한 이미지와 판독 결과를 지운다 — 지운·거부·중복 서류처럼 가지고 있을 까닭이 없는 건강정보를 남기지 않으려고 (6차 A05 · ENG-04:
- * 전에는 남의 서류만 지워, '지웠어요'라고 한 서류의 이미지가 이미지 API 로 그대로 내려받아졌다).
+ * 보관한 이미지와 판독 결과를 지운다 — 지운·거부·중복 서류처럼 가지고 있을 까닭이 없는 건강정보를 남기지 않으려고
+ * (전에는 남의 서류만 지워, '지웠어요'라고 한 서류의 이미지가 이미지 API 로 그대로 내려받아졌다).
  * 지문(sha256)과 사유는 남겨 '무엇을 왜 버렸는지'는 보관함에 보인다
  */
 export function dropDocImage(id: string, userId: string): void {
   run("UPDATE ci_docs SET image = ?, parsed = NULL WHERE id = ? AND userId = ?", new Uint8Array(0), id, userId);
 }
 
-/** (6차 A05) 판독을 마치고 쓸 수 있는 서류의 이미지를 저장한다 — 올린 사진은 판독 차례에 위치 정보를 지운 사본을 만들고 나서야 저장한다 */
+/** 판독을 마치고 쓸 수 있는 서류의 이미지를 저장한다 — 올린 사진은 판독 차례에 위치 정보를 지운 사본을 만들고 나서야 저장한다 */
 export function setDocImage(id: string, userId: string, image: Buffer): void {
   run("UPDATE ci_docs SET image = ? WHERE id = ? AND userId = ?", image, id, userId);
 }
@@ -242,7 +242,7 @@ export function docByTicket(ticket: string, userId: string): DocRow | undefined 
   return r && toDoc(r);
 }
 
-// ───────────────────────── 리스 (6차 A04·A05 — jobs.ts) ─────────────────────────
+// ───────────────────────── 리스 (jobs.ts) ─────────────────────────
 
 /**
  * 올린 사진 가운데 아직 읽는 중(받았지만 결과가 없음)인 장수 — 사람별 대기 상한(gate.MAX_PER_PERSON)을 센다.
@@ -291,7 +291,7 @@ export const holdsDocLease = (id: string, owner: string): boolean =>
 
 /**
  * 읽은 결과를 쓴다 — 아직 owner 가 그 서류의 리스를 쥐고 있을 때만(같은 트랜잭션에서 확인). 리스를 놓는다. 썼으면 true.
- * 리스가 끝나 다른 프로세스가 이어받았으면 이 결과(뒤늦게 끝난 판독)는 버린다 (ENG-01)
+ * 리스가 끝나 다른 프로세스가 이어받았으면 이 결과(뒤늦게 끝난 판독)는 버린다
  */
 export function finishDocRead(id: string, owner: string, patch: Partial<Omit<DocRow, "id" | "userId" | "createdAt">>): boolean {
   return tx(() => {
@@ -313,7 +313,7 @@ export const freeReceivedDocs = (claimId: string, now: number): DocRow[] =>
 export type ReviewState = "none" | "queued" | "running" | "done" | "partial" | "failed";
 
 /**
- * 청구서의 상태. 계약(Claim.state)의 draft·sent 사이에 청구이음 안에서만 쓰는 sending(보내는 중)을 둔다 (v3 2차 검토 R2-1).
+ * 청구서의 상태. 계약(Claim.state)의 draft·sent 사이에 청구이음 안에서만 쓰는 sending(보내는 중)을 둔다.
  * 상태는 조건부 UPDATE(claimTransition)로만 바꾼다: draft → sending(보내기를 누름) → sent(접수) 또는 draft(실패).
  * sending 인 동안에는 지우기·빼기를 받지 않는다.
  */
@@ -334,7 +334,7 @@ export interface ClaimRow extends Omit<Claim, "state"> {
   reviewError: string | null;
   lastError: string | null;
   lastErrorAt: string | null;
-  /** (6차 A04) 서류 검토를 돌리는 프로세스의 표와 리스 끝 (실제 시각 epoch ms). 보기(ClaimView)에는 내보내지 않는다 */
+  /** 서류 검토를 돌리는 프로세스의 표와 리스 끝 (실제 시각 epoch ms). 보기(ClaimView)에는 내보내지 않는다 */
   leaseOwner?: string | null;
   leaseUntil?: number | null;
 }
@@ -365,7 +365,7 @@ export function getClaimRow(id: string, userId?: string): ClaimRow | undefined {
 
 /**
  * 서류 검토를 (다시) 시작해야 하는 보낸 청구서 — 대기(queued)이거나, 읽는 중인데 리스가 끝났다(그 프로세스가 멈췄다).
- * 다른 프로세스가 살아 있는 리스로 읽고 있는 청구서는 넣지 않는다 (6차 A04 · ENG-01 — 전에는 읽는 중인 청구서를 무조건 다시 세웠다)
+ * 다른 프로세스가 살아 있는 리스로 읽고 있는 청구서는 넣지 않는다 (전에는 읽는 중인 청구서를 무조건 다시 세웠다)
  */
 export const claimsToResume = (userId: string, now: number): ClaimRow[] =>
   all<RawClaim>(
@@ -376,7 +376,7 @@ export const claimsToResume = (userId: string, now: number): ClaimRow[] =>
 
 /**
  * 서류 검토의 리스를 잡는다(조건부 UPDATE 하나): 대기 중이거나, 읽는 중인데 리스가 없거나 끝났을 때만 owner 가 잡고 '읽는 중'으로 둔다.
- * 잡았으면 true — 다른 프로세스가 살아 있는 리스로 돌고 있으면 false (ENG-01)
+ * 잡았으면 true — 다른 프로세스가 살아 있는 리스로 돌고 있으면 false
  */
 export function takeReviewLease(id: string, owner: string, now: number, until: number): boolean {
   return Number(run(
@@ -399,11 +399,11 @@ export function failReviewLease(id: string, owner: string, error: string): boole
   ).changes) === 1;
 }
 
-/** 진행 수 = 읽기가 끝난(읽음·읽지 못함) 받은 서류 수 — 더하기가 아니라 세기라 전체를 넘지 않는다 (ENG-01: 46/26) */
+/** 진행 수 = 읽기가 끝난(읽음·읽지 못함) 받은 서류 수 — 더하기가 아니라 세기라 전체를 넘지 않는다 (전에는 46/26 처럼 넘었다) */
 export const syncReviewDone = (id: string) =>
   run("UPDATE ci_claims SET reviewDone = (SELECT COUNT(*) FROM ci_docs WHERE claimId = ? AND readState IN ('done','failed')) WHERE id = ?", id, id);
 
-/** 지급 알림을 보냈다고 적는다 — 아직 보내지 않았을 때만(조건부 UPDATE). 적었으면 true: 이 호출이 알림을 보낸다 (ENG-08) */
+/** 지급 알림을 보냈다고 적는다 — 아직 보내지 않았을 때만(조건부 UPDATE). 적었으면 true: 이 호출이 알림을 보낸다 */
 export const markPaidNotified = (id: string): boolean =>
   Number(run("UPDATE ci_claims SET paidNotified = 1 WHERE id = ? AND paidNotified = 0", id).changes) === 1;
 
@@ -424,7 +424,7 @@ export const draftClaimsAll = (): ClaimRow[] => all<RawClaim>("SELECT * FROM ci_
 
 /**
  * 알림 기록을 남긴다 — 같은 key 가 이미 있으면 아무것도 하지 않는다. 남겼으면 true: 이 호출이 알림을 보낸다.
- * INSERT … ON CONFLICT DO NOTHING 한 문장이라 두 프로세스가 같은 순간 불러도 하나만 true 다 (6차 A04·A14r)
+ * INSERT … ON CONFLICT DO NOTHING 한 문장이라 두 프로세스가 같은 순간 불러도 하나만 true 다
  */
 export function recordNotice(key: string, userId: string, kind: string, refId: string, day: string): boolean {
   return Number(run(
@@ -437,7 +437,7 @@ export function recordNotice(key: string, userId: string, kind: string, refId: s
 export const noticeDays = (kind: string, refId: string): string[] =>
   all<{ day: string }>("SELECT day FROM ci_notices WHERE kind = ? AND refId = ? ORDER BY day", kind, refId).map((r) => r.day);
 
-// ───────────────────────── 이상 신호 (ci_anomalies — 6차 A10) ─────────────────────────
+// ───────────────────────── 이상 신호 (ci_anomalies) ─────────────────────────
 
 /**
  * 건 하나에 붙은 이상 신호 (판정은 @/lib/ai/anomaly, 저장·알림은 claims/anomaly.ts).
@@ -503,7 +503,7 @@ export const deleteClaim = (id: string) => run("DELETE FROM ci_claims WHERE id =
 
 /**
  * 청구서 상태를 from 일 때만 to 로 바꾼다(조건부 UPDATE 하나). 바꿨으면 true.
- * 보내기와 지우기가 겹쳐도 둘 중 하나만 이긴다 — 프로세스 안의 잠금이 아니라 DB 가 정한다 (v3 2차 검토 R2-1).
+ * 보내기와 지우기가 겹쳐도 둘 중 하나만 이긴다 — 프로세스 안의 잠금이 아니라 DB 가 정한다.
  * patch 의 열도 같은 문장에서 함께 고친다.
  */
 export function claimTransition(id: string, from: ClaimState, to: ClaimState, patch: Partial<Omit<ClaimRow, "id" | "userId" | "createdAt" | "state">> = {}): boolean {
@@ -529,7 +529,7 @@ export const sendingClaimsOf = (userId: string): ClaimRow[] =>
 // ───────────────────────── 청구서 덧정보 (ci_claim_meta) ─────────────────────────
 
 /**
- * 청구서마다 덧붙여 두는 값 — 계약(Claim)에도 ci_claims 열에도 없는 것 (schema.ts 의 ci_claim_meta — 6차에 모듈 스키마로 옮김, 요청 중 DDL 0).
+ * 청구서마다 덧붙여 두는 값 — 계약(Claim)에도 ci_claims 열에도 없는 것 (schema.ts 의 ci_claim_meta — 모듈 스키마로 옮겨 요청 중 DDL 0).
  *   sending: 보내기를 시작한 실제 시각(경과 시간을 재려고 실제 시계)·누른 사람·그 프로세스의 표 — 멈춘 보내기를 알아보는 데 쓴다
  *   sentRough: 보낼 때의 예상 금액 범위 — 서류를 읽은 뒤 금액이 어림보다 줄었으면 그 이유를 보여 주려고
  *   unreadable: 자동 다시 읽기까지 다 써도 읽지 못한 서류가 남아 '읽지 못함'으로 검토를 붙였다
@@ -542,11 +542,11 @@ export interface ClaimMeta {
   unreadableAt?: string | null;
   staffNotified?: boolean;
   /**
-   * (R3-3) 청구서를 만들 때 같은 날 공제를 함께 나누는 짝 건이라 저절로 함께 넣은 건: { 넣은 건 id → 그 건을 부른 건 id }.
+   * 청구서를 만들 때 같은 날 공제를 함께 나누는 짝 건이라 저절로 함께 넣은 건: { 넣은 건 id → 그 건을 부른 건 id }.
    * 청구서 화면이 '같은 날 … 건도 함께 넣었어요'를 말할 때 쓴다
    */
   partnersAdded?: Record<string, string> | null;
-  /** (6차 검증 ADV-04) 작성 중에 마지막으로 담긴 진료를 바꾼 사람 (이 진료 빼기 · 뒤로 → 다시 고르기). 바꾼 적이 없으면 없다 */
+  /** 작성 중에 마지막으로 담긴 진료를 바꾼 사람 (이 진료 빼기 · 뒤로 → 다시 고르기). 바꾼 적이 없으면 없다 */
   revisedBy?: string | null;
 }
 

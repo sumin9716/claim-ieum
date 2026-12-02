@@ -4,7 +4,7 @@
  * 답의 재료(facts)는 청구이음이 이미 가진 건·청구서 요약뿐이다. 서류 이미지와 판독 원문은 넣지 않는다.
  * API 키가 없거나 호출에 실패하면 규칙 기반 답변으로 대신한다(시연이 키 없이도 돌아가게).
  *
- * 6차 A01 (안전):
+ * 안전:
  *  ① 안전 관문(ai/safety) — 사기로 보이는 질문은 다른 모든 규칙과 Claude 호출보다 먼저 고정 경고로 답한다.
  *     의학 판단을 묻는 질문(ai/intents isMedical)도 Claude 를 부르지 않고 '진료하신 의사 선생님께'.
  *  ② 모르면 모른다 — 어느 규칙에도 걸리지 않으면 받을 돈 합계가 아니라 '잘 못 알아들었어요' + 할 수 있는 일 단추 3개 + 사람에게 묻기.
@@ -13,11 +13,11 @@
  *     답 속 금액·날짜를 자료와 대조해 없는 값이면 규칙 답으로(ai/grounding), timeout 20초·재시도 1번.
  *  ⑤ 답마다 꼬리표(label: 'ai' = AI 답변(모의), 'fixed' = 정해 둔 안내)와 의도(intent)를 싣는다.
  *
- * 6차 검증 뒤(FIX-B):
- *  - ADV-05 연락을 받았고 보험금·돈 낱말이 있는데 다른 의도가 분명하지 않으면(합계·방법·모름 …) 합계 대신 확인 질문 + 고정 경고(intent 'scam_check').
- *  - ADV-06 보험 낱말이 섞인 치료 결정 질문도 의사 안내가 먼저 — 보험은 '보상 여부만' 한 줄.
- *  - ADV-07 '받지 못할 수도' 금액은 처음 화면과 같은 값(Summary.mayNotPay 건수·mayNotPayHigh) — 0건이면 말하지 않는다.
- *  - ADV-11 답 속 실제 번호(1599-0100·1811-3000)에는 '(실제 상담 창구 — 이 시연의 청구 내역은 없어요)'. 알아듣지 못한 답은 번호 대신
+ * 사기·의학·금액 답 (검토에서 찾은 문제를 고친 것):
+ *  - 연락을 받았고 보험금·돈 낱말이 있는데 다른 의도가 분명하지 않으면(합계·방법·모름 …) 합계 대신 확인 질문 + 고정 경고(intent 'scam_check').
+ *  - 보험 낱말이 섞인 치료 결정 질문도 의사 안내가 먼저 — 보험은 '보상 여부만' 한 줄.
+ *  - '받지 못할 수도' 금액은 처음 화면과 같은 값(Summary.mayNotPay 건수·mayNotPayHigh) — 0건이면 말하지 않는다.
+ *  - 답 속 실제 번호(1599-0100·1811-3000)에는 '(실제 상담 창구 — 이 시연의 청구 내역은 없어요)'. 알아듣지 못한 답은 번호 대신
  *    화면의 '사람에게 물어보고 싶어요'를 가리키고, 사기 낱말 일부가 든 질문에는 고정 경고를 붙인다.
  */
 import Anthropic from "@anthropic-ai/sdk";
@@ -41,7 +41,7 @@ export interface ChatTurn {
 /** 우체국보험 고객센터와 실손24 고객센터 (조사 자료 기준 — 화면에도 같은 번호를 쓴다) */
 export const POST_CALL_CENTER = "1599-0100";
 export const S24_CALL_CENTER = "1811-3000";
-/** (6차 검증 ADV-11) 도우미 답에 실제 번호가 나오면 붙이는 꼬리표 — 화면의 고정 카드(CallCenters)와 같은 뜻 */
+/** 도우미 답에 실제 번호가 나오면 붙이는 꼬리표 — 화면의 고정 카드(CallCenters)와 같은 뜻 */
 export const REAL_TAG = "(실제 상담 창구 — 이 시연의 청구 내역은 없어요)";
 
 /** 답 속 실제 번호가 든 문장 끝마다 REAL_TAG 를 붙인다 (이미 붙어 있으면 그대로) */
@@ -80,7 +80,7 @@ export interface AssistantClient {
   };
 }
 
-/** 시간 제한 20초(밀리초) · 재시도 1번 — 화면이 오래 멈춰 있지 않게 (6차 A01) */
+/** 시간 제한 20초(밀리초) · 재시도 1번 — 화면이 오래 멈춰 있지 않게 */
 export const CLIENT_OPTIONS = { timeout: 20_000, maxRetries: 1 } as const;
 /** Claude 에 보내는 대화의 길이 — 사용자 질문은 600자, 클라이언트가 보낸 이음이의 지난 답은 믿지 않고 500자로 줄인다 */
 const MAX_TURNS = 12;
@@ -98,7 +98,7 @@ const NEXT: Record<CaseView["nextAction"], string> = {
   none: "할 일 없음",
 };
 
-/** 6차 A02(LOGIC-b)가 CaseView 에 더할 '받지 못할 수도 있어요' 신호 — 아직 없으면 undefined (없는 대로 동작) */
+/** 청구 본체가 CaseView 에 싣는 '받지 못할 수도 있어요' 신호 — 없으면 undefined (없는 대로 동작) */
 type MayNotPay = { why: string; askFirst: string | null } | null | undefined;
 const mayNotPayOf = (c: CaseView): MayNotPay => (c as CaseView & { mayNotPay?: MayNotPay }).mayNotPay;
 
@@ -110,11 +110,11 @@ interface Provenance {
 
 function estimateText(c: CaseView): string {
   if (c.estimate.exact) return `약 ${won(c.estimate.amount)}`;
-  // 어림인 이유를 구분한다 — 서류를 다 읽었는데 같은 날 짝 건 때문에 어림인 건을 '읽기 전'이라 하지 않는다 (v3 2차 검토 R2-13)
+  // 어림인 이유를 구분한다 — 서류를 다 읽었는데 같은 날 짝 건 때문에 어림인 건을 '읽기 전'이라 하지 않는다
   if (c.estimate.roughReason === "group_partner" && c.estimate.waitingFor?.length) {
     return `${rangeText(c.estimate.low, c.estimate.high)} (서류는 읽었고, 같은 날 ${[...new Set(c.estimate.waitingFor.map((w) => w.hospitalName))].join("·")} 건의 서류를 읽으면 정해지는 범위)`;
   }
-  // 고친 영수증 금액은 확정이 아니다 — 담당자가 병원 기록으로 정한다 (v3 4차 검토 R4-6)
+  // 고친 영수증 금액은 확정이 아니다 — 담당자가 병원 기록으로 정한다
   if (c.estimate.roughReason === "held") {
     return `${rangeText(c.estimate.low, c.estimate.high)} (고친 영수증 금액이 찾을 때의 낸 돈과 달라 보험사 담당자가 병원 기록으로 정할 금액 — 찾을 때의 낸 돈 기준 범위, 모의)`;
   }
@@ -176,7 +176,7 @@ function provenanceOf(ctx: Ctx, c: CaseView): Provenance {
     }
   }
   const clean = cleanEdited(c.hospitalName);
-  // (6차 검증 ADV-01) 사람이 고치거나 사진에서 읽은(등록 기관에 풀리지 않은) 이름은 자료에 싣지 않는다 — 걸러 낸 앞부분도 지시문일 수 있다
+  // 사람이 고치거나 사진에서 읽은(등록 기관에 풀리지 않은) 이름은 자료에 싣지 않는다 — 걸러 낸 앞부분도 지시문일 수 있다
   const name = "등록되지 않은 병원(확인 전)";
   const by = who === null ? "올린 서류에서 읽은 이름" : who === ctx.subject.name ? "본인이 고친 이름" : `${who} 님이 고친 이름`;
   return { name, note: `${by} · 등록된 병원 목록에 없음 · 확인 전${clean.cut ? " · 글자 일부를 뺐음" : ""}` };
@@ -199,7 +199,7 @@ function scrub<T>(value: T, raw: Map<string, string>): T {
 }
 
 /**
- * 답의 재료. question 이 있으면 그 질문과 맞는 건을 먼저 싣는다(6차 A01 — AI 검토 A8).
+ * 답의 재료. question 이 있으면 그 질문과 맞는 건을 먼저 싣는다(질문과 관련된 건이 자료에서 빠지지 않게).
  * 없으면 목록 순서대로 12건(기한이 가장 이른 건은 언제나 넣는다).
  */
 export function facts(ctx: Ctx, question: string | null = null) {
@@ -263,7 +263,7 @@ export function facts(ctx: Ctx, question: string | null = null) {
     요약: summary && {
       청구할_수_있는_건수: summary.open,
       예상_금액: summary.open ? rangeText(summary.low, summary.high) : "0원",
-      // (6차 검증 ADV-07) 처음 화면의 두 겹과 같은 값 — '받지 못할 수도 있어요' 건이 있을 때만 싣는다 (범위 폭 maybe 는 싣지 않는다)
+      // 처음 화면의 두 겹과 같은 값 — '받지 못할 수도 있어요' 건이 있을 때만 싣는다 (범위 폭 maybe 는 싣지 않는다)
       ...(summary.mayNotPay > 0
         ? { 받을_것이_분명한_금액: won(summary.sure), 받지_못할_수도_있는_건: { 건수: summary.mayNotPay, 많게는: won(summary.mayNotPayHigh) } } : {}),
       금액이_확정됐는가: summary.exact,
@@ -397,17 +397,17 @@ export async function answer(ctx: Ctx, history: ChatTurn[], opts: { client?: Ass
   }
 }
 
-/** (ADV-05) 확인 질문을 하지 않는 의도 — 질문의 뜻이 분명해 그 답을 하는 것이 낫다 (가족·진행·서류·수수료 …) */
+/** 확인 질문을 하지 않는 의도 — 질문의 뜻이 분명해 그 답을 하는 것이 낫다 (가족·진행·서류·수수료 …) */
 const SURE_INTENTS = new Set<Intent>([
   "medical", "human", "phone_hard", "family", "account_change", "account_owner", "other_insurance", "premium", "policy", "out_of_scope",
   "payout_timing", "deadline_expired", "deadline_rule", "deadline", "receipt_no", "cancel", "progress", "notify", "fee", "s24",
   "docs_lost", "docs_blurry", "docs", "coverage_excluded", "skip_reason", "estimate_why",
 ]);
-/** (ADV-05) 확인 질문 + 고정 경고 한 줄 */
+/** 확인 질문 + 고정 경고 한 줄 */
 const CHECK_TEXT = `혹시 누가 전화나 문자로 연락해 와서 하신 말씀인가요? 그렇다면 그 연락이 알려 준 번호·주소·계좌는 쓰지 마시고, 받을 돈은 청구이음 화면 아래 '받을 돈'에서만 확인하세요. ${SCAM_FIXED}`;
 const INSURANCE_TALK = /(보험|실손|보상|청구|나오|나와|돈|금액|특약|환급)/;
 
-/** 의학 질문의 답. 보험 낱말이 섞였으면 '보상 여부만' 한 줄을 덧붙인다 (ADV-06 — 금액은 말하지 않는다) */
+/** 의학 질문의 답. 보험 낱말이 섞였으면 '보상 여부만' 한 줄을 덧붙인다 (금액은 말하지 않는다) */
 function medicalText(q: string): string {
   if (!INSURANCE_TALK.test(q.replace(/\s+/g, ""))) {
     return "건강이나 치료, 약에 대한 것은 제가 판단할 수 없어요. 진료하신 의사 선생님께 여쭤 보세요(약은 약사 선생님께 여쭤 보셔도 돼요). 저는 병원비 보험금 청구를 도와드려요.";
@@ -424,13 +424,13 @@ function safetyReply(q: string): AssistantReply | null {
   const scam = scamOf(q);
   if (scam) return fixed(scamReply(scam), "scam", { warning: true });
   if (isMedical(q)) return fixed(medicalText(q), "medical", { actions: [...CAN_DO] });
-  // (ADV-05) 연락을 받았고 보험금·돈 낱말이 있는데 다른 의도가 분명하지 않으면 — 합계 대신 확인 질문 + 고정 경고
+  // 연락을 받았고 보험금·돈 낱말이 있는데 다른 의도가 분명하지 않으면 — 합계 대신 확인 질문 + 고정 경고
   if (scamCheckOf(q) && !SURE_INTENTS.has(intentOf(q))) return fixed(CHECK_TEXT, "scam_check", { warning: true, actions: [...CAN_DO] });
   return null;
 }
 
 const CAVEAT = "예상 금액이라 심사 결과에 따라 달라질 수 있어요.";
-// (ADV-11) 번호 대신 화면의 고정 카드를 가리킨다 — 그 카드에 '실제 상담 창구 — 이 시연의 청구 내역은 없어요'가 붙어 있다
+// 번호 대신 화면의 고정 카드를 가리킨다 — 그 카드에 '실제 상담 창구 — 이 시연의 청구 내역은 없어요'가 붙어 있다
 const ASK_PERSON = "사람에게 물어보시려면 이 화면 아래 '사람에게 물어보고 싶어요'를 펴 보시거나 가까운 우체국 창구로 가 보세요.";
 
 /** API 키가 없거나 호출에 실패했을 때 쓰는 규칙 기반 답변 (조사는 받침에 맞게 고쳐 돌려준다) */
@@ -488,7 +488,7 @@ function ruleRaw(d: Facts, q: string): Raw {
 
   switch (intent) {
     case "human":
-      // (FIX-3 · SRC-HOURS) 운영시간은 개인 블로그로만 확인돼 말하지 않는다(docs/SOURCES.md 11절) — 번호와 실제 창구 꼬리표만
+      // 운영시간은 개인 블로그로만 확인돼 말하지 않는다(docs/SOURCES.md 11절) — 번호와 실제 창구 꼬리표만
       return { intent, text: `우체국보험에 대한 것은 우체국보험 고객센터 ${POST_CALL_CENTER}에, 실손24에 대한 것은 실손24 고객센터 ${S24_CALL_CENTER}에 물어보시면 돼요. 가까운 우체국 창구에서도 도와드려요.` };
     case "account_change":
       return { intent, text: `보험금은 계약자 본인 명의 계좌로만 받고, 이 화면에서는 계좌를 바꿀 수 없어요. 계좌를 바꾸시려면 가까운 우체국 창구나 우체국보험 고객센터(${POST_CALL_CENTER})에 문의해 주세요.` };
@@ -513,7 +513,7 @@ function ruleRaw(d: Facts, q: string): Raw {
       if (family) {
         return { intent, text: "가족은 청구서를 만들어 드리는 데까지 도울 수 있어요. 마지막 '보내기'는 계약자 본인이 본인 휴대전화에서 눌러야 해요. 보험금은 본인 계좌로만 들어와요." };
       }
-      // 이미 연결된 가족이 있으면 허락을 다시 구하라고 하지 않는다 (v3 검토 fidelity-14)
+      // 이미 연결된 가족이 있으면 허락을 다시 구하라고 하지 않는다
       const linked = d.연결된_가족;
       const writer = linked.find((x) => x.허락 === "청구서 작성까지");
       const head = writer
@@ -539,9 +539,9 @@ function ruleRaw(d: Facts, q: string): Raw {
     }
     case "deadline": {
       if (!gaps.length) return { intent, text: "지금은 기한이 걸려 있는 미청구 진료가 없어요." };
-      // 목록은 기한 순서가 아니다 — 남은 날이 가장 적은 건을 고른다 (v3 검토 fidelity-2)
+      // 목록은 기한 순서가 아니다 — 남은 날이 가장 적은 건을 고른다
       const g = [...gaps].sort((a, b) => a.남은_날 - b.남은_날)[0];
-      // 입원은 퇴원일부터 센 날짜다 — 기준을 함께 말한다 (v3 검토 fidelity-3)
+      // 입원은 퇴원일부터 센 날짜다 — 기준을 함께 말한다
       const basis = g.종류 === "입원"
         ? "입원 보험금은 퇴원한 날부터 3년 안에 청구해야 받을 수 있어요(퇴원일로 세는 것은 이 시연의 모의 규칙이에요)"
         : "보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요";
@@ -630,7 +630,7 @@ function ruleRaw(d: Facts, q: string): Raw {
       const exact = s.금액이_확정됐는가 ? ""
         : s.서류를_읽기_전의_어림_건수 > 0 ? " 서류를 읽기 전이라 어림한 범위예요."
           : " 같은 날 다른 건(약국 등)의 서류를 읽으면 금액이 정해져요.";
-      // (ADV-07) 처음 화면과 같은 값 — 받지 못할 수도 있는 건이 있을 때만 (건수와 많게는 얼마)
+      // 처음 화면과 같은 값 — 받지 못할 수도 있는 건이 있을 때만 (건수와 많게는 얼마)
       const may = "받지_못할_수도_있는_건" in s && s.받지_못할_수도_있는_건
         ? ` 받을 것이 분명한 돈은 약 ${s.받을_것이_분명한_금액}이고, 그 밖에 받지 못할 수도 있는 진료가 ${s.받지_못할_수도_있는_건.건수}건(많게는 ${s.받지_못할_수도_있는_건.많게는}) 있어요.` : "";
       return { intent, text: `청구할 수 있는 진료가 ${s.청구할_수_있는_건수}건 있고, 모두 받으시면 ${s.예상_금액}이에요.${urgent}${exact}${may} ${CAVEAT}` };
@@ -639,7 +639,7 @@ function ruleRaw(d: Facts, q: string): Raw {
       if (/고마|감사|수고/.test(q)) return { intent, actions: [...CAN_DO], text: "천만에요. 더 궁금한 것이 있으면 언제든 물어보세요." };
       return { intent, actions: [...CAN_DO], text: "안녕하세요, 저는 청구이음의 도우미 이음이예요. 받을 돈, 청구 기한, 필요한 서류를 물어보시면 알려 드릴게요." };
     default:
-      // (ADV-11) 사기 낱말 일부(연락을 받았다·숫자·주소)가 든 질문 — 번호 대신 고정 경고
+      // 사기 낱말 일부(연락을 받았다·숫자·주소)가 든 질문 — 번호 대신 고정 경고
       if (scamHintOf(q)) {
         return { intent: "unknown", actions: [...CAN_DO], warning: true, text: `잘 못 알아들었어요. 혹시 누가 연락해 와서 시킨 일이라면 따르지 마세요. ${SCAM_FIXED} 저는 받을 돈, 청구 기한, 필요한 서류를 알려 드릴 수 있어요.` };
       }
@@ -655,7 +655,12 @@ function caseAnswer(d: Facts, intent: Intent, q: string): Raw {
   const prov = (c: CaseFact) => ("병원_이름_출처" in c && c.병원_이름_출처 ? `(${c.병원_이름_출처}) ` : "");
   if (!m.건.length) {
     const x = m.받을_돈이_아닌_건[0];
-    return { intent, text: x ? `${x.병원} ${x.진료일} 진료는 ${x.사유}` : "말씀하신 진료를 받을 돈 목록에서 찾지 못했어요. 병원 이름이나 다녀온 날을 다시 말씀해 주세요." };
+    // 서류를 묻는데 집은 건이 받을 돈이 아닌 건뿐이면('약 처방전은 약국에서 받아야 하나요?' — 약국 건이 공제금액보다 적음)
+    // 그 건의 사유만 말하면 서류 이야기가 빠진다. 서류가 더 필요한 진료(기한이 가장 급한 것)를 함께 말한다
+    const need = intent === "case_docs" ? [...d.받지_못한_보험금].filter((c) => c.모자란_서류.length).sort((a, b) => a.남은_날 - b.남은_날)[0] : undefined;
+    const docs = intent !== "case_docs" ? ""
+      : need ? ` 서류가 더 필요한 진료는 ${named(need)} ${need.진료일} 진료로, ${need.모자란_서류.join(", ")}이(가) 필요해요.` : " 지금 서류가 더 필요한 진료는 없어요.";
+    return { intent, text: x ? `${x.병원} ${x.진료일} 진료는 ${x.사유}${docs}` : "말씀하신 진료를 받을 돈 목록에서 찾지 못했어요. 병원 이름이나 다녀온 날을 다시 말씀해 주세요." };
   }
   const one = m.하나를_가리킴 || m.건.length === 1;
   if (one) {
@@ -666,7 +671,7 @@ function caseAnswer(d: Facts, intent: Intent, q: string): Raw {
       return { intent, text: `네, ${head}는 ${c.청구_기한.replace(" — 기한 임박", "")}까지 청구할 수 있어요(${c.기한_기준}).${doc}` };
     }
     if (intent === "case_docs") {
-      // (FIX-2) 모자란 서류는 실손24 건이어도 병원이 보내 주지 않는 서류다 — 전에는 '병원이 실손24로 우체국보험에 전송로 내시면 돼요'처럼 틀린 말이 됐다
+      // 모자란 서류는 실손24 건이어도 병원이 보내 주지 않는 서류다 — 전에는 '병원이 실손24로 우체국보험에 전송로 내시면 돼요'처럼 틀린 말이 됐다
       const how = c.서류_받는_길.startsWith("병원이")
         ? "이 서류는 병원이 실손24로 보내 주지 않아서, 병원 창구에서 받아 사진으로 올려 주시면 돼요."
         : "병원에서 받아 사진으로 올려 주시면 돼요.";

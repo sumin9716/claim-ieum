@@ -12,9 +12,9 @@ import "../../flow.css";
 
 /** 고를 수 없는 까닭을 한 줄로 */
 function whyNot(v: CaseView): string {
-  // (6차) 혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없다 — 본체가 준 까닭 그대로
+  // 혼자 보내면 0원인데 같은 날 짝 건을 지금 함께 담을 수 없다 — 본체가 준 까닭 그대로
   if (v.waitMate) return v.waitMate;
-  // (6차 검증 ADV-02) 중복 의심 건 — 진료 화면의 '확인해 주세요'를 거쳐 따로 청구한다
+  // 중복 의심 건 — 진료 화면의 '확인해 주세요'를 거쳐 따로 청구한다
   if (suspectOf(v)) return "같은 진료로 보이는 건이 하나 더 있어 받을 돈으로 세지 않았어요. 진료 화면에서 먼저 확인해 주세요.";
   if (v.mayNotPay && v.nextAction === "need_docs") return `받지 못할 수도 있는 진료예요. ${v.mayNotPay.askFirst ?? v.mayNotPay.why}`;
   if (v.nextAction === "review") return "올린 서류에 확인할 곳이 있어요.";
@@ -29,17 +29,17 @@ const basisOf = (v: CaseView) => {
 };
 
 /**
- * asked: 주소(?cases=)에 이 건만 적어 왔다 — 진료 화면의 '확인했어요 — 이 건만 따로 청구서 준비하기'를 거친 중복 의심 건은 고를 수 있다 (6차 검증 ADV-02).
+ * asked: 주소(?cases=)에 이 건만 적어 왔다 — 진료 화면의 '확인했어요 — 이 건만 따로 청구서 준비하기'를 거친 중복 의심 건은 고를 수 있다.
  * 그래도 짝과 함께 고르면 본체(draftClaim)가 의심 건을 빼고 담는다
  */
 function toPick(v: CaseView, inDraft: string | null = null, asked = false): PickCase {
   const selectable = canSendNow(v) || (asked && suspectOf(v) && v.nextAction === "send" && !v.waitMate);
-  // 담당자 확인으로 넘긴 영수증(held)도 함께 간다 — 보내기 화면(/claim/[id])·접수함과 같은 장수를 말하게 (R3-1, v3 5차 검토 D5-4)
+  // 담당자 확인으로 넘긴 영수증(held)도 함께 간다 — 보내기 화면(/claim/[id])·접수함과 같은 장수를 말하게
   const uploaded = v.docs.filter((d) => (d.status === "ok" || d.held) && d.source !== "s24");
   return {
     id: v.id, hospitalName: v.hospitalName, date: v.date, endDate: v.endDate, kind: v.kind, route: v.route, paid: v.paid,
     low: v.estimate.low, high: v.estimate.high, exact: v.estimate.exact, daysLeft: v.daysLeft, urgent: v.urgent,
-    // 바로 보낼 수 있는 건만 고를 수 있다 — 같은 날 짝 건을 기다리는 건(waitMate)은 혼자 담으면 0원이라 빼고 까닭을 보인다 (6차)
+    // 바로 보낼 수 있는 건만 고를 수 있다 — 같은 날 짝 건을 기다리는 건(waitMate)은 혼자 담으면 0원이라 빼고 까닭을 보인다
     selectable,
     why: selectable ? null : whyNot(v),
     missing: [...new Set(v.missing.map((m) => m.label))],
@@ -48,10 +48,9 @@ function toPick(v: CaseView, inDraft: string | null = null, asked = false): Pick
     uploadedNames: docNames(uploaded.map((d) => d.docType)),
     offline: v.s24Now === "HOSPITAL_OFFLINE",
     mates: v.groupMates,
-    // (v3 5차 K1) 이 건의 금액이 같은 날 짝 건과 '함께 보낼 때'의 금액이면, 짝 없이 이 건만 보낼 때의 금액 — 청구서는 담긴 건만으로 계산한다
+    // 이 건의 금액이 같은 날 짝 건과 '함께 보낼 때'의 금액이면, 짝 없이 이 건만 보낼 때의 금액 — 청구서는 담긴 건만으로 계산한다
     alone: v.aloneEstimate,
     // 어림의 까닭(서류를 읽기 전 / 같은 날 짝 건 / 고친 금액)과 범위의 근거 — 화면이 건 카드에는 짧게, 합계 아래에는 한 번 말한다
-    // (v3 2차 검토 R2-11 · R2-13, 4차 R4-6 · R4-9)
     rough: {
       exact: v.estimate.exact, roughReason: v.estimate.roughReason,
       waitingFor: v.estimate.waitingFor?.map((m) => ({ caseId: m.caseId, hospitalName: m.hospitalName, date: m.date })),
@@ -74,16 +73,16 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
   const all = casesOf(subject.id);
   const claims = claimsOf(subject.id);
   const drafts = claims.filter((c) => c.waitingForOwner);
-  // (6차 A12) 주소에 적힌(= 이 화면에서 골랐던) 진료가 이미 작성 중 청구서에 들어 있으면 다시 고를 수 있게 둔다 — '뒤로' 와서 하나를 빼고
+  // 주소에 적힌(= 이 화면에서 골랐던) 진료가 이미 작성 중 청구서에 들어 있으면 다시 고를 수 있게 둔다 — '뒤로' 와서 하나를 빼고
   // '다음'을 누르면 본체(draftClaim)가 새로 만들지 않고 그 청구서를 고친다(409 없이). 보내는 중인 청구서의 건은 두지 않는다
-  // (FIX-2 · 재검증 REV-N2) 지금 보는 사람(ctx.me)이 만든 청구서만 — 다른 사람이 만든 청구서는 본체가 409 로 고치지 않으므로(ADV-04)
+  // 지금 보는 사람(ctx.me)이 만든 청구서만 — 다른 사람이 만든 청구서는 본체가 409 로 고치지 않으므로
   // 여기서 '준비해 둔 청구서에 있어요'로 다시 고르게 두면 2단계가 '고쳐요'라고 한 뒤 거절한다. 그 청구서는 아래 안내(DraftNotice)로 보인다
   const editable = new Map(drafts.filter((c) => !c.sending && c.draftedBy === ctx.me.id).map((c) => [c.id, c]));
   const inDraft = ctx.canDraft
     ? all.filter((v) => !v.open && v.stage === "drafted" && v.claimId && editable.has(v.claimId) && want.includes(v.id) && v.nextAction === "send")
     : [];
   const open = [...all.filter((v) => v.open).map((v) => toPick(v, null, want.length === 1 && want[0] === v.id)), ...inDraft.map((v) => toPick(v, v.claimId))];
-  // (6차 A12) 주소에 적힌 진료가 이미 보낸 청구에 있으면 — 보낸 뒤 '뒤로' 왔다 — 낡은 '보낼 수 있어요' 대신 '이미 보냈어요 — 진행 보기'
+  // 주소에 적힌 진료가 이미 보낸 청구에 있으면 — 보낸 뒤 '뒤로' 왔다 — 낡은 '보낼 수 있어요' 대신 '이미 보냈어요 — 진행 보기'
   const sentIds = [...new Set(all.filter((v) => want.includes(v.id) && v.stage === "claimed" && v.claimId).map((v) => v.claimId!))];
   const sent = sentIds.map((id) => claims.find((c) => c.id === id)).filter((c): c is NonNullable<typeof c> => !!c);
   const sentNotice = sent.length > 0 && <SentNotice sent={sent} />;
@@ -143,7 +142,7 @@ function DraftNotice({ drafts, isOwner, ownerName, meId }: {
 }) {
   const title = isOwner ? "보내기를 기다리는 청구서가 있어요" : `${ownerName} 님의 보내기를 기다리는 청구서가 있어요`;
   const action = isOwner ? "확인하고 보내기" : "준비한 내용 보기";
-  // (FIX-2 · 재검증 REV-N2) 다른 사람이 준비한 청구서면 누가 준비했는지 말한다 — 그 진료는 이 화면에서 다시 고를 수 없고, 그 청구서를 열어 고치거나 보낸다
+  // 다른 사람이 준비한 청구서면 누가 준비했는지 말한다 — 그 진료는 이 화면에서 다시 고를 수 없고, 그 청구서를 열어 고치거나 보낸다
   if (drafts.length === 1) {
     const d = drafts[0];
     return (
@@ -154,7 +153,7 @@ function DraftNotice({ drafts, isOwner, ownerName, meId }: {
       </Box>
     );
   }
-  // (FIX-3 · 재검증2 REV2-N5) 작성 중 청구서가 둘 이상이면 청구서마다 준비한 사람·건수·링크를 적는다 — 전에는 첫 청구서(drafts[0])만 말하고
+  // 작성 중 청구서가 둘 이상이면 청구서마다 준비한 사람·건수·링크를 적는다 — 전에는 첫 청구서(drafts[0])만 말하고
   // '외 1개'로 줄여, 가족이 준비한 청구서가 뒤에 있으면 누가 준비했는지도, 그 청구서로 가는 길도 보이지 않았다.
   // 병원 이름은 적지 않는다(사람이 고친 이름이 꼬리표 없이 옮겨 가지 않게) — 첫 진료 날짜로 가린다
   const byOther = drafts.some((d) => d.draftedBy !== meId);
@@ -178,7 +177,7 @@ function DraftNotice({ drafts, isOwner, ownerName, meId }: {
   );
 }
 
-/** (6차 A12) 보낸 뒤 '뒤로' 왔을 때 — 고른 진료는 이미 보냈다 */
+/** 보낸 뒤 '뒤로' 왔을 때 — 고른 진료는 이미 보냈다 */
 function SentNotice({ sent }: { sent: { id: string; cases: { hospitalName: string }[]; statusLabel: string }[] }) {
   return (
     <Box kind="good" icon="✓" role="status" title="이미 보냈어요">

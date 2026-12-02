@@ -1,5 +1,5 @@
 /**
- * 서버 안 주기 (6차 A04): settleDueClaims 를 SETTLE_TICK_MS(기본 30초, 0 이면 끔)마다 부른다. src/instrumentation.ts 가 서버가 뜰 때 한 번 부른다.
+ * 서버 안 주기: settleDueClaims 를 SETTLE_TICK_MS(기본 30초, 0 이면 끔)마다 부른다. src/instrumentation.ts 가 서버가 뜰 때 한 번 부른다.
  * 프로세스에 타이머는 하나 — 개발 서버가 모듈을 다시 읽어도(HMR) 두 번 돌지 않게 globalThis 에 둔다. vitest(VITEST)에서는 켜지 않는다.
  * 여러 프로세스가 함께 돌려도 같은 알림이 두 번 가지 않는다(settleDueClaims 의 조건부 기록).
  */

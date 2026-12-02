@@ -863,18 +863,30 @@ scenario("E", "거부 사례 — 카드 전표 · 남의 서류 · 같은 서류
 
 // ───────────────────────── H. 가입 시기가 다른 세 사람 ─────────────────────────
 
-/** 청구 대상이 아닌 진료의 사유 묶음을 펼쳐 그 안의 글을 읽는다 */
 /**
- * 처음 화면의 '내 보험' 카드 글. (6차 검증 P3) 가입한 날·세대·자기부담·특약은 '가입한 날·자기부담·특약 보기'로 접혀 있다 —
- * 펼친 뒤에 읽는다 (보험 이름은 접지 않는다)
+ * 처음 화면의 '내 보험' 카드 글. 가입한 날·세대·자기부담·특약은 '가입한 날·자기부담·특약 보기'로 접혀 있다 —
+ * 펼친 뒤에 읽는다 (보험 이름은 접지 않는다).
+ * '결과 보기'는 router.refresh() 로 첫 화면을 새로 그리는데, 동의 화면에도 같은 카드가 있다. 새로 그리기 전에 옛 카드를 펼치면 새 카드가 접힌 채로
+ * 들어와 접힌 글을 읽었다(한 번 실패). 그래서 '결과 보기' 단추가 사라지고(새로 그리기 끝) 카드가 보인 뒤에 펼치고, 펼친 내용('가입한 날' 칸)이
+ * 보일 때까지 기다린다 — 그새 다시 그려져 접히면 한 번 더 편다. 끝내 펼쳐지지 않으면 접힌 글을 읽지 않고 실패한다
  */
 async function policyText(c) {
-  const card = c.page.getByRole("region", { name: "내 보험" });
-  const more = card.locator("details.policy-more:not([open]) > summary");
-  if (await more.count()) await more.click();
+  const p = c.page;
+  await p.getByRole("button", { name: "결과 보기" }).waitFor({ state: "detached", timeout: 30_000 });
+  const card = p.getByRole("region", { name: "내 보험" });
+  await card.waitFor({ state: "visible" });
+  await c.settle();
+  const details = card.locator("details.policy-more");
+  const body = details.locator("dl.fields");
+  for (let i = 0; i < 3 && !(await body.isVisible()); i++) {
+    if (!(await details.evaluate((d) => d.open))) await details.locator("> summary").click();
+    await body.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {});
+  }
+  ok(await body.isVisible(), "'내 보험' 카드의 '가입한 날·자기부담·특약 보기'가 펼쳐지지 않음");
   return c.text(card);
 }
 
+/** 청구 대상이 아닌 진료의 사유 묶음을 펼쳐 그 안의 글을 읽는다 */
 async function skippedGroup(c, label) {
   const region = c.page.getByRole("region", { name: /청구 대상이 아닌 진료/ });
   const group = region.getByRole("group").filter({ hasText: label });

@@ -6,7 +6,7 @@
  * 현금으로 내고 실손24 에도 연계되지 않은 기관의 진료는 여기서 찾을 수 없다 — 그런 건은 영수증을 올려야 생긴다(의도된 한계).
  */
 import { audit, helpersOf, markLinked, type Ctx } from "../core";
-// 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
+// 알림은 문구 규칙(링크·전화번호·계좌번호 0)을 보는 notice.notify 로 보낸다
 import { notify } from "./notice";
 import { all, demoNow, run, tx } from "../db";
 import { deptsOf, findHospitalByName } from "../hospital";
@@ -73,7 +73,7 @@ export function findGaps(ctx: Ctx): FindResult {
       }
       // 카드 결제로 먼저 찾아 둔 건(병원 기록과 아직 잇지 못한 것)과 같은 진료인가: 병원 + 결제일(= 진료 종료일) + 금액.
       // 금액은 찾을 때의 결제 금액(foundPaid)으로도 본다 — 영수증을 읽어 paid 가 바뀌었어도 같은 진료다.
-      // 청구서에 담겼거나 보낸 건도 짝으로 본다. 빼면 같은 진료가 새 실손24 건으로 하나 더 생겨 두 번 접수됐다 (v3 검토 flow-1).
+      // 청구서에 담겼거나 보낸 건도 짝으로 본다. 빼면 같은 진료가 새 실손24 건으로 하나 더 생겨 두 번 접수됐다.
       // 그런 건은 병원 기록과 잇기만 하고 경로·단계는 바꾸지 않는다(canReroute 가 거짓)
       const same = cases.find((c) =>
         !c.visitId && normName(c.hospitalName) === normName(ref.hospitalName) && c.endDate === ref.endDate
@@ -129,7 +129,7 @@ export function findGaps(ctx: Ctx): FindResult {
       createdIds.push(made.id);
     }
 
-    // (6차 검증 ADV-09) 동의를 거둘 때 남긴 '이미 다른 곳에서 청구했어요' 표시: 같은 원본 진료(병원 진료 기록·카드 결제)의 건을 다시
+    // 동의를 거둘 때 남긴 '이미 다른 곳에서 청구했어요' 표시: 같은 원본 진료(병원 진료 기록·카드 결제)의 건을 다시
     // claimed_elsewhere 로 둔다(건 화면에서 되돌릴 수 있다). 쓴 표시는 지운다 — 이제 건이 그 표시를 갖는다. 맞는 건이 없으면(병원이 응답하지
     // 않아 이번에 빠짐 등) 다음 찾기를 위해 남긴다
     for (const m of all<{ rowid: number; visitId: string | null; cardPaymentId: string | null }>(
@@ -143,7 +143,7 @@ export function findGaps(ctx: Ctx): FindResult {
 
     adoptOrphans(subject);
     refreshStages(subject);
-    // (6차 A10) 새로 찾은 건까지 넣어 이상 신호를 다시 정한다 (같은 진료가 올린 서류로 먼저 생겼던 경우 등)
+    // 새로 찾은 건까지 넣어 이상 신호를 다시 정한다 (같은 진료가 올린 서류로 먼저 생겼던 경우 등)
     refreshAnomalies(subject);
     // 화면에 보이는 시각이라 시연 시계(날짜는 today())를 쓴다
     markLinked(subject.id, syncedAt);

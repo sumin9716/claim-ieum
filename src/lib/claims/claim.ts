@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { AppError, activeDelegation, audit, getUser, helpersOf, type Ctx } from "../core";
-// 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
+// 알림은 문구 규칙(링크·전화번호·계좌번호 0)을 보는 notice.notify 로 보낸다
 import { noticeName, notify } from "./notice";
 import { demoNow, today, tx } from "../db";
 import { josa, koDate, won } from "../format";
@@ -41,7 +41,7 @@ import { belowRoughOf, belowRoughText, mayNotPayFor, premiumNotice, rangeIs, ran
 export interface ClaimCaseView {
   id: string;
   hospitalName: string;
-  /** (6차 검증 ADV-01) 등록된 기관 id — 없으면 hospitalName 은 사진에서 읽거나 사람이 고친 이름이다(알림에는 옮기지 않는다) */
+  /** 등록된 기관 id — 없으면 hospitalName 은 사진에서 읽거나 사람이 고친 이름이다(알림에는 옮기지 않는다) */
   hospitalId: string | null;
   date: string;
   endDate: string;
@@ -53,7 +53,7 @@ export interface ClaimCaseView {
   heldPaid: number | null;
   /** 이 건의 예상 보험금. 실손24 로 보낼 건은 서류 검토가 끝나기 전까지 범위다 */
   estimate: CaseEstSnap;
-  /** 서류를 읽어 확정한 금액이 보낼 때의 어림보다 적으면 그 까닭 (보상 제외 항목 이름·금액). 아니면 null (v3 2차 검토 R2-9) */
+  /** 서류를 읽어 확정한 금액이 보낼 때의 어림보다 적으면 그 까닭 (보상 제외 항목 이름·금액). 아니면 null */
   belowRough: BelowRough | null;
 }
 
@@ -69,25 +69,25 @@ export interface ClaimView extends Claim {
   waitingForOwner: boolean;
   /**
    * 지금 보내는 중인가 (본인이 '보내기'를 눌렀고 실손24 전송·접수가 끝나지 않음). 이때는 지우기·빼기·다시 보내기가 409 다
-   * (v3 2차 검토 R2-1). 화면은 단추 대신 '보내고 있어요'를 보여 주면 된다
+   *. 화면은 단추 대신 '보내고 있어요'를 보여 주면 된다
    */
   sending: boolean;
   draftedByName: string;
   /** 가족이 작성했는가 */
   draftedByOther: boolean;
   /**
-   * (6차 검증 ADV-04) 작성 중에 마지막으로 담긴 진료를 바꾼 사람(이 진료 빼기 · 뒤로 → 다시 고르기)과 그 이름. 바꾼 적이 없으면 null.
+   * 작성 중에 마지막으로 담긴 진료를 바꾼 사람(이 진료 빼기 · 뒤로 → 다시 고르기)과 그 이름. 바꾼 적이 없으면 null.
    * 보내기 화면은 본인이 아닌 사람이 고쳤으면 '○○ 님이 고쳤어요'를 단추 위에 보인다
    */
   revisedBy: string | null;
   revisedByName: string | null;
   /**
-   * (6차 A12) draftClaim 이 새 청구서를 만들지 않고, 고른 진료와 겹치는 같은 사람의 작성 중 청구서를 고쳐 돌려줬으면 true (그 응답에만 있다).
+   * draftClaim 이 새 청구서를 만들지 않고, 고른 진료와 겹치는 같은 사람의 작성 중 청구서를 고쳐 돌려줬으면 true (그 응답에만 있다).
    * 화면은 '준비해 둔 청구서를 고쳤어요'라고 말하면 된다
    */
   revised?: boolean;
   /**
-   * (6차 검증 ADV-02) draftClaim 이 고른 건 가운데 빼고 담은 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)과 그 까닭
+   * draftClaim 이 고른 건 가운데 빼고 담은 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)과 그 까닭
    * ('같은 진료로 보이는 1건은 빼고 담았어요 — 확인해 주세요'). 그 응답에만 있고, 뺀 것이 없으면 없다. 뺀 건은 '받을 돈' 목록에 그대로 남는다
    */
   excluded?: { caseId: string; why: string }[];
@@ -113,7 +113,7 @@ export interface ClaimView extends Claim {
   };
   /** 지급 완료일 때의 지급액 (그 전에는 null) */
   paidAmount: number | null;
-  /** (6차 A04) 지급된 때(시연 시계). 지급 전이면 null — 지급 알림의 시각과 같다 */
+  /** 지급된 때(시연 시계). 지급 전이면 null — 지급 알림의 시각과 같다 */
   paidAt: string | null;
   /** 실제 절차라면 지급될 기한 (접수 후 3영업일). 보내기 전이면 null */
   payDue: string | null;
@@ -123,15 +123,15 @@ export interface ClaimView extends Claim {
   premium: PremiumView | null;
   /**
    * 서류를 읽어 확정한 지급 예정액이 보낼 때의 어림 범위보다 적으면 그 까닭(보상 제외 항목 이름·금액)을 모은 설명.
-   * 아니면 null (v3 2차 검토 R2-9). 건별 설명은 cases[].belowRough
+   * 아니면 null. 건별 설명은 cases[].belowRough
    */
   belowRough: BelowRough | null;
   /**
-   * 지급이 서류 검토를 기다리는 중이면 무엇을 기다리는지 (아니면 null). 실손24 로 받은 서류는 다 읽어야 지급된다 (v3 2차 검토 R2-2).
+   * 지급이 서류 검토를 기다리는 중이면 무엇을 기다리는지 (아니면 null). 실손24 로 받은 서류는 다 읽어야 지급된다.
    *   reading 받은 서류를 읽는 중 / unreadable 자동 다시 읽기까지 했는데 읽지 못한 서류가 있음(다시 읽기 가능) /
    *   failed 검토 작업이 실패함(다시 읽기 가능) / staff 보험사 담당자가 원본을 확인하는 중(모의) — 서류를 아직(다시) 읽는 중이어도
-   *   담당자 확인이 먼저이고 그 사실은 text 에 덧붙인다(R4-1) / confirm 본인이 받은 서류를 확인하기를 기다림(R3-2)
-   * statusLabel 은 이것과 같은 것을 말한다: confirm 이면 '서류 확인 대기', 담당자 확인 중이면 '보험사 담당자 확인 중' (R4-5)
+   *   담당자 확인이 먼저이고 그 사실은 text 에 덧붙인다/ confirm 본인이 받은 서류를 확인하기를 기다림
+   * statusLabel 은 이것과 같은 것을 말한다: confirm 이면 '서류 확인 대기', 담당자 확인 중이면 '보험사 담당자 확인 중'
    * since: 기다리기 시작한 때(보낸 때, 시연 시계). canRetry: 지금 '다시 읽기'를 누를 수 있는가. text: 쉬운 말 한두 문장
    */
   waitingForReview: {
@@ -141,18 +141,18 @@ export interface ClaimView extends Claim {
     failedDocs: number;
     text: string;
     /**
-     * (R3-2) what 이 confirm 일 때: 본인(또는 작성 권한이 있는 가족)이 확인하면 되는 받은 서류 — confirmDoc 으로 확인한다.
+     * what 이 confirm 일 때: 본인(또는 작성 권한이 있는 가족)이 확인하면 되는 받은 서류 — confirmDoc 으로 확인한다.
      * href 는 그 진료 건 화면의 확인 칸. 그 밖에는 빈 배열. 화면은 text 와 함께 '서류 확인하러 가기' 링크를 보여 주면 된다
      */
     confirmDocs: { docId: string; caseId: string | null; docType: string; label: string; href: string }[];
   } | null;
   /**
-   * (L5-6) 심사는 끝났는데 지급액이 0원일 때의 말 — 알림과 화면이 '보험금이 들어왔어요' 대신 쓴다. 그 밖에는 null.
+   * 심사는 끝났는데 지급액이 0원일 때의 말 — 알림과 화면이 '보험금이 들어왔어요' 대신 쓴다. 그 밖에는 null.
    * title: '심사가 끝났어요 — 받을 보험금이 없어요' · why: 왜 0원인지 한 문장(검토 결과의 0원 사유, 담당자 확인으로 0원이면 그 사실)
    */
   nothingPaid: { title: string; why: string } | null;
   /**
-   * (K1) 작성 중인 청구서를 지금 보낼 수 없는 까닭 — 담긴 건이 모두 '짝 건 없이 이 건만 보내면 공제를 따로 빼서 0원'이다.
+   * 작성 중인 청구서를 지금 보낼 수 없는 까닭 — 담긴 건이 모두 '짝 건 없이 이 건만 보내면 공제를 따로 빼서 0원'이다.
    * sendClaim 은 같은 글로 409 를 낸다. 화면은 보내기 단추 대신(또는 위에) 이 글을 보여 주면 된다. 보낼 수 있으면(보낸 청구서도) null
    */
   sendBlock: string | null;
@@ -161,21 +161,21 @@ export interface ClaimView extends Claim {
   /** 담당자가 원본으로 확인해 지급했을 때의 안내 (아니면 null) */
   staffNote: string | null;
   /**
-   * (R3-1) 보험사 담당자가 확인할 것 — 사람이 고친 영수증 금액이 카드 결제액(또는 실손24 진료내역의 낸 돈)과 다른 진료.
+   * 보험사 담당자가 확인할 것 — 사람이 고친 영수증 금액이 카드 결제액(또는 실손24 진료내역의 낸 돈)과 다른 진료.
    * 이런 청구는 보내도 저절로 지급되지 않고 담당자 확인(모의)으로 간다. 화면은 보내기 전에 text 를 보여 주면 된다. 없으면 빈 배열
    */
   insurerChecks: { caseId: string; text: string }[];
   /**
-   * (R3-3) 같은 날 공제를 함께 나누는 짝 건에 대한 안내.
+   * 같은 날 공제를 함께 나누는 짝 건에 대한 안내.
    *   added: 청구서를 만들 때 짝 건을 저절로 함께 넣었다 ('같은 날 내당약국 건도 함께 넣었어요 — 공제를 한 번만 빼요')
    *   separate: 짝 건이 이 청구서에 없다 — 따로 보내면 공제를 따로 빼서 덜 받을 수 있다(모의 규칙, 약관 확인 필요). 작성 중인 청구서에만 나온다.
-   *     청구서의 예상액은 담긴 건만으로 계산한 것이다 (v3 5차 K1 — 보험사가 계산하는 방식과 같게). 짝의 금액이 정해졌는지와 상관없이 나온다
+   *     청구서의 예상액은 담긴 건만으로 계산한 것이다 (보험사가 계산하는 방식과 같게). 짝의 금액이 정해졌는지와 상관없이 나온다
    * caseId: 이 청구서의 건, partnerIds: 짝 건
    */
   partnerNotes: {
     kind: "added" | "separate"; caseId: string; partnerIds: string[]; text: string;
     /**
-     * (K1) separate 일 때: 이 건만 보낼 때(이 청구서 기준 — 청구서의 예상액과 같다)와 짝 건까지 함께 담을 때의 이 건 금액 범위.
+     * separate 일 때: 이 건만 보낼 때(이 청구서 기준 — 청구서의 예상액과 같다)와 짝 건까지 함께 담을 때의 이 건 금액 범위.
      * 둘이 다르면 text 에 '함께 보내면 이 건은 …, 이 건만 보내면 …'이 들어 있다. alone.high 가 0 이면 이 건만 보내면 0원이다
      */
     alone?: { low: number; high: number };
@@ -184,15 +184,15 @@ export interface ClaimView extends Claim {
 }
 
 /**
- * 담당자 확인으로 넘어간 까닭 — 읽지 못한 서류가 있음 / 검토 결과에 사람이 확인할 것이 남음(R3-1·R3-2: 고친 금액 · 확인이 필요한 서류 ·
+ * 담당자 확인으로 넘어간 까닭 — 읽지 못한 서류가 있음 / 검토 결과에 사람이 확인할 것이 남음(고친 금액 · 확인이 필요한 서류 ·
  * 금액을 정하지 못한 진료) / 읽기가 너무 오래 걸림(보험사의 STAFF_AFTER_SEC)
  */
 function staffWhy(failedDocs: number, holds: readonly ReviewHold[] = []): string {
   if (failedDocs > 0) return "서류를 읽지 못해";
-  // 고친 금액: 카드 결제액과 달라서인지, 견줄 기록이 없거나 나눔만 옮겨서인지(L5-1)는 검토 결과의 글에 있다
+  // 고친 금액: 카드 결제액과 달라서인지, 견줄 기록이 없거나 나눔만 옮겨서인지는 검토 결과의 글에 있다
   const changed = holds.filter((h) => h.reason === "amount_changed");
   if (changed.length) return changed.every((h) => h.text.includes("카드 결제액과 달라요")) ? "고친 금액이 카드 결제액과 달라" : "사람이 고친 영수증 금액이 있어";
-  // (6차 A10) 이상 신호 — 같은 진료가 두 번 잡혔을 수 있음 · 고친 병원 정보가 등록된 병원과 맞지 않음 · 등록되지 않은 병원의 큰 금액
+  // 이상 신호 — 같은 진료가 두 번 잡혔을 수 있음 · 고친 병원 정보가 등록된 병원과 맞지 않음 · 등록되지 않은 병원의 큰 금액
   const odd = holds.filter((h) => h.reason === "anomaly");
   if (odd.length) {
     return odd.some((h) => h.kind === "same_visit" || h.kind === "receipt_reused" || h.kind === "duplicate_suspect")
@@ -204,7 +204,7 @@ function staffWhy(failedDocs: number, holds: readonly ReviewHold[] = []): string
 }
 /**
  * 담당자 확인 중의 글. reading 이면 받은 서류를 아직(또는 다시) 읽는 중이다 — 담당자 확인이 먼저이고, 읽는 사실은 덧붙인다
- * (v3 4차 검토 R4-1: 상태 줄은 '보험사 담당자 확인 중'인데 아래 상자가 '서류를 읽는 중이라 지급을 기다려요'라 서로 어긋났다).
+ * (상태 줄은 '보험사 담당자 확인 중'인데 아래 상자가 '서류를 읽는 중이라 지급을 기다려요'라 서로 어긋났다).
  * 읽기가 끝나 검토 결과가 정리되면 보험사는 담당자 확인 없이 심사를 잇는다(insurer 의 staffCheck 는 정리되지 않은 결과에만 needed).
  */
 const staffWaitText = (failedDocs: number, holds: readonly ReviewHold[] = [], reading: "first" | "again" | null = null) =>
@@ -212,7 +212,7 @@ const staffWaitText = (failedDocs: number, holds: readonly ReviewHold[] = [], re
   + (reading ? `서류도 ${reading === "again" ? "다시" : "아직"} 읽고 있어요 — 다 읽으면 담당자 확인 없이 바로 심사가 이어질 수 있어요.`
     : failedDocs > 0 ? "'다시 읽기'로 서류를 읽어 내면 바로 심사가 이어져요." : "그동안 따로 하실 일은 없어요.");
 
-/** 상태 줄 — 지급이 기다리는 것과 같은 것을 말한다 (R4-1·R4-5). 본인 확인을 기다리면 '서류 확인 대기', 담당자 확인이면 '보험사 담당자 확인 중' */
+/** 상태 줄 — 지급이 기다리는 것과 같은 것을 말한다. 본인 확인을 기다리면 '서류 확인 대기', 담당자 확인이면 '보험사 담당자 확인 중' */
 export const CONFIRM_WAIT_LABEL = "서류 확인 대기";
 export const STAFF_WAIT_LABEL = "보험사 담당자 확인 중";
 
@@ -224,13 +224,13 @@ function waitingOf(r: ClaimRow, received: InboxRow | undefined, failedDocs: numb
   const canRetry = !reading && (r.reviewState === "failed" || (r.reviewState === "partial" && failedDocs > 0));
   const base = { since, canRetry, failedDocs, confirmDocs: [] as NonNullable<ClaimView["waitingForReview"]>["confirmDocs"] };
   const holds = received.review?.holds ?? [];
-  // 보험사가 담당자 확인으로 넘겼으면 그것이 먼저다 — 읽는 중이어도 (2차 R2-2, 4차 R4-1). 다만 본인 확인을 기다리는 서류가 있으면
+  // 보험사가 담당자 확인으로 넘겼으면 그것이 먼저다 — 읽는 중이어도. 다만 본인 확인을 기다리는 서류가 있으면
   // 그 확인이 먼저 할 수 있는 일이라 아래 'confirm' 이 앞선다 (읽는 중에는 확인 칸이 열리지 않으므로 둘이 겹치지 않는다)
   if (reading && received.staffCheck === "needed") {
     return { what: "staff", ...base, text: staffWaitText(failedDocs, holds, received.review ? "again" : "first") };
   }
   if (reading) return { what: "reading", ...base, text: "서류를 읽는 중이라 지급을 기다려요. 다 읽으면 금액이 정해져요." };
-  // 받은 서류에 확인이 필요한 곳이 있으면 본인(또는 가족)이 확인할 수 있다 — 확인하면 검토 결과가 다시 붙어 심사가 이어진다 (R3-2)
+  // 받은 서류에 확인이 필요한 곳이 있으면 본인(또는 가족)이 확인할 수 있다 — 확인하면 검토 결과가 다시 붙어 심사가 이어진다
   const confirmable = b.docs.filter((d) => d.claimId === r.id && d.source === "s24" && d.readState === "done" && d.status === "review");
   if (confirmable.length && receivedConfirmBlock(r.id) === null) {
     return {
@@ -262,7 +262,7 @@ function waitingOf(r: ClaimRow, received: InboxRow | undefined, failedDocs: numb
 
 const nameOf = (id: string | null) => (id ? getUser(id)?.name ?? "알 수 없음" : null);
 
-/** 지급액이 0원으로 끝난 청구의 제목 (알림·화면 공용 — L5-6) */
+/** 지급액이 0원으로 끝난 청구의 제목 (알림·화면 공용) */
 export const NOTHING_PAID_TITLE = "심사가 끝났어요 — 받을 보험금이 없어요";
 /**
  * 왜 0원인지 한 문장. 검토 결과의 0원 사유 줄('병원 날짜 통원: 낸 돈이 공제금액보다 적어 …')에서 사유만 꺼낸다.
@@ -286,7 +286,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
   const received = r.state === "sent" && r.receiptNo ? insurerClaim(r.receiptNo, now) : undefined;
   const status = received?.status ?? null;
   const staffCheck = received?.staffCheck ?? null;
-  // 담당자가 원본으로 정해 지급한 청구(v3 5차 검토 L5-8): 건별 금액은 담당자가 정한 금액이다 — 지급 전의 어림·'고친 금액은 담당자가 확인해요'를
+  // 담당자가 원본으로 정해 지급한 청구: 건별 금액은 담당자가 정한 금액이다 — 지급 전의 어림·'고친 금액은 담당자가 확인해요'를
   // 그대로 두면 '지급된 보험금 3,280원' 아래에 '예상 보험금 (어림) 1,720원~1,960원'이 남는다. 저장된 caseEst 는 건드리지 않고 보기에서만 바꾼다
   const staffPaid = staffCheck === "done" && !!received?.staff;
   const staffAmounts = staffPaid ? received!.staff!.caseAmounts ?? null : null;
@@ -303,7 +303,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     const hold = heldDoc ? amountHoldOf(heldDoc.parsed) : null;
     return [{
       id, hospitalName: c.hospitalName, hospitalId: c.hospitalId, date: c.date, endDate: c.endDate, kind: c.kind, route: c.route,
-      // 견줄 결제 기록이 없는 건(L5-1)은 찾을 때의 낸 돈이 없다 — 어림에 쓴 서류에서 읽은 금액을 보인다
+      // 견줄 결제 기록이 없는 건은 찾을 때의 낸 돈이 없다 — 어림에 쓴 서류에서 읽은 금액을 보인다
       paid: hold ? hold.found ?? hold.ocrReceipt ?? c.paid : c.paid, heldPaid: hold && !staffPaid ? hold.receipt : null, estimate,
       belowRough: staffPaid ? null : belowRoughOf(c, estimate, sentEst?.[id]),
     }];
@@ -325,7 +325,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
   } = r;
   const sendingNow = state === "sending";
   const waiting = waitingOf(r, received, failedDocs, b);
-  // 담당자가 정해 지급했으면 청구서의 금액도 지급액이다 (L5-8)
+  // 담당자가 정해 지급했으면 청구서의 금액도 지급액이다
   const settledByStaff = staffPaid && received!.paidAmount != null ? received!.paidAmount : null;
   const estLow = settledByStaff ?? rowLow, estHigh = settledByStaff ?? rowHigh, estExact = settledByStaff !== null ? true : rowExact;
   return {
@@ -348,7 +348,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     cases,
     s24Cases: cases.filter((c) => c.route === "s24").length,
     paperCases: cases.filter((c) => c.route === "paper").length,
-    // 진행 수는 읽기가 끝난 서류 수라 전체를 넘지 않는다 — 그래도 화면에는 넘게 보이지 않게 한 번 더 막는다 (ENG-01)
+    // 진행 수는 읽기가 끝난 서류 수라 전체를 넘지 않는다 — 그래도 화면에는 넘게 보이지 않게 한 번 더 막는다
     review: { state: reviewState, total: reviewTotal, done: Math.min(reviewDone, reviewTotal), error: reviewError, result: received?.review ?? null },
     paidAmount: received?.paidAmount ?? null,
     paidAt: received?.paidAt ?? null,
@@ -359,7 +359,7 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
     belowRough,
     waitingForReview: waiting,
     staffCheck,
-    // 사진 서류만 낸 청구에는 병원이 보낸 서류가 없다 — 담당자가 병원에 진료비 내역을 확인한 것으로 친다(모의) (v3 5차 검토 L5-7)
+    // 사진 서류만 낸 청구에는 병원이 보낸 서류가 없다 — 담당자가 병원에 진료비 내역을 확인한 것으로 친다(모의)
     staffNote: staffCheck !== "done" ? null
       : r.transmissionNo ? "보험사 담당자가 원본 서류로 확인해 지급했어요(모의). 지급액은 병원이 보낸 원본 기록으로 산정한 금액이에요."
         : "보험사 담당자가 병원 진료비 내역으로 확인해 지급했어요(모의). 지급액은 담당자가 정한 금액이에요.",
@@ -371,22 +371,22 @@ function toView(b: Board, r: ClaimRow, now: Date): ClaimView {
   };
 }
 
-/** 작성 중인 청구서를 보낼 수 없는 까닭 (K1 — 담긴 건이 모두 '이 건만 보내면 0원'). 보낼 수 있으면 null */
+/** 작성 중인 청구서를 보낼 수 없는 까닭 (담긴 건이 모두 '이 건만 보내면 0원'). 보낼 수 있으면 null */
 function sendBlockOf(b: Board, r: ClaimRow): string | null {
   const cases = r.caseIds.map((id) => b.cases.find((c) => c.id === id)).filter((c): c is CaseRow => !!c);
-  // 중복 의심 건은 청구서에 0원으로 적지만(draftSnap) 담당자가 정한다 — 고친 금액(held)처럼 막지 않는다 (6차 검증 ADV-02)
+  // 중복 의심 건은 청구서에 0원으로 적지만(draftSnap) 담당자가 정한다 — 고친 금액(held)처럼 막지 않는다
   return zeroAloneProblem(b, cases, (id) => ({
     high: r.caseEst[id]?.high ?? b.est.get(id)?.estimate.high ?? 0,
     held: b.est.get(id)?.reason === "held" || cases.some((c) => c.id === id && suspectIn(b, c)),
   }), "send");
 }
 
-/** 고친 금액 때문에 담당자에게 넘기는 진료의 짧은 말 (R3-1) */
+/** 고친 금액 때문에 담당자에게 넘기는 진료의 짧은 말 */
 const heldShort = (c: CaseRow, h: Pick<AmountHoldRecord, "kind">) => `${holdWhy(c, h)} — 보험사 담당자가 확인해요(모의)`;
 
 /**
- * 이 건과 공제를 함께 나누는데 이 청구서에 없는 다른 건 — 청구서는 담긴 건만으로 계산하므로(K1) 이 건에서 공제를 따로 뺀다.
- * 짝의 금액이 정해졌는지와 상관없다 (v3 5차 L5-2·L5-3 — 전에는 금액이 정해지지 않은 짝만 셌는데, 고친 금액(held) 건은 '정해진' 것으로
+ * 이 건과 공제를 함께 나누는데 이 청구서에 없는 다른 건 — 청구서는 담긴 건만으로 계산하므로 이 건에서 공제를 따로 뺀다.
+ * 짝의 금액이 정해졌는지와 상관없다 (전에는 금액이 정해지지 않은 짝만 셌는데, 고친 금액(held) 건은 '정해진' 것으로
  * 잘못 세어 경고 없이 0원이 지급됐고, 둘 다 확정된 짝을 따로 보내면 순서에 따라 지급액이 달랐다).
  * sent: 이미 따로 보낸 짝도 넣는다 (검토 결과의 '따로 청구해' 줄). 아니면 아직 함께 담을 수 있는 짝만 (청구서의 경고)
  */
@@ -397,8 +397,8 @@ function apartPartners(b: Board, c: CaseRow, inClaim: ReadonlySet<string>, sent 
 }
 
 /**
- * 청구서의 건 c 를 짝 건과 함께 보낼 때와 지금(이 청구서만으로)의 금액을 견준 말 — 달라질 때만 (K1). 같으면 빈 글.
- * 경고는 언제나 '따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — …)'로 끝난다 (R3-3 — 화면·전 구간 시험이 이 말을 본다)
+ * 청구서의 건 c 를 짝 건과 함께 보낼 때와 지금(이 청구서만으로)의 금액을 견준 말 — 달라질 때만. 같으면 빈 글.
+ * 경고는 언제나 '따로 보내면 공제를 따로 빼서 덜 받을 수 있어요(모의 규칙 — …)'로 끝난다 (화면·전 구간 시험이 이 말을 본다)
  */
 function apartAmounts(alone: CaseEstSnap | undefined, tog: Pick<Estimate, "low" | "high"> | undefined): string {
   if (!alone || !tog || (alone.low === tog.low && alone.high === tog.high)) return "";
@@ -424,7 +424,7 @@ function partnerNotesOf(b: Board, r: ClaimRow): ClaimView["partnerNotes"] {
     return c && ps.length ? [{ c, ps }] : [];
   });
   if (!apart.length) return notes;
-  // 짝 건까지 한 청구서에 담았다면 얼마였을지 — 금액이 달라지면(특히 0원이 되면) 보내기 전에 그 금액과 까닭을 말한다 (K1)
+  // 짝 건까지 한 청구서에 담았다면 얼마였을지 — 금액이 달라지면(특히 0원이 되면) 보내기 전에 그 금액과 까닭을 말한다
   const withPartners = estimateIfClaimed(b, new Set([...r.caseIds, ...apart.flatMap((x) => x.ps.map((m) => m.id))]), r.id);
   for (const { c, ps } of apart) {
     const names = [...new Set(ps.map((m) => m.hospitalName))].join("·");
@@ -450,7 +450,7 @@ function viewOf(user: User, claimId: string): ClaimView {
 /**
  * 그 사람의 청구서 전부: 작성 중(본인 보내기 대기)인 것과 보낸 것, 최근 것부터.
  * 보기 전에 그 사람의 '때가 된 일'(settleClaimsFor — 지급·담당자 확인 알림, 멈춘 검토·보내기)을 한다. 서버 안 주기와 내부 tick(settleDueClaims)도
- * 같은 함수를 부르므로, 화면을 열지 않아도 알림이 가고 화면을 열어도 두 번 가지 않는다 (6차 A04 · ENG-08).
+ * 같은 함수를 부르므로, 화면을 열지 않아도 알림이 가고 화면을 열어도 두 번 가지 않는다.
  */
 export function claimsOf(userId: string): ClaimView[] {
   const user = getUser(userId);
@@ -461,12 +461,12 @@ export function claimsOf(userId: string): ClaimView[] {
   return b.claims.map((r) => toView(b, r, now));
 }
 
-/** 알림 글의 '어디' — 병원 이름은 등록 기관의 것만, 아니면 '등록되지 않은 병원' (6차 검증 ADV-01) */
+/** 알림 글의 '어디' — 병원 이름은 등록 기관의 것만, 아니면 '등록되지 않은 병원' */
 const whereOf = (v: Pick<ClaimView, "cases">) =>
   v.cases.length > 1 ? `${noticeName(v.cases[0])} 등 ${v.cases.length}건` : v.cases[0] ? noticeName(v.cases[0]) : "청구하신 진료";
 
 /**
- * 한 사람의 보낸 청구에서 때가 된 일을 한다 (6차 A04 — settleDueClaims 와 화면 조회가 함께 쓰는 한 곳):
+ * 한 사람의 보낸 청구에서 때가 된 일을 한다 (settleDueClaims 와 화면 조회가 함께 쓰는 한 곳):
  *   ① 보내는 중에 멈춘 청구서 되살핌 ② 리스가 끝났거나 줄에서 사라진 서류 검토 다시 시작
  *   ③ 지급 완료 알림(본인·연결된 가족) — paidNotified 를 조건부 UPDATE(0 → 1)로 바꾼 호출만 보낸다. 알림 시각은 실제 지급 시각
  *   ④ 담당자 확인으로 넘어간 알림 — 알림 기록(ci_notices 'staff:<청구서>')을 처음 남긴 호출만 보낸다
@@ -489,7 +489,7 @@ export function settleClaimsFor(user: User, now: Date = new Date()): { paid: num
     if (!r) continue;
     const v = toView(b, r, now);
     // 지급 알림은 한 번만, 서류 검토 결과의 지급액으로 보낸다. 우체국보험은 실손24 서류를 다 읽은 검토 결과가 붙기 전에는
-    // '심사 중'에 머문다(insurer). 그래도 이쪽에서 검토가 아직 도는 중이면 어림 금액이 나가지 않게 기다린다 (v3 검토 money-4·flow-2)
+    // '심사 중'에 머문다(insurer). 그래도 이쪽에서 검토가 아직 도는 중이면 어림 금액이 나가지 않게 기다린다
     const reviewing = r.reviewState === "queued" || r.reviewState === "running";
     if (v.status === "paid" && v.paidAmount !== null && !reviewing) {
       const amount = v.paidAmount;
@@ -499,13 +499,13 @@ export function settleClaimsFor(user: User, now: Date = new Date()): { paid: num
         if (!markPaidNotified(r.id)) return 0;
         let n = 0;
         if (v.nothingPaid) {
-          // 들어온 돈이 없는데 '보험금 0원이 들어왔어요 … 계좌로 지급됐어요'라고 하지 않는다 — 심사가 끝났고 왜 0원인지 말한다 (v3 5차 검토 L5-6)
+          // 들어온 돈이 없는데 '보험금 0원이 들어왔어요 … 계좌로 지급됐어요'라고 하지 않는다 — 심사가 끝났고 왜 0원인지 말한다
           const body = `${where}: ${v.nothingPaid.why} 모의 심사라 실제 결과는 아니에요.`;
           notify(user.id, "paid", v.nothingPaid.title, body, "/claims", at);
           n++;
           for (const h of helpersOf(user.id)) { notify(h.delegateId, "paid", `${user.name} 님의 청구 ${v.nothingPaid.title}`, body, "/family", at); n++; }
         } else {
-          // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 6차 A14r 알림 문구 규칙). 어느 계좌인지는 청구 내역 화면에 있다
+          // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 알림 문구 규칙). 어느 계좌인지는 청구 내역 화면에 있다
           notify(user.id, "paid", `보험금 ${josa(won(amount), "이/가")} 들어왔어요`, `${where}의 보험금이 본인 명의 계좌로 지급됐어요. 모의 심사라 실제 지급은 아니에요.`, "/claims", at);
           n++;
           for (const h of helpersOf(user.id)) {
@@ -517,7 +517,7 @@ export function settleClaimsFor(user: User, now: Date = new Date()): { paid: num
       });
       if (sent) { out.paid++; out.notified += sent; }
     }
-    // 받은 서류를 읽지 못해 담당자 확인으로 넘어가면 한 번 알린다 — 왜 지급이 멈췄는지 알 수 있게 (v3 2차 검토 R2-2)
+    // 받은 서류를 읽지 못해 담당자 확인으로 넘어가면 한 번 알린다 — 왜 지급이 멈췄는지 알 수 있게
     if (v.staffCheck === "needed") {
       const where = whereOf(v);
       const failed = v.waitingForReview?.failedDocs ?? 0;
@@ -562,7 +562,7 @@ export class MissingDocsError extends AppError {
 
 const KIND_LABEL: Record<VisitKind, string> = { outpatient: "통원", inpatient: "입원", pharmacy: "약국" };
 
-/** (6차 검증 ADV-02) 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심)인가 — 끝난 건은 아니다 (view.isSuspect 와 같은 판단) */
+/** 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심)인가 — 끝난 건은 아니다 (view.isSuspect 와 같은 판단) */
 function suspectIn(b: Board, c: Pick<CaseRow, "id" | "stage" | "skipReason">): boolean {
   const a = b.anomalies.get(c.id);
   return !!a && !a.inTotal && !isDead(c);
@@ -570,8 +570,8 @@ function suspectIn(b: Board, c: Pick<CaseRow, "id" | "stage" | "skipReason">): b
 
 /**
  * 청구서에 적는 건의 예상액 (draftClaim·removeFromDraft 가 함께 쓴다). 이 청구서에 담는 건만으로 계산한 금액(e)에서
- *   (6차 검증 P6) '받지 못할 수도 있어요' 건은 건 보기와 같이 작은 쪽(low·amount)을 0원으로 — 어림일 때만 (view.mayNotPayFor)
- *   (6차 검증 ADV-02) 중복 의심 건은 0원으로 센다 — 받을 돈 합계에 세지 않는 건이라 청구서에서도 같은 진료를 두 번 세지 않는다.
+ *   '받지 못할 수도 있어요' 건은 건 보기와 같이 작은 쪽(low·amount)을 0원으로 — 어림일 때만 (view.mayNotPayFor)
+ *   중복 의심 건은 0원으로 센다 — 받을 돈 합계에 세지 않는 건이라 청구서에서도 같은 진료를 두 번 세지 않는다.
  *     보내면 보험사 담당자가 원본으로 확인해 정한다(모의) — 0원이라고 청구서를 막지는 않는다(sendBlockOf · zeroAloneProblem 의 held 와 같게)
  */
 function draftSnap(b: Board, c: CaseRow, e: Pick<Estimate, "amount" | "low" | "high" | "exact">): CaseEstSnap {
@@ -580,13 +580,13 @@ function draftSnap(b: Board, c: CaseRow, e: Pick<Estimate, "amount" | "low" | "h
   return { amount: e.amount, low: e.low, high: e.high, exact: e.exact };
 }
 
-/** (6차 검증 ADV-02) 다른 건과 함께 골라 빼고 담은 중복 의심 건의 까닭 */
+/** 다른 건과 함께 골라 빼고 담은 중복 의심 건의 까닭 */
 const EXCLUDED_TEXT = (n: number) => `같은 진료로 보이는 ${n}건은 빼고 담았어요 — 확인해 주세요. 그 건은 '받을 돈' 목록에 그대로 있어요.`;
 /**
- * 청구서에 담는(담긴) 건이 모두 '이 건들만 보내면 0원'인가 (v3 5차 K1). 그렇다면 그 까닭을 말하는 글, 아니면 null.
+ * 청구서에 담는(담긴) 건이 모두 '이 건들만 보내면 0원'인가. 그렇다면 그 까닭을 말하는 글, 아니면 null.
  * 서류로 0원이 확정된 건은 청구 대상에서 빠진다(단계 skipped) — 짝 건 없이 보내 0원이 되는 건도 같은 규칙으로 청구서를 만들지 않고,
  * 만든 뒤 짝을 빼서 그렇게 된 청구서는 보낼 수 없다. 묶음 전체로는 받을 돈이 있어 건 자체는 청구 대상에 남고, 짝 건과 함께 담으면 된다.
- * 고친 금액 때문에 담당자가 금액을 정하는 건(held)은 어림이 0 이어도 보낼 수 있다(R4-6) — 그런 건이 있으면 막지 않는다.
+ * 고친 금액 때문에 담당자가 금액을 정하는 건(held)은 어림이 0 이어도 보낼 수 있다— 그런 건이 있으면 막지 않는다.
  * est: 이 청구서만으로 계산한 건의 금액(큰 쪽)과 held 여부
  */
 function zeroAloneProblem(b: Board, picked: readonly CaseRow[], est: (id: string) => { high: number; held: boolean } | undefined, doing: "draft" | "send"): string | null {
@@ -611,11 +611,11 @@ function zeroAloneProblem(b: Board, picked: readonly CaseRow[], est: (id: string
   return `${caseName(first)}는 같은 날 ${names} 건과 공제를 함께 나눠요.${withThem} 이 건만 보내면 공제를 따로 빼서 0원이라 ${verb}(${SEPARATE_RULE}). ${how}`;
 }
 
-/** 고른 진료가 작성 중인 청구서 여러 개에 나뉘어 있어 한 청구서로 고칠 수 없을 때 (6차 A12) */
+/** 고른 진료가 작성 중인 청구서 여러 개에 나뉘어 있어 한 청구서로 고칠 수 없을 때 */
 const SPLIT_DRAFTS_TEXT = "고른 진료가 작성 중인 청구서 여러 개에 나뉘어 있어요. 그 청구서를 열어 고치거나 지운 뒤 다시 골라 주세요.";
 
 /**
- * (6차 A12) 고른 진료와 겹치는 같은 사람의 작성 중 청구서.
+ * 고른 진료와 겹치는 같은 사람의 작성 중 청구서.
  *   replace  고른 건 가운데 그 청구서에 담긴 것이 있다 → 청구서를 고른 대로 바꾼다
  *   append   고른 건은 아무 청구서에도 없고, 고른 건만으로는 받을 돈이 없는데(이 건만 보내면 0원) 공제를 함께 나누는 같은 날 짝이 그 청구서에 있다 → 더한다
  * 겹치지 않으면 null. 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 + conflictClaimId 를 던진다
@@ -652,7 +652,7 @@ function draftOverlapOf(ctx: Ctx, b: Board, ids: readonly string[]): { claim: Cl
 }
 
 /**
- * (6차 검증 ADV-04) 다른 사람이 만든 작성 중 청구서와 겹칠 때의 409 글. 고르기 화면의 '뒤로 → 다음'으로는 만든 사람만 그 청구서를 고친다 —
+ * 다른 사람이 만든 작성 중 청구서와 겹칠 때의 409 글. 고르기 화면의 '뒤로 → 다음'으로는 만든 사람만 그 청구서를 고친다 —
  * 전에는 가족이 본인이 만든(그리고 본인이 내용을 보고 동의한) 청구서를 조용히 바꿨고, 본인은 본 것과 다른 청구를 보냈다(toctou).
  * 바꾸려면 그 청구서를 열어 '이 진료 빼기'(고친 사람이 남고 상대에게 알림)나 지우기를 한다
  */
@@ -674,7 +674,7 @@ function releaseDraft(subject: User, claimId: string): void {
  * 청구서를 만든다 (가족도 '작성까지' 허락받았으면 할 수 있다). 건은 "drafted" 가 되고 본인의 '보내기'를 기다린다.
  *   403 작성 권한 없음 · 400 고른 건이 없음 · 404 본인(subject)의 건이 아님 · 409 청구할 수 없는 단계
  *   409 MissingDocsError 서류가 모자람(.missing 에 목록)
- * (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 그 청구서를 고쳐 돌려준다(ClaimView.revised true — draftOverlapOf). 고칠 수 없으면 409 이고
+ * 같은 사람의 작성 중 청구서와 겹치면 그 청구서를 고쳐 돌려준다(ClaimView.revised true — draftOverlapOf). 고칠 수 없으면 409 이고
  *   AppError.extra.conflictClaimId(API 본문의 conflictClaimId)에 그 청구서 번호가 실린다. 이미 보낸 진료를 고른 409 에도 그 청구서 번호가 실린다
  */
 export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
@@ -693,7 +693,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     let b = loadBoard(subject);
     // 남의 건과 없는 건을 구별해 답하지 않는다
     if (ids.some((id) => !b.cases.some((c) => c.id === id))) throw new AppError("청구할 진료를 찾지 못했어요.", 404);
-    // ── (6차 A12) 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를 고친다 ──
+    // ── 같은 사람의 작성 중 청구서와 겹치면 새로 만들지 않고 그 청구서를 고친다 ──
     // 고른 건이 그 청구서에 있으면 고른 대로 바꾸고(뒤로 → 해제 → 다음: 뺀 건은 받을 돈으로 돌아간다), 고른 건만으로는 받을 돈이 없고 같은 날 짝이
     // 그 청구서에 있으면 그 청구서에 더한다. 그 청구서의 건을 잠시 풀어 아래의 같은 검사를 다시 하고, 걸리면 트랜잭션째 되돌려 청구서는 그대로 남는다.
     // 고칠 수 없으면(작성 중 청구서 둘에 나뉨 · 보내는 중) 409 와 conflictClaimId — 화면이 '그 청구서 열기'를 보인다
@@ -705,7 +705,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
       b = loadBoard(subject);
     }
     const byId = new Map(b.cases.map((c) => [c.id, c]));
-    // (6차 검증 ADV-02) 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)을 다른 건과 함께 골랐으면 빼고 담는다 — 짝과 한 청구서에
+    // 중복 의심 건(같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽)을 다른 건과 함께 골랐으면 빼고 담는다 — 짝과 한 청구서에
     // 담겨 같은 진료가 두 번 세지고, 청구 전체(정상 건 포함)가 담당자 확인에 묶였다. 의심 건만 따로 고르면 그대로 만든다(그 청구서만 담당자 확인)
     const odd = ids.filter((id) => byId.has(id) && suspectIn(b, byId.get(id)!));
     if (odd.length && odd.length < ids.length) {
@@ -719,10 +719,10 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
       if (problem) throw new AppError(problem, 409, c.claimId && c.stage === "claimed" ? { conflictClaimId: c.claimId } : undefined);
     }
     // 같은 날 공제를 함께 나누는 짝 건도 청구할 수 있으면 기본으로 함께 넣는다 — 청구서는 담긴 건만으로 계산하므로 따로 보내면 공제를
-    // 따로 빼서 덜 받는다(0원이 될 수 있다) (v3 3차 검토 R3-3, 이순돌 내당내과 1,150~1,320 → 0원). 사람이 빼면(removeFromDraft) 경고가 남는다.
-    // 짝의 금액이 정해졌는지·고른 건이 왜 어림인지와 상관없이 넣는다 (v3 5차 L5-2·L5-3 — 전에는 고른 건이 서류로 확정됐고 짝만 어림일 때만
+    // 따로 빼서 덜 받는다(0원이 될 수 있다) (이순돌 내당내과 1,150~1,320 → 0원). 사람이 빼면(removeFromDraft) 경고가 남는다.
+    // 짝의 금액이 정해졌는지·고른 건이 왜 어림인지와 상관없이 넣는다 (전에는 고른 건이 서류로 확정됐고 짝만 어림일 때만
     // 넣어, 둘 다 실손24 경로인 짝이나 고친 금액(held) 건의 짝은 빠졌다)
-    // 판단은 mates.addPartners 한 곳 — 건 보기의 waitMate(짝을 지금 함께 담을 수 없음)가 같은 판단을 쓴다 (6차 LOGIC-b)
+    // 판단은 mates.addPartners 한 곳 — 건 보기의 waitMate(짝을 지금 함께 담을 수 없음)가 같은 판단을 쓴다
     const added = addPartners(b, picked, pickedIds);
     for (const id of added.keys()) ids.push(id);
     if (picked.filter((c) => c.route === "s24" && c.visitId).length > MAX_VISITS_PER_TRANSMISSION) {
@@ -732,7 +732,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     // 서류: 올린 서류로 내는 건은 필요한 서류가 다 있어야 하고, 실손24 로 보내는 건은 병원이 보내지 않는 추가 서류가 미리 있어야 한다
     const together = new Set(ids);
     // 실손24 로 찾은 건인데 지금은 실손24 로 보낼 수 없으면(병원 연계가 풀림·준비 중 등) 종이 경로의 서류 요건을 본다.
-    // 올린 사진으로 요건이 채워지면 사진으로 낸다 (v3 검토 flow-3·flow-4). 응답 없음은 잠깐일 수 있어 사진이 다 있을 때만 바꾼다
+    // 올린 사진으로 요건이 채워지면 사진으로 낸다. 응답 없음은 잠깐일 수 있어 사진이 다 있을 때만 바꾼다
     const fallback = new Map(picked.map((c) => [c.id, s24Fallback(c, b.cases, b.docs, together)] as const));
     const missing: MissingDocs[] = picked.flatMap((c) => {
       const fb = fallback.get(c.id);
@@ -753,12 +753,12 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
     if (policyIds.size > 1) throw new AppError("계약이 다른 진료는 따로 청구해 주세요.", 409);
     const policyId = [...policyIds][0]!;
 
-    // 청구서의 예상액은 이 청구서에 담는 건만으로 계산한다 — 보험사가 계산하는 방식과 같게 (v3 5차 K1, 모의 규칙).
+    // 청구서의 예상액은 이 청구서에 담는 건만으로 계산한다 — 보험사가 계산하는 방식과 같게 (모의 규칙).
     // 전에는 묶음 전체 기준의 금액(짝 건이 빠져도 1,150~1,320원)을 적어, 보험사가 0원을 지급하는 것과 달랐다
     const id = `cl_${crypto.randomUUID().replaceAll("-", "").slice(0, 10)}`;
     const scoped = estimateIfClaimed(b, pickedIds, id);
     const caseEst: Record<string, CaseEstSnap> = {};
-    // 받지 못할 수도 있는 건은 작은 쪽 0원, 중복 의심 건은 0원 (draftSnap — 6차 검증 P6 · ADV-02)
+    // 받지 못할 수도 있는 건은 작은 쪽 0원, 중복 의심 건은 0원 (draftSnap)
     for (const c of picked) caseEst[c.id] = draftSnap(b, c, scoped.get(c.id)!.estimate);
     const snaps = Object.values(caseEst);
     const estHigh = snaps.reduce((s, e) => s + e.high, 0);
@@ -819,7 +819,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
   if (ctx.me.id !== subject.id) {
     notify(
       subject.id, "claim", `${ctx.me.name} 님이 청구서를 준비했어요`,
-      // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 6차 A14r 알림 문구 규칙). 청구서 화면에 본인 계좌가 보인다
+      // 계좌번호는 알림에 넣지 않는다(가린 번호도 — 알림 문구 규칙). 청구서 화면에 본인 계좌가 보인다
       `${view.cases.length}건, 예상 금액은 ${rangeIs(view.estLow, view.estHigh)}. 확인하고 보내기만 누르시면 돼요. 보험금은 본인 명의 계좌로만 들어와요.`,
       "/claims",
     );
@@ -830,7 +830,7 @@ export function draftClaim(ctx: Ctx, caseIds: string[]): ClaimView {
 /**
  * 청구서를 고치거나 지운 것을 알릴 상대: 가족이 했으면 본인, 본인이 했으면 그 청구서를 작성한 가족.
  * 다만 연결을 끊은 가족에게는 알리지 않는다 — 끊은 뒤에도 남은 건수·예상 금액이 가면 '연결을 끊으면 다음부터 막힌다'는 약속과 어긋난다
- * (v3 5차 검토 L5-4. 보내기·지급 알림은 처음부터 helpersOf 로 지금 이어진 가족에게만 간다)
+ * (보내기·지급 알림은 처음부터 helpersOf 로 지금 이어진 가족에게만 간다)
  */
 function otherParty(ctx: Ctx, r: Pick<ClaimRow, "draftedBy">): string | null {
   const subject = ctx.subject;
@@ -851,7 +851,7 @@ export function discardDraft(ctx: Ctx, claimId: string): { ok: true } {
   if (!ctx.canDraft) throw new AppError("내역 확인만 허락받은 상태라 청구서를 지울 수 없어요.", 403);
   draftOnly(r, "지울");
   tx(() => {
-    // 지우기는 작성 중인 청구서에만 된다 — 그 사이 보내기가 시작됐으면(보내는 중) 지우지 않는다 (v3 2차 검토 R2-1)
+    // 지우기는 작성 중인 청구서에만 된다 — 그 사이 보내기가 시작됐으면(보내는 중) 지우지 않는다
     if (!deleteDraftClaim(r.id)) draftOnly(getClaimRow(r.id) ?? r, "지울");
     const docs = docsOfUser(subject.id);
     for (const c of casesOfUser(subject.id)) {
@@ -909,17 +909,17 @@ export function removeFromDraft(ctx: Ctx, claimId: string, caseIds: string[]): C
         missing,
       );
     }
-    // 남는 건만으로 다시 계산한다 — 뺀 건이 짝이었으면 남은 건의 공제를 따로 뺀다 (v3 5차 K1. 전에는 빼기 전의 금액을 그대로 두었다)
+    // 남는 건만으로 다시 계산한다 — 뺀 건이 짝이었으면 남은 건의 공제를 따로 뺀다 (전에는 빼기 전의 금액을 그대로 두었다)
     const scoped = estimateIfClaimed({ ...b, cases: b.cases.map((c) => (out.has(c.id) ? { ...c, claimId: null, stage: "found" as const } : c)) }, together, r.id);
     // 남은 건이 '이 건만 보내면 0원'이 되어도 빼기는 된다(뺄 때 이미 경고를 보고 눌렀다) — 그런 청구서는 보내기에서 막고(sendBlock) 까닭을 말한다
     const caseEst: Record<string, CaseEstSnap> = {};
-    // 받지 못할 수도 있는 건·중복 의심 건은 draftClaim 과 같이 (draftSnap — 6차 검증 P6 · ADV-02)
+    // 받지 못할 수도 있는 건·중복 의심 건은 draftClaim 과 같이 (draftSnap)
     for (const c of keep) {
       const e = scoped.get(c.id)?.estimate;
       if (e) caseEst[c.id] = draftSnap(b, c, e);
     }
     const snaps = Object.values(caseEst);
-    // 작성 중일 때만 고친다 — 보내는 중이면 보내기가 읽은 건 목록과 어긋나지 않게 막는다 (v3 2차 검토 R2-1)
+    // 작성 중일 때만 고친다 — 보내는 중이면 보내기가 읽은 건 목록과 어긋나지 않게 막는다
     if (Number(setDraftCases(r.id, rest).changes) !== 1) draftOnly(getClaimRow(r.id) ?? r, "고칠");
     updateClaim(r.id, {
       caseEst, estAmount: snaps.reduce((t, e) => t + e.amount, 0), estLow: snaps.reduce((t, e) => t + e.low, 0),
@@ -937,7 +937,7 @@ export function removeFromDraft(ctx: Ctx, claimId: string, caseIds: string[]): C
     if (meta && [...out].some((id) => id in meta)) {
       patchClaimMeta(r.id, { partnersAdded: Object.fromEntries(Object.entries(meta).filter(([id, caller]) => !out.has(id) && !out.has(caller))) });
     }
-    // (6차 검증 ADV-04) 고친 사람을 남긴다 — 보내기 화면이 '○○ 님이 고쳤어요'를, 보내기는 화면이 본 판과 다르면 409 를 낸다
+    // 고친 사람을 남긴다 — 보내기 화면이 '○○ 님이 고쳤어요'를, 보내기는 화면이 본 판과 다르면 409 를 낸다
     patchClaimMeta(r.id, { revisedBy: ctx.me.id });
     audit(ctx.me.id, subject.id, "claim.remove", `${r.id} removed=${[...out].join(",")}`);
   });
@@ -999,7 +999,7 @@ function easyFailure(first: { hospitalName: string; date: string; reason: Transm
  *   ② 우체국보험에 접수한다 (지급 계좌는 본인 명의 계좌로 고정).
  *   ③ 전송받은 서류는 접수 뒤에 한 장씩 읽어 금액을 확정한다 (백그라운드 — flushJobs 로 기다릴 수 있다).
  * 이미 보낸 청구서를 다시 보내면 새로 접수하지 않고 지금 상태를 돌려준다(두 번 누름 방지).
- * 비동기 함수다 — silson24.transmit 이 서류를 그리는 동안 이벤트 루프를 내주므로(v3 flow-8) 두 요청이 겹칠 수 있다.
+ * 비동기 함수다 — silson24.transmit 이 서류를 그리는 동안 이벤트 루프를 내주므로두 요청이 겹칠 수 있다.
  * 그래서 같은 청구서를 보내는 중이면 409 로 막는다(프로세스 안의 잠금).
  *   409 기한이 지난 진료가 담김 (청구서를 지워야 한다) · 409 청구서의 진료가 바뀜 · 403 본인이 아님
  */
@@ -1011,7 +1011,7 @@ export async function sendClaim(ctx: Ctx, claimId: string, seen?: SeenDraft): Pr
   if (!ctx.canSend || ctx.me.id !== r.userId) throw new AppError("마지막 보내기는 본인만 할 수 있어요. 본인 휴대전화에서 '보내기'를 눌러 주세요.", 403);
   if (r.state === "sent") return sentResult(subject, r);
   // 두 번 누름·지우기와의 경쟁: 전송이 서류를 그리는 동안 이벤트 루프를 내주므로(비동기) 다른 요청이 끼어들 수 있다.
-  // 잠금은 DB 의 조건부 UPDATE(draft → sending) 하나로 잡는다 — 지우기·빼기도 draft 일 때만 되므로 둘 중 하나만 이긴다 (v3 2차 검토 R2-1)
+  // 잠금은 DB 의 조건부 UPDATE(draft → sending) 하나로 잡는다 — 지우기·빼기도 draft 일 때만 되므로 둘 중 하나만 이긴다
   if (!beginSending(r.id, ctx.me.id)) {
     const now = getClaimRow(r.id, subject.id);
     if (now?.state === "sent") return sentResult(subject, now);
@@ -1030,7 +1030,7 @@ export async function sendClaim(ctx: Ctx, claimId: string, seen?: SeenDraft): Pr
 const SENDING_TEXT = "이 청구서를 보내고 있어요. 끝나면 다시 해 주세요. 진행은 '청구 내역'에서 볼 수 있어요.";
 
 /**
- * (6차 검증 ADV-04) 보내기 화면이 본 청구서의 판 — 담긴 진료 건 id. 보내기 요청(POST /api/claims/{id}/send 본문 { caseIds })에 싣는다.
+ * 보내기 화면이 본 청구서의 판 — 담긴 진료 건 id. 보내기 요청(POST /api/claims/{id}/send 본문 { caseIds })에 싣는다.
  * 지금 청구서와 다르면 409 { error: '청구서 내용이 바뀌었어요 — 다시 확인해 주세요. …', changed: true, caseIds } — 화면은 새로 읽어 다시 보인다
  */
 export interface SeenDraft {
@@ -1052,7 +1052,7 @@ function sentResult(subject: User, r: ClaimRow): SendResult {
 // ── 보내는 중 표시 ──
 // 이 프로세스가 지금 보내고 있는 청구서와 이 프로세스의 표. 서버가 보내는 중에 죽으면 청구서가 sending 에 남는데,
 // 다음에 볼 때 '이 프로세스가 보내는 중이 아니고 (같은 프로세스가 잡았거나) 오래됐으면' 멈춘 것으로 보고 되살핀다.
-// 프로세스의 표는 jobs.processToken — 서류 검토의 리스와 같은 표다 (6차 A04)
+// 프로세스의 표는 jobs.processToken — 서류 검토의 리스와 같은 표다
 const gs = globalThis as unknown as { __claimIeumSending?: Set<string> };
 const sending = () => (gs.__claimIeumSending ??= new Set());
 /**
@@ -1085,7 +1085,7 @@ export function markSending(id: string, by: string, at: Date, token: string): vo
 }
 
 /**
- * 서버가 보내는 중에 멈춰 sending 에 남은 청구서를 되살핀다 (v3 2차 검토 R2-1).
+ * 서버가 보내는 중에 멈춰 sending 에 남은 청구서를 되살핀다.
  * 우체국보험 접수와 청구서의 '보냄' 기록은 한 트랜잭션이라, 접수 기록이 있으면 보낸 것으로 잇고 없으면 작성 중으로 되돌린다.
  * 실손24 전송은 끝났는데 접수 전에 멈췄다면 병원이 보낸 서류는 받지 못한 것이다 — 다시 보내면 새로 전송한다.
  */
@@ -1122,7 +1122,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
   // 잠금을 잡은 뒤에 청구서와 건 목록을 DB 에서 다시 읽는다 — 누르기 전에 읽어 둔 목록을 쓰면 그사이 뺀 건까지 접수된다
   const r = getClaimRow(claimId, subject.id);
   if (!r || r.state !== "sending") throw new AppError("그 청구서를 찾지 못했어요.", 404);
-  // (6차 검증 ADV-04) 화면이 본 판(담긴 진료)과 지금 청구서가 다르면 보내지 않는다 — 그사이 다른 사람이 고쳤다. 잠금(sending)을 잡은 뒤라
+  // 화면이 본 판(담긴 진료)과 지금 청구서가 다르면 보내지 않는다 — 그사이 다른 사람이 고쳤다. 잠금(sending)을 잡은 뒤라
   // 이 비교와 접수 사이에는 아무도 고칠 수 없다(빼기·고치기는 작성 중일 때만 된다). 이 함수를 빠져나가면 청구서는 작성 중으로 돌아간다
   if (seen?.caseIds && !sameIds(seen.caseIds, r.caseIds)) {
     const by = claimMeta(r.id).revisedBy;
@@ -1140,7 +1140,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
   if (!policy) throw new AppError("보험 계약을 찾지 못했어요.", 409);
   // 어림이면 범위의 큰 쪽으로 본다 (보험사도 범위의 큰 쪽이 한도를 넘으면 받지 않는다)
   if (Math.max(r.estAmount, r.estHigh) > ONLINE_CLAIM_LIMIT) throw new AppError("1,000만원이 넘는 청구는 우체국 창구에서 접수해야 해요.", 409);
-  // 청구서에 담긴 뒤에도 기한은 흐른다. 가족이 준비해 둔 청구서를 기한이 지난 뒤 보내면 막는다 (v3 검토 flow-5·flow-6)
+  // 청구서에 담긴 뒤에도 기한은 흐른다. 가족이 준비해 둔 청구서를 기한이 지난 뒤 보내면 막는다
   const lapsed = cases.find((c) => isExpired(deadlineOf(c), today()));
   if (lapsed) {
     throw new AppError(
@@ -1148,13 +1148,13 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
       409,
     );
   }
-  // 담긴 건이 모두 '짝 건 없이 이 건만 보내면 0원'인 청구서는 보내지 않는다 — 서류로 0원이 확정된 건을 청구 대상에서 빼는 것과 같은 규칙 (v3 5차 K1)
+  // 담긴 건이 모두 '짝 건 없이 이 건만 보내면 0원'인 청구서는 보내지 않는다 — 서류로 0원이 확정된 건을 청구 대상에서 빼는 것과 같은 규칙
   const nothing = sendBlockOf(board, r);
   if (nothing) throw new AppError(`${nothing} 아무것도 접수하지 않았어요.`, 409);
   const drafter = getUser(r.draftedBy);
 
   // 실손24 로 찾은 건인데 지금은 실손24 로 보낼 수 없고(연계가 풀림·준비 중·응답 없음) 올린 사진으로 요건이 채워졌으면
-  // 사진으로 낸다 (v3 검토 flow-3·flow-4 — 전에는 경로가 s24 로 남아 다시 보내도 늘 실패했다)
+  // 사진으로 낸다 (전에는 경로가 s24 로 남아 다시 보내도 늘 실패했다)
   const together = new Set(r.caseIds);
   const rerouted: string[] = [];
   for (const c of cases) {
@@ -1195,7 +1195,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
   const caseIds = new Set(cases.map((c) => c.id));
   const groupKeys = new Set(cases.map((c) => c.groupKey).filter(Boolean));
   const mateIds = new Set(board.cases.filter((c) => !caseIds.has(c.id) && groupKeys.has(c.groupKey) && c.kind !== "inpatient").map((c) => c.id));
-  // 낸 서류: 통과한 서류와, 고친 금액 때문에 보험사 담당자가 확인할 영수증(isHeld — R3-1)
+  // 낸 서류: 통과한 서류와, 고친 금액 때문에 보험사 담당자가 확인할 영수증(isHeld)
   const uploaded = board.docs.filter((d) => d.caseId && isLive(d) && usableDoc(d) && d.source !== "s24"
     && (caseIds.has(d.caseId) || (mateIds.has(d.caseId) && (d.docType === "prescription" || d.docType === "visit_cert"))));
 
@@ -1208,8 +1208,8 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
       // 보험금은 누가 작성했든 계약자 본인 명의 계좌로만 지급한다
       account: subject.account,
       // 청구인의 예상액: 서류로 정한 금액만 '금액'으로 보낸다. 어림 건은 까닭(서류를 읽기 전 · 같은 날 짝 건)과 경로(실손24 · 사진)에
-      // 상관없이 금액 없이(null) 범위만 보낸다 — 어림의 작은 쪽을 금액처럼 보내면 0 근처 숫자가 청구액으로 보이고 (v3 2차 검토 R2-11),
-      // 사진 청구는 보험사가 그 금액을 지급했다 (v3 3차 검토 R3-3 — 2차 때는 사진 청구에 작은 쪽을 보냈다). 보험사는 검토 결과로 지급한다
+      // 상관없이 금액 없이(null) 범위만 보낸다 — 어림의 작은 쪽을 금액처럼 보내면 0 근처 숫자가 청구액으로 보이고,
+      // 사진 청구는 보험사가 그 금액을 지급했다 (전에는 사진 청구에 작은 쪽을 보냈다). 보험사는 검토 결과로 지급한다
       estAmount: allExact ? r.estAmount : null,
       estRange: allExact ? null : { low: r.estLow, high: r.estHigh },
       transmissionNo,
@@ -1232,7 +1232,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
       draftedByName: drafter && drafter.id !== subject.id ? drafter.name : null,
     }, now);
 
-    // 보낼 때의 건별 예상액(어림이면 범위)을 남겨 둔다 — 서류를 읽어 금액이 어림보다 줄면 그 까닭을 보여 주려고 (R2-9)
+    // 보낼 때의 건별 예상액(어림이면 범위)을 남겨 둔다 — 서류를 읽어 금액이 어림보다 줄면 그 까닭을 보여 주려고
     patchClaimMeta(r.id, { sentEst: r.caseEst });
     // 받은 서류를 보관함에 넣는다(아직 읽지 않음). 읽기는 접수 뒤에 한다
     for (const d of received) {
@@ -1282,7 +1282,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
 
 // ───────────────────────── 전송받은 서류 검토 (백그라운드) ─────────────────────────
 //
-// 누가 검토를 도는가는 DB 의 리스로 정한다 (6차 A04 · ENG-01 — jobs.ts). 이 프로세스의 작업 줄은 '이 프로세스가 해 볼 순서'일 뿐이고,
+// 누가 검토를 도는가는 DB 의 리스로 정한다 (jobs.ts). 이 프로세스의 작업 줄은 '이 프로세스가 해 볼 순서'일 뿐이고,
 // 줄에 오른 청구서도 리스를 잡지 못하면(다른 프로세스가 살아 있는 리스로 돌고 있으면) 아무것도 하지 않고 넘어간다.
 
 interface JobState {
@@ -1338,7 +1338,7 @@ export async function flushJobs(): Promise<void> {
 
 /**
  * 서류 검토를 (다시) 시작해야 하는 청구서를 이 프로세스의 줄에 세운다: 대기 중이거나, 리스가 끝났다(돌던 프로세스가 멈췄다).
- * 다른 프로세스가 살아 있는 리스로 읽고 있는 청구서는 세우지 않는다 (ENG-01). 새로 세운 수를 돌려준다
+ * 다른 프로세스가 살아 있는 리스로 읽고 있는 청구서는 세우지 않는다. 새로 세운 수를 돌려준다
  */
 function resumeReviews(userId: string, now: Date = new Date()): number {
   let n = 0;
@@ -1349,7 +1349,7 @@ function resumeReviews(userId: string, now: Date = new Date()): number {
 /**
  * 실패했거나 일부만 확정된 서류 검토를 다시 돌린다. 본인과 작성 권한이 있는 가족이 할 수 있다.
  * 읽지 못한 서류만 다시 읽는다. 읽지 못한 서류가 없으면(다 읽었지만 사람이 확인할 곳이 있는 '일부만 확정') 409 —
- * 다시 읽어도 같은 결과라 알림만 쌓였다 (v3 검토 flow-7). 그런 서류는 심사에서 사람이 확인한다.
+ * 다시 읽어도 같은 결과라 알림만 쌓였다. 그런 서류는 심사에서 사람이 확인한다.
  */
 export function retryReview(ctx: Ctx, claimId: string): ClaimView {
   const r = getClaimRow(String(claimId ?? ""), ctx.subject.id);
@@ -1364,7 +1364,7 @@ export function retryReview(ctx: Ctx, claimId: string): ClaimView {
   const again = docsOfClaim(r.id).filter((d) => d.readState === "failed");
   // 검토 작업 자체가 실패(failed)한 경우는 서류가 모두 읽혔어도 결과를 다시 붙여야 하므로 그대로 돌린다
   if (!again.length && r.reviewState === "partial") {
-    // 받은 서류에 확인할 곳이 있으면 본인(또는 작성 권한 가족)이 확인할 수 있다 (R3-2) — 할 일이 없다고 말하지 않는다 (R4-5)
+    // 받은 서류에 확인할 곳이 있으면 본인(또는 작성 권한 가족)이 확인할 수 있다 — 할 일이 없다고 말하지 않는다
     const confirmable = docsOfClaim(r.id).some((d) => d.source === "s24" && d.readState === "done" && d.status === "review");
     throw new AppError(
       confirmable && receivedConfirmBlock(r.id) === null
@@ -1384,7 +1384,7 @@ export function retryReview(ctx: Ctx, claimId: string): ClaimView {
 }
 
 /**
- * 보낸 청구의 받은 서류(실손24)를 사람이 지금 확인할 수 없는 까닭 (R3-2). 확인할 수 있으면 null.
+ * 보낸 청구의 받은 서류(실손24)를 사람이 지금 확인할 수 없는 까닭. 확인할 수 있으면 null.
  * 지급 전이고, 담당자가 아직 확인하지 않았고, 서류를 읽는 중이 아니어야 한다 — 그래야 다시 만든 검토 결과를 붙일 수 있다
  */
 export function receivedConfirmBlock(claimId: string): string | null {
@@ -1397,7 +1397,7 @@ export function receivedConfirmBlock(claimId: string): string | null {
   return null;
 }
 
-/** 받은 서류를 사람이 확인한 뒤 서류 검토 결과를 다시 만들어 붙인다 (R3-2 — confirmDoc 이 부른다). 결과가 바뀌면 알린다 */
+/** 받은 서류를 사람이 확인한 뒤 서류 검토 결과를 다시 만들어 붙인다 (confirmDoc 이 부른다). 결과가 바뀌면 알린다 */
 export function reviewReceivedAgain(claimId: string): void {
   finishReview(claimId, true);
 }
@@ -1434,7 +1434,7 @@ async function readReceived(d: DocRow, subject: User): Promise<Partial<DocRow> |
 }
 
 /**
- * 받은 서류를 읽는다 — owner(프로세스 표)가 이 청구서의 검토 리스를 잡았을 때만 (6차 A04 · ENG-01).
+ * 받은 서류를 읽는다 — owner(프로세스 표)가 이 청구서의 검토 리스를 잡았을 때만.
  * 서류도 한 장씩 리스로 잡아(takeDocLease) 같은 프로세스의 두 일꾼이나 다른 프로세스가 같은 장을 함께 읽지 않는다.
  * 읽은 결과는 아직 그 장의 리스를 쥐고 있을 때만 쓴다(finishDocRead) — 멈췄다 깨어난 프로세스의 늦은 결과는 버린다.
  * 진행 수는 읽기가 끝난 서류 수로 센다(syncReviewDone). 리스를 잃으면 검토를 끝맺지 않고 물러난다(이어받은 쪽이 끝맺는다).
@@ -1455,7 +1455,7 @@ async function runReview(claimId: string, owner: string): Promise<void> {
         const now = Date.now();
         const d = freeReceivedDocs(claimId, now).find((x) => takeDocLease(x.id, owner, now, leaseEnd(now)));
         if (!d) return;
-        // 읽다가 실패하면 그 자리에서 한 번 더 읽는다(자동 다시 읽기). 그래도 실패하면 '읽지 못함'으로 둔다 (v3 2차 검토 R2-2)
+        // 읽다가 실패하면 그 자리에서 한 번 더 읽는다(자동 다시 읽기). 그래도 실패하면 '읽지 못함'으로 둔다
         let patch: Partial<DocRow> | null = null;
         let error: unknown = null;
         for (let attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
@@ -1501,7 +1501,7 @@ function softNeedText(need: { id: DocRequirementId; label: string }): string {
 /**
  * 서류로 금액을 확정해 접수 건에 '서류 검토 결과'를 붙이고 청구서의 예상액을 고친다.
  * announce: 전송받은 서류를 읽은 뒤라면 본인과 가족에게 알린다.
- * owner: 서류 검토 작업(runReview)이 부를 때의 프로세스 표 — 아직 그 리스를 쥐고 있을 때만 끝맺고 리스를 놓는다 (6차 A04).
+ * owner: 서류 검토 작업(runReview)이 부를 때의 프로세스 표 — 아직 그 리스를 쥐고 있을 때만 끝맺고 리스를 놓는다.
  */
 function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner: string | null = null): void {
   const r = getClaimRow(claimId);
@@ -1527,7 +1527,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
     const caseEst: Record<string, CaseEstSnap> = {};
     const lines: ClaimReview["lines"] = [];
     const flags: string[] = [];
-    // 보험사가 저절로 지급하지 않고 사람이 확인하게 할 것 (R3-1·R3-2)
+    // 보험사가 저절로 지급하지 않고 사람이 확인하게 할 것
     const holds: ReviewHold[] = [];
     const heldKinds: AmountHoldKind[] = [];
     const detailed = cases.length <= 8;
@@ -1543,15 +1543,15 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
       } else if (detailed) {
         for (const l of est.lines) lines.push({ label: `${head} · ${l.label}`, amount: l.amount });
       } else {
-        // 금액 칸에는 예상 보험금이 들어간다 — 이름에 낸 돈만 적으면 그 숫자를 낸 돈으로 읽게 된다 (v3 검토 money-11)
+        // 금액 칸에는 예상 보험금이 들어간다 — 이름에 낸 돈만 적으면 그 숫자를 낸 돈으로 읽게 된다
         lines.push({ label: `${head} — 예상 보험금 (낸 돈 ${won(c.paid)})`, amount: est.amount });
       }
       for (const x of c.excludedWhy) flags.push(`${head}: 보상 제외로 본 항목 — ${x.label} ${won(x.amount)}`);
       if (c.confirmed && est.amount <= 0 && e.zeroReason) flags.push(`${head}: ${zeroText(e.zeroReason)}`);
       // 실손24 로 보냈지만 병원이 보낸 서류로는 채워지지 않은 요건(예: 질병분류기호가 적힌 처방전이 없는 3만원 초과 통원).
-      // 청구를 막지는 않았지만 '걸리는 것이 없다'고 하면 거짓이다 — 사실과 실제 절차를 적는다 (v3 2차 검토 R2-6)
+      // 청구를 막지는 않았지만 '걸리는 것이 없다'고 하면 거짓이다 — 사실과 실제 절차를 적는다
       for (const need of docNeeds(c, b.cases, b.docs, together).soft) flags.push(`${head}: ${softNeedText(need)}`);
-      // 영수증 금액이 찾을 때의 낸 돈과 달랐던 것: 판독한 그대로의 금액에 까닭을 골라 통과했으면 그 사실을, 고친 금액이면 담당자 확인을 (R3-1)
+      // 영수증 금액이 찾을 때의 낸 돈과 달랐던 것: 판독한 그대로의 금액에 까닭을 골라 통과했으면 그 사실을, 고친 금액이면 담당자 확인을
       for (const d of claimDocs.filter((x) => x.caseId === c.id)) {
         const why = paidReasonOf(d.parsed);
         const hold = amountHoldOf(d.parsed);
@@ -1559,7 +1559,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
           flags.push(`${head}: 영수증 금액 ${won(why.receipt)}이 ${josa(`${foundShort(c)} ${won(why.found)}`, "과/와")} 달라요 — `
             + `${nameOf(why.by) ?? "청구인"} 님이 고른 까닭: ${paidReasonLabel(why.reason)} (서류에서 읽은 금액 그대로)`);
         } else if (hold && isHeld(d)) {
-          // 견줄 결제 기록이 없거나 나눔만 옮긴 경우(L5-1)에는 찾을 때의 낸 돈·고른 까닭이 없다
+          // 견줄 결제 기록이 없거나 나눔만 옮긴 경우에는 찾을 때의 낸 돈·고른 까닭이 없다
           const text = `${head}: ${heldShort(c, hold)}. 영수증 금액 ${won(hold.receipt)}`
             + `${hold.found !== null ? ` · ${foundShort(c)} ${won(hold.found)}` : ""}`
             + `${hold.ocrReceipt !== null ? ` · 서류에서 읽은 금액 ${won(hold.ocrReceipt)}` : ""}`
@@ -1575,8 +1575,8 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
           });
         }
       }
-      // (6차 A10) 이상 신호가 붙은 건: 보험사가 저절로 지급하지 않고 담당자가 원본으로 확인한다(모의 — 자동 거절 없음)
-      // (6차 검증 ADV-02) 담당자 확인은 중복 의심 건(받을 돈에 세지 않는 쪽)과 짝 없는 신호(고친 병원 정보·등록되지 않은 기관의 큰 금액)에 건다.
+      // 이상 신호가 붙은 건: 보험사가 저절로 지급하지 않고 담당자가 원본으로 확인한다(모의 — 자동 거절 없음)
+      // 담당자 확인은 중복 의심 건(받을 돈에 세지 않는 쪽)과 짝 없는 신호(고친 병원 정보·등록되지 않은 기관의 큰 금액)에 건다.
       // 같은 진료로 보이는 짝의 원래 건(합계에 세는 쪽)은 짝이 이미 청구됐을 때만 건다 — 전에는 원래 건이 든 청구 전체(정상 건 포함)가 담당자 확인에
       // 묶였다. 의심 건이 나중에 청구되면 그 청구가 담당자 확인으로 가고, 담당자는 다른 접수 건에 같은 진료가 있으면 지급에서 뺀다(insurer staffAssess)
       const odd = b.anomalies.get(c.id);
@@ -1588,7 +1588,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
           holds.push({ reason: "anomaly", kind: odd.kind, hospitalName: c.hospitalName, date: c.date, text });
         }
       }
-      // 같은 날 공제를 함께 나누는 짝 건을 이 청구에 넣지 않았다 — 이 건에서 공제를 따로 뺐다 (R3-3)
+      // 같은 날 공제를 함께 나누는 짝 건을 이 청구에 넣지 않았다 — 이 건에서 공제를 따로 뺐다
       const apart = apartPartners(b, c, together, true);
       if (apart.length) {
         flags.push(`${head}: 같은 날 ${[...new Set(apart.map((m) => m.hospitalName))].join("·")} 건과 공제를 함께 나누는데 따로 청구해, `
@@ -1603,7 +1603,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
     if (failedDocs > 0 || claimDocs.some((d) => d.readState === "failed")) flags.push("읽지 못한 서류가 있어요. 다시 읽기를 눌러 주세요.");
     flags.push("모의 산식으로 계산한 예상 금액이에요. 실제 지급액은 약관과 심사 결과에 따라 달라질 수 있어요.");
 
-    // 끝맺음: 자동 다시 읽기까지 다 쓰고도 읽지 못한 서류가 있으면 '읽지 못함' — 보험사는 담당자 확인으로 넘긴다 (v3 2차 검토 R2-2)
+    // 끝맺음: 자동 다시 읽기까지 다 쓰고도 읽지 못한 서류가 있으면 '읽지 못함' — 보험사는 담당자 확인으로 넘긴다
     const unreadable = claimDocs.some((d) => d.readState === "failed");
     const state: NonNullable<ClaimReview["state"]> = unreadable ? "unreadable" : claimDocs.some((d) => d.readState === "pending") ? "partial" : "complete";
     const review: ClaimReview = {
@@ -1623,7 +1623,7 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
     patchClaimMeta(r.id, { unreadable, unreadableAt: unreadable ? demoNow().toISOString() : null });
 
     const snaps = Object.values(caseEst);
-    // 서류는 다 읽었다. 그래도 고친 금액 때문에 담당자가 산정할 건(held)이 있으면 금액은 확정이 아니다 (R4-6) — 읽기 상태(done)와 따로 본다
+    // 서류는 다 읽었다. 그래도 고친 금액 때문에 담당자가 산정할 건(held)이 있으면 금액은 확정이 아니다 — 읽기 상태(done)와 따로 본다
     const docsDone = cases.length > 0 && cases.every((c) => c.confirmed) && !claimDocs.some((d) => d.readState !== "done");
     const heldAny = holds.some((h) => h.reason === "amount_changed");
     const anomalyAny = holds.some((h) => h.reason === "anomaly");
@@ -1637,18 +1637,18 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
       failed: claimDocs.filter((d) => d.readState === "failed").length,
       estLow: snaps.reduce((s, e) => s + e.low, 0), estHigh: snaps.reduce((s, e) => s + e.high, 0),
       heldMismatch: heldKinds.every((k) => k === "mismatch"),
-      // 본인(또는 작성 권한 가족)이 확인하면 되는 받은 서류 — waitingOf 의 'confirm' 과 같은 기준 (L5-5)
+      // 본인(또는 작성 권한 가족)이 확인하면 되는 받은 서류 — waitingOf 의 'confirm' 과 같은 기준
       confirmable: claimDocs.filter((d) => d.source === "s24" && d.readState === "done" && d.status === "review" && !isHeld(d)).length,
     };
   });
 
   if (!result || !announce) return;
   audit("system", subject.id, "claim.review", `${r.id} payable=${result.payable} exact=${result.allExact} docs=${result.read}/${result.total}`);
-  // 다시 읽어도 금액과 서류별 결과가 그대로면 같은 알림을 또 보내지 않는다 (v3 검토 flow-7)
+  // 다시 읽어도 금액과 서류별 결과가 그대로면 같은 알림을 또 보내지 않는다
   if (before && before.payable === result.payable && JSON.stringify(before.docs) === JSON.stringify(result.review.docs)) return;
   const cut = result.flags.some((f) => f.includes("보상 제외")) ? " 보상되지 않는 항목이 있어 처음 어림보다 줄었을 수 있어요." : "";
   // 받은 서류에 본인이 확인할 곳이 있으면 그것부터 말한다 — 청구는 '서류 확인 대기'인데 알림이 '2장 가운데 2장을 읽었어요 …
-  // 예상 지급액은 약 0원'이라 무엇을 해야 하는지 알 수 없었다. 금액도 어림이면 작은 쪽 하나가 아니라 범위로 말한다 (v3 5차 검토 L5-5)
+  // 예상 지급액은 약 0원'이라 무엇을 해야 하는지 알 수 없었다. 금액도 어림이면 작은 쪽 하나가 아니라 범위로 말한다
   const confirm = result.confirmable > 0 && result.failed === 0;
   const title = confirm ? "받은 서류에 확인할 곳이 있어요"
     : result.docsDone || (result.failed === 0 && result.read === result.total) ? `서류 ${result.read}장을 읽었어요`
@@ -1659,15 +1659,15 @@ function finishReview(claimId: string, announce: boolean, failedDocs = 0, owner:
       + (result.allExact ? `예상 지급액은 약 ${won(result.payable)}이에요.${cut}`
         : `금액을 확정하지 못한 진료가 있어 아직 어림이에요 — 예상 지급액은 ${rangeIs(result.estLow, result.estHigh)}`)
     : result.anomalyAny && !result.heldAny && result.docsDone
-    // (6차 A10) 이상 신호가 붙은 진료가 있으면 담당자가 원본으로 확인한 뒤 지급한다 — 금액을 지급액처럼 말하지 않는다
+    // 이상 신호가 붙은 진료가 있으면 담당자가 원본으로 확인한 뒤 지급한다 — 금액을 지급액처럼 말하지 않는다
     ? `${staffWhy(0, result.review.holds ?? [])} 보험사 담당자가 원본으로 확인한 뒤 지급해요(모의). 그동안 따로 하실 일은 없어요.`
     : result.heldAny && result.docsDone
-    // 고친 금액은 담당자가 병원 기록으로 산정한다 — 어림 합계를 지급액처럼 말하지 않는다 (R4-6)
+    // 고친 금액은 담당자가 병원 기록으로 산정한다 — 어림 합계를 지급액처럼 말하지 않는다
     ? `${result.heldMismatch ? "고친 영수증 금액이 찾을 때의 낸 돈과 달라" : "사람이 고친 영수증 금액이 있어"}, 보험사 담당자가 병원 기록으로 확인한 뒤 지급해요(모의). 그동안 따로 하실 일은 없어요.`
     : result.allExact
     ? `예상 지급액은 약 ${won(result.payable)}이에요.${cut} 실제 금액은 심사 결과에 따라 달라질 수 있어요.`
     : result.failed > 0
-      // 읽지 못한 서류의 금액은 어림이라 지급액으로 말하지 않는다 — 그 건은 지급되지 않고 기다린다 (v3 2차 검토 R2-2)
+      // 읽지 못한 서류의 금액은 어림이라 지급액으로 말하지 않는다 — 그 건은 지급되지 않고 기다린다
       ? `한 번 더 읽어 봤지만 읽지 못했어요. 접수는 그대로 돼 있고, 서류를 다 읽을 때까지 지급을 기다려요. `
         + "'청구 내역'에서 다시 읽기를 누르거나, 그대로 두면 보험사 담당자가 원본 서류로 확인해요(모의)."
       // 어림의 작은 쪽을 '약 …원'이라고 하지 않는다 — 범위로 (작은 쪽이 0원이면 '많게는 …까지')

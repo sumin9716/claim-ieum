@@ -1,5 +1,5 @@
 /**
- * (6차 A10) 이상 청구 신호의 연결 — 판정은 @/lib/ai/anomaly 의 anomalyOf(순수 함수, AI 담당)이고, 여기서는
+ * 이상 청구 신호의 연결 — 판정은 @/lib/ai/anomaly 의 anomalyOf(순수 함수, AI 모듈)이고, 여기서는
  *   ① 청구이음의 건·서류를 그 입력 모양(AnomalyCase)으로 옮기고
  *   ② 결과를 저장해(ci_anomalies) 같은 진료로 보이는 짝은 받을 돈 합계에 한 번만 세게 하고(inTotal)
  *   ③ 본인에게 한 번 알린다(./notice — 링크·전화번호·계좌번호 없는 글, 사람이 고친 병원 이름은 알림에 옮기지 않는다).
@@ -30,11 +30,11 @@ export interface IdEditRecord {
   unverified: IdField[];
   at: string;
   /**
-   * (6차 검증 P1) 고친 병원 칸이 등록 기관으로 풀리는데 판독한 그대로의 값은 그 기관이 아니다 — 서류를 다른 기관의 것으로 옮겼다.
+   * 고친 병원 칸이 등록 기관으로 풀리는데 판독한 그대로의 값은 그 기관이 아니다 — 서류를 다른 기관의 것으로 옮겼다.
    * 판정 입력 AnomalyCase.idChanged 가 된다(같은 날·같은 금액 짝을 잡는 조건)
    */
   moved?: boolean;
-  /** (6차 검증 P1) moved 이고 서류가 붙어 있던 건이 다른 등록 기관의 건이었다 — 새 건으로 다시 묶지 않고 원래 건에 '확인 필요'로 두었다 */
+  /** moved 이고 서류가 붙어 있던 건이 다른 등록 기관의 건이었다 — 새 건으로 다시 묶지 않고 원래 건에 '확인 필요'로 두었다 */
   away?: boolean;
 }
 export const idEditOf = (p: StoredParsed | null): IdEditRecord | null =>
@@ -59,7 +59,7 @@ export function anomalyCasesOf(cases: readonly CaseLike[], docs: readonly DocLik
       id: c.id, visitId: c.visitId, date: c.date, endDate: c.endDate, paid: c.paid, hospitalName: c.hospitalName,
       registered: !!c.hospitalId, receiptNo: c.receiptNo, foundBy: c.foundBy,
       editedId: fields.length ? { by: edits.some((e) => e.by !== c.userId) ? "family" : "self", fields } : null,
-      // (6차 검증 P1) 사람이 서류를 다른 등록 기관의 것으로 옮겼다 — 둘 다 등록 기관이어도 같은 날·같은 금액 짝을 잡는다
+      // 사람이 서류를 다른 등록 기관의 것으로 옮겼다 — 둘 다 등록 기관이어도 같은 날·같은 금액 짝을 잡는다
       // 카드 결제·실손24 로 찾은 건에 붙은 고침은 그 독립된 기록과 맞춘 것이라 넣지 않는다 — 올린 서류로만 생긴 건에만
       idChanged: all.some((e) => !!e.moved) && c.foundBy.split(",").every((x) => x.trim() === "upload"),
     };

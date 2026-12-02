@@ -11,6 +11,7 @@ import {
 } from "@/components/cases/text";
 import { casesOf, claimsOf, consentOf, summaryFor, urgentText } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
+import { kstDate } from "@/lib/db";
 import { koDate } from "@/lib/format";
 import { RIDER_KEYS, RIDER_LABEL, planSpec } from "@/lib/rules";
 import { requireCtx } from "@/lib/session";
@@ -20,7 +21,7 @@ function PolicyCard({ policy, third, premium }: { policy: Policy; third: boolean
   const spec = planSpec(policy);
   const riders = spec.plan === "gen3" || spec.plan === "gen4";
   const has: Record<string, number> = { manual: policy.riderManual, injection: policy.riderInjection, mri: policy.riderMri };
-  // (6차 검증 P3) 보험 이름까지만 보이고, 가입한 날·세대·자기부담·특약은 '자세히'로 접는다 — 처음 화면은 할 일과 돈이 먼저
+  // 보험 이름까지만 보이고, 가입한 날·세대·자기부담·특약은 '자세히'로 접는다 — 처음 화면은 할 일과 돈이 먼저
   return (
     <section className="card policy-card" aria-labelledby="policy-h">
       <h2 id="policy-h" className="flat">{third ? "가입한 보험" : "내 보험"}</h2>
@@ -78,13 +79,13 @@ export default async function Home() {
           <Speak text={say} />
         </div>
         {consent.revokedAt && (
-          // (6차 A18) 동의를 거둔 뒤: 무엇이 남았는지와 다시 동의하면 처음부터 찾는다는 것
+          // 동의를 거둔 뒤: 무엇이 남았는지와 다시 동의하면 처음부터 찾는다는 것
           <p className="notice" role="note">
-            {koDate(consent.revokedAt.slice(0, 10))}에 조회 동의를 거두셨어요. 다시 찾으려면 아래에서 세 가지 조회에 다시 동의해 주세요 — 처음부터 다시 찾아요.
+            {koDate(kstDate(new Date(consent.revokedAt)))}에 조회 동의를 거두셨어요. 다시 찾으려면 아래에서 세 가지 조회에 다시 동의해 주세요 — 처음부터 다시 찾아요.
             {consent.keptClaims > 0 && <> 이미 보낸 청구 {consent.keptClaims}건은 <Link href="/claims">청구 내역</Link>에서 볼 수 있어요.</>}
           </p>
         )}
-        {/* (6차 검증 P2·KNOWN-A03) 세 동의 칸과 찾기 단추를 먼저 — 큰 글씨에서도 첫 화면 안에. 서비스 소개는 찾기 단추·설명 아래로 */}
+        {/* 세 동의 칸과 찾기 단추를 먼저 — 큰 글씨에서도 첫 화면 안에. 서비스 소개는 찾기 단추·설명 아래로 */}
         <Finder
           mode="first" name={s.name} third={third}
           blocked={third ? `처음 조회 동의는 ${s.name} 님 본인만 할 수 있어요. ${s.name} 님이 본인 화면에서 동의하면 여기서도 함께 볼 수 있어요.` : null}
@@ -121,7 +122,7 @@ export default async function Home() {
   // 지난 찾기에서 진료내역을 조회하지 못한 병원 — 그 병원의 진료는 목록에서 빠졌을 수 있다. 건이 하나도 없는 병원도 알린다
   const unreachable = sum.unreachable.filter((u) => !offline.includes(u.hospitalName));
 
-  // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건 (6차 A03 — 금액 카드보다 위에 둔다)
+  // 다음 할 일 하나: 기다리는 청구서(본인) → 기한 임박 → 바로 보낼 수 있는 건 → 서류가 필요한 건 (금액 카드보다 위에 둔다)
   // hint 는 화면의 한 문단, doing 은 읽어 주기 끝의 '다음 할 일: …'
   let next: { href: string; label: string; hint: string; doing: string } | null = null;
   if (waiting.length && ctx.canSend) {
@@ -134,7 +135,7 @@ export default async function Home() {
     const step = nextStepOf({ ...first, counterDocs: first.counterDocs }, ctx.canDraft);
     next = {
       href: `/gaps/${first.id}`, label: "기한이 가까운 것부터 하기",
-      // 사람이 고친 이름은 '(직접 고친 이름 — 확인 전)'을 붙여 글자 그대로 (6차 검증 ADV-01)
+      // 사람이 고친 이름은 '(직접 고친 이름 — 확인 전)'을 붙여 글자 그대로
       hint: `${deadlineHint(shownName(first), first.deadline, first.daysLeft)} ${step.brief}.`,
       doing: `${shownName(first)} 진료 — ${step.brief}`,
     };
@@ -157,7 +158,7 @@ export default async function Home() {
       + (sum.waitMate ? ` 같은 날 다른 건과 함께 보내야 하는 건이 ${sum.waitMate}건 있어요.` : "")
       + (sum.mayNotPay ? ` 받지 못할 수도 있는 건이 ${sum.mayNotPay}건 있어요. 서류를 떼기 전에 먼저 병원에 물어보세요.` : "")
       + (waiting.length ? ` 보내기를 기다리는 청구서가 ${waiting.length}건 있어요.` : "")
-      // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게 (v3 검토 fidelity-5)
+      // 읽어 주기에도 어림이라는 단서를 넣는다 — 화면의 작은 글씨만 보지 못하는 분도 듣게
       + (sum.exact ? " 금액은 심사에 따라 달라질 수 있어요." : ` ${estimateCaveat(open)}`)
       + (next ? ` 다음 할 일: ${next.doing}.` : "")
     : `${third ? `${s.name} 님은 ` : ""}지금 받지 못한 보험금이 없어요.${urgentText(sum)}`;
@@ -181,7 +182,7 @@ export default async function Home() {
         <section className="card hero" aria-label="받을 수 있는 돈">
           <p>{third ? `${s.name} 님이 받을 수 있는 돈` : "받을 수 있는 돈"}</p>
           <p className="amount">{rangeShort(sum.low, sum.high)}</p>
-          {/* 작은 쪽이 0원이면 위의 큰 글씨가 이미 '많게는 …까지'다 — 같은 말을 두 번 쓰지 않고 덧말을 단다 (R3-8) */}
+          {/* 작은 쪽이 0원이면 위의 큰 글씨가 이미 '많게는 …까지'다 — 같은 말을 두 번 쓰지 않고 덧말을 단다 */}
           {isUpTo(sum.low, sum.high) ? <p>{UPTO_HINT}</p> : sum.low !== sum.high && <p>{amount}</p>}
           <p>청구하지 않은 진료 <strong>{sum.open}건</strong></p>
           <MoneyLayers sum={sum} tone="hero" />
@@ -197,7 +198,7 @@ export default async function Home() {
       {urgent.length > 0 && (
         <section className="card urgent" aria-labelledby="urgent-h">
           <h2 id="urgent-h" className="flat">⏰ 기한이 얼마 남지 않았어요</h2>
-          {/* (6차 A18) 법률 근거와 기한을 센 방법은 '자세히'로 — 첫 화면은 기한과 할 일만. (6차 검증 P3) '3년 안에'도 그 안에 */}
+          {/* 법률 근거와 기한을 센 방법은 '자세히'로 — 첫 화면은 기한과 할 일만. '3년 안에'도 그 안에 */}
           <details className="deadline-why">
             <summary>자세히 — 기한은 어떻게 셌나요?</summary>
             <p className="muted">보험금은 진료받은 날부터 3년 안에 청구해야 받을 수 있어요. {deadlineBasis("outpatient")} 입원은 퇴원한 날로 셌어요 — 모의 규칙이라 보험사 확인이 필요해요.</p>
@@ -283,9 +284,9 @@ export default async function Home() {
       {!third && <Link href="/assistant" className="card linkcard">💬 궁금한 것은 도우미에게 물어보세요 ›</Link>}
 
       {policy && <PolicyCard policy={policy} third={third} premium={premium} />}
-      {/* (6차 A18) 내 정보 — 조회 동의한 날·범위·마지막으로 찾은 날, 동의 거두기 */}
+      {/* 내 정보 — 조회 동의한 날·범위·마지막으로 찾은 날, 동의 거두기 */}
       <Link href="/me" className="card linkcard">👤 {third ? `${s.name} 님의 정보` : "내 정보"} — 조회 동의 확인·거두기 ›</Link>
-      {/* (6차 A18) 사칭 연락 경고 — 일반 원칙과 공공 신고 번호(112·1332)만 */}
+      {/* 사칭 연락 경고 — 일반 원칙과 공공 신고 번호(112·1332)만 */}
       <NoScamCard />
       {sum.skipped > 0 && (
         <p className="muted">

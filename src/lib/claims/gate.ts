@@ -1,5 +1,5 @@
 /**
- * 서류 판독의 문(gate) — 동시에 읽는 사진 수를 제한한다 (v3 2차 검토 R2-16).
+ * 서류 판독의 문(gate) — 동시에 읽는 사진 수를 제한한다.
  *
  * OCR(전처리 + Tesseract)은 사진 한 장에 CPU 를 몇 초씩 쓴다. 여러 사람이(또는 한 사람이 여러 장을) 한꺼번에 올리면
  * 서버 전체가 느려지고 다른 화면의 응답까지 늦어진다. 그래서 동시에 읽는 사진은 READ_CONCURRENCY 장까지만 두고,
@@ -10,7 +10,7 @@
  * '서류를 읽고 있어요'를 보여 줄 수 있다. 표는 올린 사람(지금 보고 있는 가입자)의 것만 보인다.
  * 상태는 이 프로세스의 메모리에만 있다(개발 서버가 모듈을 다시 읽어도 같은 문을 쓰도록 globalThis 에 둔다).
  *
- * (6차 A05 · ENG-02) 한 사람이 동시에 기다릴 수 있는 장수는 MAX_PER_PERSON(3장, 모의 규칙) — 한 사람이 23장을 한꺼번에 올려 대기열을 다 차지하자
+ * 한 사람이 동시에 기다릴 수 있는 장수는 MAX_PER_PERSON(3장, 모의 규칙) — 한 사람이 23장을 한꺼번에 올려 대기열을 다 차지하자
  * 다른 사람의 한 장이 503 을 받았다. 상한은 DB 의 '읽는 중인 올린 사진' 수로 센다(store.inflightUploads — 여러 프로세스여도 같은 수).
  * 올리기를 받을 때(판독 전) 대기열이 가득 찼는지 먼저 보고(gateFull), 받은 사진은 대기열 한도와 상관없이 차례를 기다린다(admitted).
  */
@@ -20,7 +20,7 @@ import { AppError } from "../core";
 export const READ_CONCURRENCY = 2;
 /** 기다릴 수 있는 사진 수. 넘으면 503 (모의 한도) */
 export const READ_QUEUE_MAX = 20;
-/** 한 사람이 동시에 기다릴 수 있는(받았지만 아직 결과가 없는) 사진 수. 넘으면 429 (모의 규칙 — 6차 A05) */
+/** 한 사람이 동시에 기다릴 수 있는(받았지만 아직 결과가 없는) 사진 수. 넘으면 429 (모의 규칙) */
 export const MAX_PER_PERSON = 3;
 /** 끝난 표를 얼마나 남겨 두나 (화면이 마지막 상태를 한 번 더 물을 수 있게) */
 const DONE_KEEP_MS = 60_000;
@@ -43,10 +43,10 @@ interface TicketState {
   subjectId: string;
   phase: ReadPhase;
   at: number;
-  /** (6차 A05) 이 표로 올린 서류와, 판독이 끝난 뒤의 붙인 결과(upload.ts 가 적는다 — 진행표가 결과를 돌려줄 때 쓴다) */
+  /** 이 표로 올린 서류와, 판독이 끝난 뒤의 붙인 결과(upload.ts 가 적는다 — 진행표가 결과를 돌려줄 때 쓴다) */
   docId?: string;
   outcome?: unknown;
-  /** (6차 A09) 판독 전에 사진만 보고 낸 안내(@/lib/ocr precheckPhoto 의 advice) — 기다리는 동안 화면이 보여 준다 */
+  /** 판독 전에 사진만 보고 낸 안내(@/lib/ocr precheckPhoto 의 advice) — 기다리는 동안 화면이 보여 준다 */
   advice?: string[];
 }
 interface GateState {
@@ -123,7 +123,7 @@ export function queuedAhead(): number {
   return s.active >= READ_CONCURRENCY ? s.queue.length : 0;
 }
 
-/** (6차 A05) 표에 올린 서류를 적어 둔다 — 받자마자 '차례를 기다려요'로 */
+/** 표에 올린 서류를 적어 둔다 — 받자마자 '차례를 기다려요'로 */
 export function openTicket(ticket: string | null, subjectId: string, docId: string): void {
   if (!ticket || !validTicket(ticket)) return;
   setPhase(ticket, subjectId, "waiting");
@@ -133,7 +133,7 @@ export function openTicket(ticket: string | null, subjectId: string, docId: stri
   t.advice = undefined;
 }
 
-/** (6차 A09) 표에 판독 전 사진 안내를 적는다 (빈 배열이면 '그대로 읽어 봐요') — 끝난 뒤에도 남겨 결과와 함께 보일 수 있게 한다 */
+/** 표에 판독 전 사진 안내를 적는다 (빈 배열이면 '그대로 읽어 봐요') — 끝난 뒤에도 남겨 결과와 함께 보일 수 있게 한다 */
 export function noteAdvice(ticket: string | null, subjectId: string, advice: readonly string[]): void {
   if (!ticket || !validTicket(ticket)) return;
   const t = state().tickets.get(ticket);
@@ -141,7 +141,7 @@ export function noteAdvice(ticket: string | null, subjectId: string, advice: rea
   t.advice = [...advice];
 }
 
-/** (6차 A05) 판독이 끝난 표에 결과를 적는다 (upload.ts 가 정한 모양) */
+/** 판독이 끝난 표에 결과를 적는다 (upload.ts 가 정한 모양) */
 export function noteTicket(ticket: string | null, subjectId: string, outcome: unknown): void {
   if (!ticket || !validTicket(ticket)) return;
   const t = state().tickets.get(ticket);
@@ -151,7 +151,7 @@ export function noteTicket(ticket: string | null, subjectId: string, outcome: un
   t.outcome = outcome;
 }
 
-/** (6차 A05) 표의 서류와 결과 (지금 보고 있는 가입자의 표만) */
+/** 표의 서류와 결과 (지금 보고 있는 가입자의 표만) */
 export function ticketInfo(subjectId: string, ticket: string): { phase: ReadPhase; docId: string | null; outcome: unknown; advice: string[] } | null {
   if (!validTicket(ticket)) return null;
   const t = state().tickets.get(ticket);

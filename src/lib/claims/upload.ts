@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import sharp, { type Metadata } from "sharp";
 import { AppError, audit, getUser, type Ctx } from "../core";
-// 알림은 문구 규칙(링크·전화번호·계좌번호 0 — 6차 A14r)을 보는 notice.notify 로 보낸다
+// 알림은 문구 규칙(링크·전화번호·계좌번호 0)을 보는 notice.notify 로 보낸다
 import { checkEditedName, noticeName, notify } from "./notice";
 import { refreshAnomalies, type IdEditRecord } from "./anomaly";
 import type { IdField } from "../ai/anomaly";
@@ -49,12 +49,12 @@ export interface UploadOptions {
   /** 이 건의 서류로 올린다. 서류에 적힌 병원·날짜가 그 건과 다르면 서류에 적힌 대로 맞는 건을 찾는다 */
   caseId?: string;
   /**
-   * (6차 A05) 판독을 기다리지 않는다 — startUpload 가 받자마자 { queued: { ticket, docId, queued } } 를 돌려주고, 결과는 uploadProgress 로 묻는다.
+   * 판독을 기다리지 않는다 — startUpload 가 받자마자 { queued: { ticket, docId, queued } } 를 돌려주고, 결과는 uploadProgress 로 묻는다.
    * 표(ticket)를 주지 않으면 만들어 준다. uploadDoc 은 이 값과 상관없이 결과를 기다린다
    */
   async?: boolean;
   /**
-   * (R2-16) 화면이 만든 표(8~64자의 영문·숫자·-·_). 주면 판독을 기다리는 동안 uploadProgress(ctx, ticket) 로
+   * 화면이 만든 표(8~64자의 영문·숫자·-·_). 주면 판독을 기다리는 동안 uploadProgress(ctx, ticket) 로
    * '차례를 기다려요'·'서류를 읽고 있어요'를 물을 수 있다. 모양이 맞지 않으면 쓰지 않는다(올리기는 그대로 된다)
    */
   ticket?: string;
@@ -74,22 +74,22 @@ export interface DocDetail extends CaseDocView {
   /** 판독 결과. 줄 글자(lines)는 보관하지 않는다. fields[키].bbox 는 width×height 기준 좌표 */
   parsed: StoredParsed | null;
   /**
-   * (R2-3) 영수증 금액이 찾을 때의 낸 돈과 달라 '확인 필요'인 영수증이면 두 금액 — 확인 화면이 까닭(PAID_MISMATCH_REASONS)을 묻는다.
+   * 영수증 금액이 찾을 때의 낸 돈과 달라 '확인 필요'인 영수증이면 두 금액 — 확인 화면이 까닭(PAID_MISMATCH_REASONS)을 묻는다.
    * how: '카드로 결제한 금액' 또는 '실손24 진료내역의 낸 돈'('실손24 진료 기록의 금액' — 실손24 로 받은 서류). 해당 없으면 null.
-   * reasonAllowed: 까닭을 골라 확인할 수 있는가 (v3 4차 검토 R4-4). 실손24 로 받은 영수증은 같은 병원의 진료 기록과 견주므로 false —
+   * reasonAllowed: 까닭을 골라 확인할 수 있는가. 실손24 로 받은 영수증은 같은 병원의 진료 기록과 견주므로 false —
    * 금액이 다르면 잘못 읽은 것이라 숫자를 고쳐야 한다. 화면은 false 면 까닭 고르기를 숨긴다 (보내면 confirmDoc 이 400)
    */
   paidMismatch: { receipt: number; found: number; how: string; reasonAllowed: boolean } | null;
-  /** (R2-3) 사람이 고른 '금액이 다른 까닭'의 기록 (고른 까닭으로 통과한 영수증). 없으면 null */
+  /** 사람이 고른 '금액이 다른 까닭'의 기록 (고른 까닭으로 통과한 영수증). 없으면 null */
   paidReason: (PaidReasonRecord & { label: string; byName: string | null }) | null;
   /**
-   * (R3-1) 사람이 고친 영수증 금액이 찾을 때의 낸 돈과 달라 보험사 담당자에게 넘기는 영수증의 기록. 이 서류는 status 'review' 이지만
+   * 사람이 고친 영수증 금액이 찾을 때의 낸 돈과 달라 보험사 담당자에게 넘기는 영수증의 기록. 이 서류는 status 'review' 이지만
    * 본인 확인은 끝났다(held true) — 청구서에 담아 보낼 수 있고, 보험사는 저절로 지급하지 않는다. 금액을 서류에서 읽은 대로 되돌려
    * 다시 확인하면 풀린다. text 는 issues[0] 과 같은 말. 해당 없으면 null
    */
   amountHold: (Omit<AmountHoldRecord, "found" | "kind"> & {
     /**
-     * (L5-1) 왜 담당자에게 넘기나. mismatch: 고친 금액이 찾을 때의 낸 돈과 다름(까닭을 골랐다) / no_record: 견줄 결제 기록이 없는 건의
+     * 왜 담당자에게 넘기나. mismatch: 고친 금액이 찾을 때의 낸 돈과 다름(까닭을 골랐다) / no_record: 견줄 결제 기록이 없는 건의
      * 금액을 고침 / split_moved: 합계는 같고 급여·비급여 나눔만 서류에서 읽은 것과 다르게 고침. 뒤의 둘은 reason 이 null, label 이 빈 글이다
      */
     kind: AmountHoldKind;
@@ -101,20 +101,20 @@ export interface DocDetail extends CaseDocView {
     label: string; how: string; held: boolean; text: string;
   }) | null;
   /**
-   * (6차 A09) 병원 이름이 '확인 필요'인데 서류의 번호(사업자등록번호·요양기관기호)로 등록 기관이 정해졌으면 그 등록 이름 —
+   * 병원 이름이 '확인 필요'인데 서류의 번호(사업자등록번호·요양기관기호)로 등록 기관이 정해졌으면 그 등록 이름 —
    * 화면이 "혹시 '○○의원'인가요? [네, 맞아요][아니요, 고칠게요]"로 묻는다. '네'는 PATCH { acceptRegistered: true }(확인할 값이 병원 이름 하나일 때)
    * 또는 확인 칸에 이 이름을 넣어 확정. 해당 없으면 null. (UploadResult.registeredName 은 사람이 고친 뒤 정리한 이름 — 다른 뜻이다)
    */
   registeredName: string | null;
   /**
-   * (6차 A09) 확인할 값이 환자 이름 하나뿐인가(@/lib/ocr isNameOnly + 다른 칸·검산은 모두 또렷하고 맞음) — 화면이 이름 칸 사진 조각과
+   * 확인할 값이 환자 이름 하나뿐인가(@/lib/ocr isNameOnly + 다른 칸·검산은 모두 또렷하고 맞음) — 화면이 이름 칸 사진 조각과
    * '○○ 님 서류가 맞나요? [맞아요][아니에요]' 한 번 누르기로 묻는다(PATCH { nameConfirmed: true }). 저절로 통과시키지는 않는다(형제·자매 서류 위험)
    */
   nameOnly: boolean;
 }
 
 /**
- * (6차 A09) 이 서류에서 사람이 볼 것이 key 한 칸뿐인가 — 한 번 누르기 확인의 조건. 화면(DocCard)의 '확인할 칸' 고르기(askedFields 와 같은 규칙)로
+ * 이 서류에서 사람이 볼 것이 key 한 칸뿐인가 — 한 번 누르기 확인의 조건. 화면(DocCard)의 '확인할 칸' 고르기(askedFields 와 같은 규칙)로
  * 묻는 칸이 key 하나이고, 확인 대상 칸도 key 하나, 진료 구분 판정이 틀리지 않음, 금액 대조·담당자 확인 기록 없음.
  */
 function onlyAsk(d: DocRow, key: FieldKey): boolean {
@@ -127,7 +127,7 @@ function onlyAsk(d: DocRow, key: FieldKey): boolean {
   return asked.size === 1 && asked.has(key);
 }
 
-/** (6차 A09) 병원 이름 확인을 등록 이름의 예/아니요로 물을 수 있으면 그 이름 (DocDetail.registeredName) */
+/** 병원 이름 확인을 등록 이름의 예/아니요로 물을 수 있으면 그 이름 (DocDetail.registeredName) */
 function registeredAskOf(d: DocRow): string | null {
   const p = d.parsed;
   if (d.status !== "review" || d.readState !== "done" || !p || isHeld(d) || !d.hospitalId) return null;
@@ -136,7 +136,7 @@ function registeredAskOf(d: DocRow): string | null {
   return h && registryHospital(p, h) ? h.name : null;
 }
 
-/** (6차 A09) 확인할 값이 환자 이름 하나뿐인 서류 (DocDetail.nameOnly) */
+/** 확인할 값이 환자 이름 하나뿐인 서류 (DocDetail.nameOnly) */
 const nameOnlyOf = (d: DocRow) => isNameOnly(d.reviewFields) && onlyAsk(d, "patientName");
 
 /** 이 건을 찾을 때 낸 돈을 어디서 알았나 (영수증 금액과 다를 때 쓰는 말) */
@@ -151,7 +151,7 @@ export interface UploadResult {
   /** 결과를 쉬운 말 한두 문장으로 */
   message: string;
   /**
-   * (R3-6) 사람이 확인한 기관 이름이 등록된 이름과 다르고 사업자등록번호(또는 요양기관기호)로 그 기관이 정해졌을 때의 등록 이름 —
+   * 사람이 확인한 기관 이름이 등록된 이름과 다르고 사업자등록번호(또는 요양기관기호)로 그 기관이 정해졌을 때의 등록 이름 —
    * 건과 서류의 기관 이름은 이 이름을 쓴다. 확인 화면은 message 의 '등록된 이름은 …이에요'를 그대로 보여 주면 된다. 아니면 null
    */
   registeredName: string | null;
@@ -168,7 +168,7 @@ export const MAX_IMAGE_PIXELS = 100_000_000;
 /** 이 확신도 아래로 읽은 값은 사람이 봐야 한다 (계약: OcrField.confidence 60 미만) */
 const SURE = 60;
 const OTHER_PERSON = "다른 분의 서류예요";
-/** 등록 기관으로 정해지지 않은 서류의 기관 이름을 사람에게 묻는 말 (R4-7) */
+/** 등록 기관으로 정해지지 않은 서류의 기관 이름을 사람에게 묻는 말 */
 export const UNLISTED_HOSPITAL = "등록된 병원·약국 목록에서 찾지 못했어요 — 서류의 병원 이름이 맞는지 확인해 주세요";
 const sha256Hex = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 const MONEY: readonly FieldKey[] = ["coveredSelf", "coveredInsurer", "fullSelf", "noncovered", "totalAmount", "patientTotal"];
@@ -344,7 +344,7 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
     // 판독 단계에서 이미 같은 말을 했으면 되풀이하지 않는다
     if (out.issues.some((x) => x.includes("환자 이름"))) { if (out.status === "ok") out.status = "review"; if (!out.reviewFields.includes("patientName")) out.reviewFields.push("patientName"); }
     else review("환자 이름을 읽지 못했어요. 서류의 이름을 확인해 주세요", "patientName");
-    // 이름을 읽지 못한 서류는 연결만으로 본인 서류로 보지 않는다(형제·자매의 서류일 수 있다). 다만 연결이 있다는 사실은 남긴다 (R2-5)
+    // 이름을 읽지 못한 서류는 연결만으로 본인 서류로 보지 않는다(형제·자매의 서류일 수 있다). 다만 연결이 있다는 사실은 남긴다
     out.checks.push({
       id: "identity", label: "본인 대조", ok: false,
       detail: sameDayReceipt ? "환자 이름을 읽지 못했어요 (같은 병원 같은 날의 영수증은 본인 것으로 확인돼 있어요 — 이름을 확인하면 통과해요)" : "환자 이름을 읽지 못했어요",
@@ -353,7 +353,7 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
     out.checks.push({ id: "identity", label: "본인 대조", ok: true, detail: `환자 이름이 ${subject.name} 님과 같아요` });
   } else if (oneCharOff(name, expect)) {
     // 한 글자 오독은 서류를 가리는 번호(환자등록번호 · 영수증번호)가 본인 서류와 같을 때만 본인 서류로 본다.
-    // 같은 병원 같은 날의 영수증이 있다는 것만으로는 대신하지 않는다 — 형제·자매(김영숙·김영지)가 같은 날 같은 병원에 간 서류일 수 있다 (R2-5)
+    // 같은 병원 같은 날의 영수증이 있다는 것만으로는 대신하지 않는다 — 형제·자매(김영숙·김영지)가 같은 날 같은 병원에 간 서류일 수 있다
     let evidence: string | null = null;
     // 반대 증거: 같은 병원의 본인 서류와 환자등록번호가 다르면 다른 사람(이름이 한 글자 다른 형제·자매 등)의 서류일 수 있다
     const chartClash = !!out.chartNo && liveOk.some((d) => sameHospital(d) && exactName(d) && !!d.chartNo && d.chartNo !== out.chartNo);
@@ -390,11 +390,11 @@ export function judge(subject: User, docType: DocType | "unknown", p: StoredPars
     const fuzzy = found.how === "한 글자 다르게 읽힌 상호" ? `, 서류에는 '${strField(p, "hospitalName")}'` : "";
     out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `${found.hospital.name} (${josa(found.how!, "으로/로")} 찾음${fuzzy})` });
   } else if (out.hospitalName && p.fields.hospitalName?.origin === "user") {
-    // 사람이 서류를 보고 확인한 이름이면 그 이름을 쓴다. 그래도 서류 사이 기관 대조의 기준은 되지 않는다 (R3-6 — registryHospital)
+    // 사람이 서류를 보고 확인한 이름이면 그 이름을 쓴다. 그래도 서류 사이 기관 대조의 기준은 되지 않는다 (registryHospital)
     out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: true, detail: `등록된 기관에서 찾지 못해 사람이 확인한 이름(${out.hospitalName})을 그대로 써요` });
   } else if (out.hospitalName) {
     // 등록된 기관(사업자등록번호·요양기관기호·상호)으로 정해지지 않은 서류의 기관 이름은 판독 확신도가 높아도 그대로 믿지 않는다 —
-    // 받침·자음 하나 오독(가상한빛→가상한빚, 종합→총합)이 확신도 94~99로 통과한 적이 있다(평가 사진 시드 505·606, v3 4차 검토 R4-7)
+    // 받침·자음 하나 오독(가상한빛→가상한빚, 종합→총합)이 확신도 94~99로 통과한 적이 있다(평가 사진 시드 505·606)
     review(UNLISTED_HOSPITAL, "hospitalName");
     out.checks.push({ id: "hospital", label: "요양기관 찾기", ok: false, detail: `등록된 병원·약국 목록에서 찾지 못했어요 (서류의 이름: ${out.hospitalName})` });
   } else review("병원(약국) 이름을 읽지 못했어요", "hospitalName");
@@ -501,7 +501,7 @@ function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: 
   }
 
   // 등록되지 않은 기관(또는 기관을 찾지 못한 서류): 진료일이 같은 건과 병원 이름만 한 글자 다르면 같은 병원의 이름을 잘못 읽었을 수 있다.
-  // 새 건을 만들면 같은 진료가 두 건이 된다 — 그 건에 붙이고 병원 이름을 묻는다 (R2-4, 확신도 99 로 '가상한빚병원'이 통과한 일이 있었다).
+  // 새 건을 만들면 같은 진료가 두 건이 된다 — 그 건에 붙이고 병원 이름을 묻는다 (확신도 99 로 '가상한빚병원'이 통과한 일이 있었다).
   // 사람이 그 이름이 맞다고 확인했으면(origin user) 다른 병원으로 보고 서류대로 정리한다
   if (k.periodStart && k.hospitalName && p.fields.hospitalName?.origin !== "user") {
     const end = k.periodEnd && k.periodEnd >= k.periodStart ? k.periodEnd : k.periodStart;
@@ -554,7 +554,7 @@ function place(subject: User, docType: DocType | "unknown", p: StoredParsed, j: 
 /** 서류의 판정을 저장하고 건에 붙인 뒤, 그 사람의 건 전체의 금액·단계를 다시 맞춘다 */
 function settle(
   subject: User, docId: string, docType: DocType | "unknown", p: StoredParsed, j: Judged, wanted: CaseRow | null, prevCaseId: string | null,
-  /** (6차 A10) 서류를 고른 건(wanted)에 그대로 둔다 — 사람이 고친 식별 칸이 등록 기관과 맞지 않아 다시 묶지 않을 때 (confirmDoc) */
+  /** 서류를 고른 건(wanted)에 그대로 둔다 — 사람이 고친 식별 칸이 등록 기관과 맞지 않아 다시 묶지 않을 때 (confirmDoc) */
   pin = false,
 ): {
   caseId: string | null; created: boolean; notice: string | null;
@@ -581,7 +581,7 @@ function settle(
   if (j.status !== "rejected") {
     for (const old of j.supersedes) {
       updateDoc(old.id, { status: "rejected", issues: ["새로 올린 서류로 바꿨어요"], reviewFields: [] });
-      // 바꾼 옛 사진도 보관하지 않는다 (6차 A05)
+      // 바꾼 옛 사진도 보관하지 않는다
       dropDocImage(old.id, subject.id);
     }
   } else if (wanted) {
@@ -594,7 +594,7 @@ function settle(
     hospitalId: j.hospital?.id ?? null, hospitalName: j.hospitalName, receiptNo: j.receiptNo, rxNo: j.rxNo, chartNo: j.chartNo,
     periodStart: j.periodStart, periodEnd: j.periodEnd,
   });
-  // 거부한 사진과 판독 결과는 보관하지 않는다 — 남의 서류뿐 아니라 쓸 수 없는 서류·같은 서류도 (6차 A05 · ENG-04). 사유와 지문만 남긴다
+  // 거부한 사진과 판독 결과는 보관하지 않는다 — 남의 서류뿐 아니라 쓸 수 없는 서류·같은 서류도. 사유와 지문만 남긴다
   if (j.status === "rejected") dropDocImage(docId, subject.id);
 
   // 서류가 붙은 건(과 떼어 낸 건)의 금액을 다시 뽑고, 묶음·단계를 다시 정한다
@@ -612,7 +612,7 @@ function settle(
   }
   adoptOrphans(subject);
   refreshStages(subject);
-  // (6차 A10) 서류를 붙이거나 확인한 뒤(새 건이 생겼을 때 포함) 이상 신호를 다시 정한다 — 저장·합계에 한 번만·본인 알림
+  // 서류를 붙이거나 확인한 뒤(새 건이 생겼을 때 포함) 이상 신호를 다시 정한다 — 저장·합계에 한 번만·본인 알림
   refreshAnomalies(subject);
   return { caseId: j.status === "rejected" ? null : caseId, created, notice };
 }
@@ -622,7 +622,7 @@ const NAME_MATCH_DOCS: readonly (DocType | "unknown")[] = ["detail", "visit_cert
 
 /**
  * 이 서류의 기관이 등록 기관의 번호로 정해졌는가: 서류의 사업자등록번호나 요양기관기호가 그 등록 기관의 것과 같다.
- * 서류 사이 기관 대조의 기준은 이렇게 정해진 기관뿐이다 (v3 3차 검토 R3-6). 이름만으로는 기준이 되지 않는다 —
+ * 서류 사이 기관 대조의 기준은 이렇게 정해진 기관뿐이다. 이름만으로는 기준이 되지 않는다 —
  * 잘못 읽힌 이름('수성튼톤…')을 사람이 '그대로 맞다'고 확인해도(origin user) 그 이름은 등록 기관을 정하지 않는다.
  * 전에는 상호를 그대로 읽었거나 사람이 확인한 이름이면 기준으로 삼아, 그 이름이 다른 서류를 저절로 통과시켰다.
  */
@@ -631,8 +631,8 @@ export function registryHospital(p: StoredParsed | null, h: Hospital): boolean {
 }
 
 /**
- * 서류 사이 대조로 기관 이름을 확인한다 (v3 2차 검토 R2-4).
- * 같은 건에 본인 것으로 확인된(ok) 영수증이 있고 그 영수증의 사업자등록번호(또는 요양기관기호)로 등록 기관이 정해져 있을 때 (R3-6),
+ * 서류 사이 대조로 기관 이름을 확인한다.
+ * 같은 건에 본인 것으로 확인된(ok) 영수증이 있고 그 영수증의 사업자등록번호(또는 요양기관기호)로 등록 기관이 정해져 있을 때,
  * 세부내역서·확인서·처방전이
  *   ① 병원 이름 하나만 '확인 필요'이고(다른 항목·검산은 모두 통과)
  *   ② 읽은 이름이 그 기관 이름과 정확히 같거나 한 글자만 다르고 (OCR 이 받침 하나를 잘못 읽은 경우: 빛 → 빚, 튼 → 톤)
@@ -678,7 +678,7 @@ function matchHospitalNames(subject: User, caseIds: ReadonlySet<string>): Set<st
       });
       if (!anchor) continue;
       // 병원 이름 말고는 걸리는 것이 없어야 한다: 그 이름을 또렷하다고 쳐도 판정이 통과이고, 남은 사유가 모두 판독 단계의 것이어야 한다
-      // ('등록된 목록에서 찾지 못했어요'(R4-7)도 병원 이름에 대한 사유다 — 번호로 정해진 영수증과 맞으면 그 기관으로 정리된다)
+      // ('등록된 목록에서 찾지 못했어요'도 병원 이름에 대한 사유다 — 번호로 정해진 영수증과 맞으면 그 기관으로 정리된다)
       const base = assessDoc({ ...p, lines: [] });
       const sure = assessDoc({ ...p, fields: { ...p.fields, hospitalName: { ...f, confidence: 100 } }, lines: [] });
       if (sure.status !== "ok" || sure.issues.length || !d.issues.every((x) => base.issues.includes(x) || x === UNLISTED_HOSPITAL)) continue;
@@ -713,7 +713,7 @@ function dropEmptyUploadCases(subject: User, ids: ReadonlySet<string>): void {
 }
 
 /**
- * 사람이 확인한(origin user) 기관 이름이 등록 기관 이름과 다르고, 그 기관이 서류의 번호(사업자등록번호·요양기관기호)로 정해졌으면 등록 이름 (R3-6).
+ * 사람이 확인한(origin user) 기관 이름이 등록 기관 이름과 다르고, 그 기관이 서류의 번호(사업자등록번호·요양기관기호)로 정해졌으면 등록 이름.
  * 이름만으로 찾은 기관(한 글자 다르게 읽힌 상호 등)은 '정해졌다'고 말하지 않는다
  */
 function registeredNameOf(doc: DocRow): string | null {
@@ -802,7 +802,7 @@ async function stripMetadata(image: Buffer, meta: Metadata): Promise<Buffer> {
   return s.toBuffer();
 }
 
-/** (6차 A05) 받은 올리기 — 판독은 뒤에서 돈다. queued: 받을 때 내 앞에 기다리던 사진 수 */
+/** 받은 올리기 — 판독은 뒤에서 돈다. queued: 받을 때 내 앞에 기다리던 사진 수 */
 export interface UploadQueued {
   ticket: string;
   docId: string;
@@ -810,7 +810,7 @@ export interface UploadQueued {
 }
 
 /**
- * (6차 A05) 올리기를 받은 결과.
+ * 올리기를 받은 결과.
  *   result: 판독 전에 끝난 올리기(같은 사진 — '이미 올린 서류')의 결과. 화면은 지금처럼 바로 보여 주면 된다
  *   queued: 받았고 판독은 뒤에서 돈다. wait() 는 판독이 끝난 뒤의 결과(UploadResult) — 기다리는 쪽(uploadDoc·지금 화면의 올리기)이 쓴다
  */
@@ -829,7 +829,7 @@ type Outcome = { placed: { caseId: string | null; created: boolean; notice: stri
 const newTicket = () => `up-${crypto.randomUUID()}`;
 
 /**
- * 서류 이미지 한 장을 받는다 (6차 A05 — 판독은 기다리지 않는다). source: "photo" 종이를 찍은 사진 / "app" 병원 앱에서 받은 이미지.
+ * 서류 이미지 한 장을 받는다 (판독은 기다리지 않는다). source: "photo" 종이를 찍은 사진 / "app" 병원 앱에서 받은 이미지.
  *
  * 판독 전에 알 수 있는 것은 바로 답한다: 권한 403 · 사진이 아님·너무 작음/큼 400 · 고른 건 없음 404 · 대기열이 가득 참 503 ·
  * 한 사람의 대기 상한(MAX_PER_PERSON) 429 — 이때는 보관함에 남기지 않는다. 같은 사진은 판독 없이 '이미 올린 서류'(result) — 이미지는 저장하지 않는다.
@@ -873,7 +873,7 @@ export async function startUpload(ctx: Ctx, image: Buffer, source: UploadSource,
     claimId: null, transferSha256: null, reviewFields: [] as FieldKey[], parsed: null, ticket,
   };
   const accepted = tx(() => {
-    // 같은 이미지를 또 올렸으면 읽을 것도 없다 — 지문과 사유만 남기고 이미지는 저장하지 않는다 (ENG-04: 같은 사진 20번이 20장 모두 저장됐다)
+    // 같은 이미지를 또 올렸으면 읽을 것도 없다 — 지문과 사유만 남기고 이미지는 저장하지 않는다 (같은 사진 20번이 20장 모두 저장됐다)
     const twin = docsOfUser(subject.id).find((d) => d.sha256 === sha && d.status !== "rejected");
     if (twin) {
       const doc = insertDoc({ ...base, docType: twin.docType, status: "rejected", readState: "done", issues: [SAME_PHOTO_TEXT] });
@@ -894,7 +894,7 @@ export async function startUpload(ctx: Ctx, image: Buffer, source: UploadSource,
   const docId = accepted.id;
   const queued = queuedAhead();
   openTicket(ticket, subject.id, docId);
-  // (6차 A09·A11) 판독 전 사진 안내: 밝기·선명도·크기만 재서 '어두워요'·'흐려요'를 판독(2~4초)보다 먼저 진행표에 적는다. 판독은 막지 않는다.
+  // 판독 전 사진 안내: 밝기·선명도·크기만 재서 '어두워요'·'흐려요'를 판독(2~4초)보다 먼저 진행표에 적는다. 판독은 막지 않는다.
   // 표가 있을 때만(화면이 진행을 물을 때만) 잰다. 기다리지 않는다 — 진행표가 다음에 물을 때 보인다
   if (ticket && source === "photo") {
     precheckPhoto(image)
@@ -933,7 +933,7 @@ async function readUpload(job: {
     let parsed: ParsedDoc | null = null;
     let failure: string | null = null;
     try {
-      // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (R2-16, gate.ts). 받을 때 한도를 이미 보았다(admitted)
+      // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (gate.ts). 받을 때 한도를 이미 보았다(admitted)
       const read = await withReadSlot(subject.id, ticket, async () => {
         let copy: Buffer;
         try {
@@ -1002,12 +1002,12 @@ export async function uploadDoc(ctx: Ctx, image: Buffer, source: UploadSource, o
   return "result" in out ? out.result : out.wait();
 }
 
-/** (6차 A05) 진행표: 판독 단계와, 끝났으면 그 결과(올리기 응답과 같은 UploadResult) */
+/** 진행표: 판독 단계와, 끝났으면 그 결과(올리기 응답과 같은 UploadResult) */
 export interface UploadProgress extends ReadProgress {
   /** 이 표로 올린 서류 (표로 올린 것이 아니면 null) */
   docId: string | null;
   /**
-   * (6차 A09) 판독 전에 사진만 보고 낸 안내 — '사진이 어두워요. 불을 켜거나…' 같은 원인별 한 문장(@/lib/ocr precheckPhoto 의 advice, 모의 규칙 문턱).
+   * 판독 전에 사진만 보고 낸 안내 — '사진이 어두워요. 불을 켜거나…' 같은 원인별 한 문장(@/lib/ocr precheckPhoto 의 advice, 모의 규칙 문턱).
    * 찍은 사진(source photo)을 표와 함께 올렸을 때만, 재기를 마친 뒤에 채워진다. 없거나 아직이면 빈 배열
    */
   advice: string[];
@@ -1016,7 +1016,7 @@ export interface UploadProgress extends ReadProgress {
 }
 
 /**
- * (R2-16 · 6차 A05) 올리기 요청에 함께 보낸 표의 판독 진행 상황 — '차례를 기다려요 (앞에 2장)' · '서류를 읽고 있어요' · '다 읽었어요'와,
+ * 올리기 요청에 함께 보낸 표의 판독 진행 상황 — '차례를 기다려요 (앞에 2장)' · '서류를 읽고 있어요' · '다 읽었어요'와,
  * 다 읽었으면 그 결과(result). 지금 보고 있는 가입자(ctx.subject)의 표만 보인다. 모르는 표면 null.
  * 이 프로세스가 모르는 표(다른 프로세스가 받은 올리기, 서버가 다시 뜸)는 보관함에 적어 둔 표로 찾는다.
  */
@@ -1039,7 +1039,7 @@ export function uploadProgress(ctx: Ctx, ticket: string): UploadProgress | null 
 }
 
 /**
- * (6차 A05) 판독 중에 서버가 멈춰(리스가 끝나) 결과가 오지 않는 올리기를 '다시 올려 주세요'로 끝낸다 — settleDueClaims 가 부른다.
+ * 판독 중에 서버가 멈춰(리스가 끝나) 결과가 오지 않는 올리기를 '다시 올려 주세요'로 끝낸다 — settleDueClaims 가 부른다.
  * 그 사이 원본 사진은 메모리에만 있었으므로 이어 읽을 수 없다. 끝낸 장수를 돌려준다
  */
 export function recoverStaleUploads(now: Date = new Date()): number {
@@ -1077,23 +1077,23 @@ export type Corrections = Partial<Record<FieldKey, string | number | null>> & { 
 /** confirmDoc 의 선택 인자 */
 export interface ConfirmOptions {
   /**
-   * (R2-3) 영수증 금액이 찾을 때의 낸 돈(카드 결제 등)과 다를 때 고른 까닭 — PAID_MISMATCH_REASONS 의 id.
+   * 영수증 금액이 찾을 때의 낸 돈(카드 결제 등)과 다를 때 고른 까닭 — PAID_MISMATCH_REASONS 의 id.
    * 'unsure' 이거나 없으면 예전처럼 '확인 필요'에 남는다. 금액의 방향과 맞지 않는 까닭(영수증이 더 큰데 '다른 진료와 합쳐 결제')도 받지 않는다.
    */
   paidReason?: PaidMismatchReason;
   /**
-   * (6차 A09) "혹시 '○○의원'인가요?"에 '네, 맞아요' — 병원 이름을 서류의 번호로 찾은 등록 이름(DocDetail.registeredName)으로 확정한다.
+   * "혹시 '○○의원'인가요?"에 '네, 맞아요' — 병원 이름을 서류의 번호로 찾은 등록 이름(DocDetail.registeredName)으로 확정한다.
    * 확인할 값이 병원 이름 하나일 때만(다른 칸을 묻지 않은 채 확정하지 않게), 고칠 값을 함께 보내지 않는다. 아니면 409·400
    */
   acceptRegistered?: boolean;
   /**
-   * (6차 A09) '○○ 님 서류가 맞나요?'에 '맞아요' — 확인할 값이 환자 이름 하나뿐인 서류(DocDetail.nameOnly)를 본인 이름으로 확정한다.
+   * '○○ 님 서류가 맞나요?'에 '맞아요' — 확인할 값이 환자 이름 하나뿐인 서류(DocDetail.nameOnly)를 본인 이름으로 확정한다.
    * 누가 눌렀는지(본인 / 가족)를 판독 결과의 확인 기록(checks 'confirm_by')에 남긴다. 아니면 409·400
    */
   nameConfirmed?: boolean;
 }
 
-/** (6차 A09) 한 번 누르기 확인을 누가 했는지 — '본인이 확인' / '가족(○○ 님)이 확인' */
+/** 한 번 누르기 확인을 누가 했는지 — '본인이 확인' / '가족(○○ 님)이 확인' */
 const confirmerText = (ctx: Ctx) => (ctx.me.id === ctx.subject.id ? `${ctx.me.name} 님(본인)이 확인` : `가족(${ctx.me.name} 님)이 확인`);
 
 const FIELD_KEYS: readonly FieldKey[] = [
@@ -1116,7 +1116,7 @@ function cleanValue(key: FieldKey, v: unknown): string | number | null {
     return s;
   }
   if (s.length > 80) throw new AppError("글자가 너무 길어요.");
-  // (6차 A10 · 검증 ADV-01) 병원 이름은 건 이름이 되어 화면·도우미로 옮겨진다 — 먼저 정규화(NFKC·공백·대시)한 뒤 알림 문구 규칙을 보고
+  // 병원 이름은 건 이름이 되어 화면·도우미로 옮겨진다 — 먼저 정규화(NFKC·공백·대시)한 뒤 알림 문구 규칙을 보고
   // (전에는 정규화 앞에서 봐 '010  1234  5678'(공백 두 칸)이 통과했다), 지시 낱말·허용 글자(한글·영문·숫자·공백·괄호·가운뎃점)·숫자 수·30자를 본다
   if (key === "hospitalName") {
     const r = checkEditedName(s);
@@ -1184,7 +1184,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const doc = getDoc(String(docId ?? ""), subject.id);
   if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
   needDraft(ctx);
-  // 보낸 청구의 서류: 실손24 로 받은 서류만, 지급 전에 한해 확인할 수 있다 — 보험사가 그 확인을 기다린다 (v3 3차 검토 R3-2)
+  // 보낸 청구의 서류: 실손24 로 받은 서류만, 지급 전에 한해 확인할 수 있다 — 보험사가 그 확인을 기다린다
   const received = !!doc.claimId;
   if (received) {
     const why = receivedConfirmBlock(doc.claimId!);
@@ -1196,7 +1196,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
     throw new AppError("청구서에 담긴 진료의 서류는 고칠 수 없어요. 청구서를 지우고 다시 해 주세요.", 409);
   }
   if (!corrections || typeof corrections !== "object") throw new AppError("고칠 값의 모양이 올바르지 않아요.");
-  // ── (6차 A09) 한 번 누르기 확인 ── 고칠 값을 서버가 정한다(화면이 보낸 이름을 믿지 않는다). 다른 칸을 묻지 않은 채 확정하지 않게 '한 칸뿐'일 때만
+  // ── 한 번 누르기 확인 ── 고칠 값을 서버가 정한다(화면이 보낸 이름을 믿지 않는다). 다른 칸을 묻지 않은 채 확정하지 않게 '한 칸뿐'일 때만
   let oneTap: OcrCheck | null = null;
   if (opts?.acceptRegistered || opts?.nameConfirmed) {
     if (opts.acceptRegistered && opts.nameConfirmed) throw new AppError("한 번에 하나만 확인해 주세요.");
@@ -1219,18 +1219,18 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   if (paidReason !== undefined && paidReason !== null && !PAID_MISMATCH_REASONS.some((r) => r.id === paidReason)) {
     throw new AppError("금액이 다른 까닭이 올바르지 않아요.");
   }
-  // 실손24 로 받은 서류에는 까닭을 고르는 길이 없다 — 받아 두고 아무 효과 없이 같은 글로 되돌리던 것(3차)을 분명히 알린다 (R4-4)
+  // 실손24 로 받은 서류에는 까닭을 고르는 길이 없다 — 받아 두고 아무 효과 없이 같은 글로 되돌리던 것을 분명히 알린다
   if (received && paidReason) {
     throw new AppError("실손24 로 받은 서류에는 금액이 다른 까닭을 고를 수 없어요 — 병원의 진료 기록과 같은 금액이어야 해요. 서류의 숫자를 다시 확인해 주세요.");
   }
 
   const p: StoredParsed = JSON.parse(JSON.stringify(doc.parsed)) as StoredParsed;
-  // 판독한 그대로의 금액을 처음 고치기 전에 남겨 둔다 — 나중에 '사람이 고친 금액인가'를 이것과 견준다 (R3-1)
+  // 판독한 그대로의 금액을 처음 고치기 전에 남겨 둔다 — 나중에 '사람이 고친 금액인가'를 이것과 견준다
   const ocrMoney: OcrMoney = ocrMoneyOf(p) ?? {
     coveredSelf: numField(p, "coveredSelf"), fullSelf: numField(p, "fullSelf"), noncovered: numField(p, "noncovered"),
   };
   (p as StoredParsed & { ocrMoney?: OcrMoney }).ocrMoney = ocrMoney;
-  // 식별 칸도 판독한 그대로의 값을 처음 고치기 전에 남겨 둔다 — '사람이 고친 식별 칸인가'를 이것과 견준다 (6차 A10)
+  // 식별 칸도 판독한 그대로의 값을 처음 고치기 전에 남겨 둔다 — '사람이 고친 식별 칸인가'를 이것과 견준다
   const ocrIds: OcrIds = ocrIdsOf(p) ?? Object.fromEntries(ID_KEYS.map((k) => [k, strField(p, k)])) as OcrIds;
   (p as StoredParsed & { ocrIds?: OcrIds }).ocrIds = ocrIds;
   const changes: Record<string, [unknown, unknown]> = {};
@@ -1257,7 +1257,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const unasked = MONEY.filter((k) => k in changes && !asked.has(k));
   recheck(p, kind);
 
-  // ── 금액이 찾을 때의 낸 돈과 다른 까닭 (R2-3) ── 확인할 때마다 새로 정한다: 예전에 고른 까닭·담당자 확인 표시는 지우고, 이번에 고른 것만 남긴다
+  // ── 금액이 찾을 때의 낸 돈과 다른 까닭 ── 확인할 때마다 새로 정한다: 예전에 고른 까닭·담당자 확인 표시는 지우고, 이번에 고른 것만 남긴다
   delete (p as StoredParsed & { paidReason?: PaidReasonRecord }).paidReason;
   delete (p as StoredParsed & { amountHold?: AmountHoldRecord }).amountHold;
   p.checks = p.checks.filter((c) => c.id !== "paid_match");
@@ -1289,7 +1289,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
           detail: `영수증 금액 ${won(recvPaid)}이 ${josa(`${how} ${won(foundPaid)}`, "과/와")} 달라요 — ${ctx.me.name} 님이 까닭을 골랐어요: ${label} (서류에서 읽은 금액 그대로)`,
         });
       } else {
-        // 사람이 고친 금액이 카드 결제액과 다르다 — 까닭을 골라도 통과시키지 않고 보험사 담당자에게 넘긴다 (R3-1, 1차 access-1)
+        // 사람이 고친 금액이 카드 결제액과 다르다 — 까닭을 골라도 통과시키지 않고 보험사 담당자에게 넘긴다
         hold = { reason: paidReason, receipt: recvPaid, found: foundPaid, ocrReceipt: ocrPaid, by: ctx.me.id, at: today(), kind: "mismatch" };
         (p as StoredParsed & { amountHold?: AmountHoldRecord }).amountHold = hold;
         p.checks.push({
@@ -1299,7 +1299,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       }
     }
   } else if (!received && edited && isReceiptType(p.docType) && recvPaid !== null) {
-    // ── 고친 금액을 견줄 독립된 값이 없다 (v3 5차 검토 L5-1) ── 까닭 고르기와 따로 본다. 전에는 '한 번 더 묻기'만 지나면 그대로 확정돼
+    // ── 고친 금액을 견줄 독립된 값이 없다 ── 까닭 고르기와 따로 본다. 전에는 '한 번 더 묻기'만 지나면 그대로 확정돼
     // 자동 지급됐다(현금 건 9,300원 → 93,000원으로 고쳐 83,000원 지급, 비급여를 급여로 옮겨 3,200원 → 53,200원).
     //  no_record: 견줄 결제 기록이 없는 건(/upload 로 만든 건 — 찾을 때의 낸 돈이 없음. 아직 건이 없는 서류도 확정하면 그런 건이 된다)
     //  split_moved: 합계는 찾을 때의 낸 돈과 같고 서류에서 읽은 합계와도 같다 — 원래 맞던 합계 안에서 급여·비급여 나눔만 옮겼다
@@ -1323,9 +1323,9 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   const out = tx(() => {
     const others = docsOfUser(subject.id).filter((d) => d.id !== doc.id);
     const j = judge(subject, p.docType, p, assessed, others);
-    // ── (6차 A10) 사람이 고친 식별 칸 ── 판독한 값과 다르게 고친 병원 이름·사업자등록번호·요양기관기호가 등록 기관의 것과 맞지 않으면
+    // ── 사람이 고친 식별 칸 ── 판독한 값과 다르게 고친 병원 이름·사업자등록번호·요양기관기호가 등록 기관의 것과 맞지 않으면
     // 서류를 새 건으로 다시 묶지 않고 원래 건에 둔 채 '확인 필요'로 남긴다. 전에는 확인(ok)으로 정리돼 같은 진료가 새 건으로 하나 더 생겼다
-    // (AI 검토 inject2 — 받을 돈 +268,000원). 고친 값이 남아 있는 동안은 '그대로 맞아요'를 다시 눌러도 풀리지 않는다(판독 원값과 견준다)
+    // (받을 돈이 +268,000원 부풀었다). 고친 값이 남아 있는 동안은 '그대로 맞아요'를 다시 눌러도 풀리지 않는다(판독 원값과 견준다)
     const idEdit = idEditFor(ctx, p, ocrIds, j, current);
     delete (p as StoredParsed & { idEdit?: IdEditRecord }).idEdit;
     p.checks = p.checks.filter((c) => c.id !== "id_edit");
@@ -1363,7 +1363,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
       j.issues = [`다른 분의 서류예요 (서류의 환자 이름: ${strField(p, "patientName")}). ${subject.name} 님의 서류만 올릴 수 있어요`];
       j.reviewFields = [];
     }
-    // 담당자 확인으로 넘기는 영수증: 다른 검사는 모두 통과했을 때만 — '확인 필요'에 두되 사유는 이것 하나다(isHeld) (R3-1)
+    // 담당자 확인으로 넘기는 영수증: 다른 검사는 모두 통과했을 때만 — '확인 필요'에 두되 사유는 이것 하나다(isHeld)
     // (견줄 결제 기록이 없는 서류는 아직 건이 없을 수도 있다 — 확정하면 그때 건이 생긴다)
     if (hold && j.status === "ok" && (current || hold.kind === "no_record")) {
       j.status = "review";
@@ -1393,7 +1393,7 @@ export function confirmDoc(ctx: Ctx, docId: string, corrections: Corrections = {
   return resultOf(ctx, doc.id, out);
 }
 
-// ── (6차 A10) 사람이 고친 식별 칸 ──
+// ── 사람이 고친 식별 칸 ──
 
 /** 처음 고치기 전에 판독한 식별 칸 (parsed.ocrIds) */
 type OcrIds = Record<IdField, string | null>;
@@ -1407,14 +1407,14 @@ const sameId = (k: IdField, a: string | null, b: string | null) =>
 /**
  * 판독한 값과 달라진 식별 칸과, 그 가운데 맞춰 볼 근거가 없는 칸 (없으면 null).
  * 병원 칸은 서류로 정해진 등록 기관(judge 의 j.hospital)의 이름·사업자등록번호·요양기관기호와 같아야 맞는 것이다. 등록 기관이 정해지지 않았으면
- * 원래 건이 등록되지 않은 기관일 때 그 건의 병원 이름과 같은 이름만 맞는 것으로 본다(같은 기관의 서류를 잘못 읽은 것을 고침 — R2-4).
+ * 원래 건이 등록되지 않은 기관일 때 그 건의 병원 이름과 같은 이름만 맞는 것으로 본다(같은 기관의 서류를 잘못 읽은 것을 고침).
  * 환자 이름은 가족이 고쳤으면 맞춰 볼 근거가 없는 것으로 본다(본인 서류인지 — AI anomaly 의 id_edited)
  */
 function idEditFor(ctx: Ctx, p: StoredParsed, ocrIds: OcrIds, j: Judged, current: CaseRow | null): IdEditRecord | null {
   const fields = ID_KEYS.filter((k) => !sameId(k, strField(p, k), ocrIds[k] ?? null));
   if (!fields.length) return null;
   const h = j.hospital;
-  // (6차 검증 P1) 고친 병원 칸이 등록된 기관(h)으로 풀리는데, 판독한 값 그대로는 그 기관이 아니다 — 사람이 서류를 다른 기관의 것으로 옮겼다
+  // 고친 병원 칸이 등록된 기관(h)으로 풀리는데, 판독한 값 그대로는 그 기관이 아니다 — 사람이 서류를 다른 기관의 것으로 옮겼다
   const hospFields = fields.filter((k) => k !== "patientName");
   const ocrH = ocrHospitalOf(ocrIds);
   const moved = !!h && hospFields.length > 0 && ocrH?.id !== h.id;
@@ -1430,7 +1430,7 @@ function idEditFor(ctx: Ctx, p: StoredParsed, ocrIds: OcrIds, j: Judged, current
   return { by: ctx.me.id, fields, unverified, at: today(), ...(moved ? { moved: true } : {}), ...(away ? { away: true } : {}) };
 }
 
-/** 판독한 그대로의 식별 칸(처음 고치기 전)이 가리키는 등록 기관: 사업자등록번호 → 요양기관기호 → 상호(그대로 같은 것만). 없으면 null (6차 검증 P1) */
+/** 판독한 그대로의 식별 칸(처음 고치기 전)이 가리키는 등록 기관: 사업자등록번호 → 요양기관기호 → 상호(그대로 같은 것만). 없으면 null */
 function ocrHospitalOf(ids: OcrIds) {
   const biz = digitsOnly(ids.bizNo);
   if (biz) {
@@ -1454,7 +1454,7 @@ const unaskedIssue = (unasked: readonly FieldKey[], changes: Record<string, [unk
 };
 
 /**
- * 보낸 청구의 실손24 서류를 사람이 확인한 뒤 (R3-2). 병원이 보낸 서류라 본인 대조·병원 찾기·중복 검사는 다시 하지 않는다
+ * 보낸 청구의 실손24 서류를 사람이 확인한 뒤. 병원이 보낸 서류라 본인 대조·병원 찾기·중복 검사는 다시 하지 않는다
  * (실손24 가 병원 기록으로 본인임을 확인하고 보냈다 — readReceived 와 같다). 판독 검사(assessDoc)와 '묻지 않은 금액' 검사만 다시 한다.
  * 그 뒤 그 청구의 서류 검토 결과를 다시 만들어 붙인다 — 모두 확정되면 보험사는 다시 저절로 지급한다.
  */
@@ -1521,7 +1521,7 @@ function askedFields(doc: DocRow): Set<FieldKey> {
 /** 알림 등에 쓰는 서류 이름: '수성튼튼정형외과의원 2024-01-12 진료의 진료비 계산서·영수증' (조사는 josa 로 붙인다) */
 const docName = (d: DocRow) => {
   const label = d.docType === "unknown" ? "알 수 없는 서류" : DOC_LABEL[d.docType];
-  // 알림 글에 쓰인다 — 등록 기관으로 정해지지 않은 서류의 이름(사진에서 읽거나 사람이 고친 글)은 옮기지 않는다 (6차 검증 ADV-01)
+  // 알림 글에 쓰인다 — 등록 기관으로 정해지지 않은 서류의 이름(사진에서 읽거나 사람이 고친 글)은 옮기지 않는다
   const where = [d.hospitalName ? noticeName({ hospitalId: d.hospitalId, hospitalName: d.hospitalName }) : null, d.periodStart].filter(Boolean).join(" ");
   return where ? `${where} 진료의 ${label}` : label;
 };
@@ -1542,10 +1542,10 @@ export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView |
     // 누가 지웠는지 남긴다 — 가족이 지운 서류를 본인이 직접 지운 것처럼 보이지 않게
     updateDoc(doc.id, {
       status: "rejected", issues: [helper ? `${ctx.me.name} 님이 지운 서류예요` : "본인이 지운 서류예요"], reviewFields: [],
-      // 아직 읽는 중인 올린 사진을 지우면 읽기도 그만둔다 — 리스를 놓아 판독이 끝나도 결과를 쓰지 않게 (6차 A05)
+      // 아직 읽는 중인 올린 사진을 지우면 읽기도 그만둔다 — 리스를 놓아 판독이 끝나도 결과를 쓰지 않게
       ...(doc.readState === "pending" ? { readState: "done" as const, leaseOwner: null, leaseUntil: null } : {}),
     });
-    // '지웠어요'가 사실이 되게 이미지와 판독 결과를 지운다 — 지문과 사유만 남는다 (6차 A05 · ENG-04: 지운 서류의 이미지가 그대로 내려받아졌다)
+    // '지웠어요'가 사실이 되게 이미지와 판독 결과를 지운다 — 지문과 사유만 남는다 (지운 서류의 이미지가 그대로 내려받아졌다)
     dropDocImage(doc.id, subject.id);
     if (c) {
       dropEmptyUploadCases(subject, new Set([c.id]));
@@ -1553,7 +1553,7 @@ export function removeDoc(ctx: Ctx, docId: string): { ok: true; case: CaseView |
       if (!gone) applyDocs(c, docsOfUser(subject.id));
     }
     refreshStages(subject);
-    // (6차 A10) 지운 서류로 생긴 신호(같은 진료 두 번 등)는 풀린다
+    // 지운 서류로 생긴 신호(같은 진료 두 번 등)는 풀린다
     refreshAnomalies(subject);
     audit(ctx.me.id, subject.id, "doc.remove", `${doc.id} ${doc.docType}${gone ? ` case=${c!.id} removed` : ""}`);
     if (helper) {
@@ -1577,7 +1577,7 @@ export function docDetail(ctx: Ctx, docId: string): DocDetail {
 /**
  * 아직 어느 진료 건에도 붙지 못한 '확인 필요' 서류 — 병원 이름·진료일이 확인 대상이라 건을 만들지도 찾지도 못한 서류다
  * (등록된 병원·약국 목록에서 찾지 못한 이름, 영수증보다 먼저 올린 통원확인서 등). 사람이 확인(confirmDoc)하면 건에 붙거나 새 건이 생긴다.
- * (v3 5차 검토 D5-1 — '목록에 없는 진료 올리기' 화면이 '아래 서류에서 확정을 눌러 주세요'라고 하는데 그 서류를 내주는 함수가 없었다.)
+ * ('목록에 없는 진료 올리기' 화면이 '아래 서류에서 확정을 눌러 주세요'라고 하는데 그 서류를 내주는 함수가 없었다.)
  * 읽기 전용. 지금 보고 있는 사람(ctx.subject)의 서류만, 최근에 올린 것부터. 거절됐거나 지운 서류·읽는 중인 서류·실손24 로 받은 서류는 넣지 않는다
  */
 export function looseDocs(ctx: Ctx): DocDetail[] {
@@ -1589,7 +1589,7 @@ export function looseDocs(ctx: Ctx): DocDetail[] {
 
 /**
  * 서류의 원본 이미지. 지금 보고 있는 사람의 서류가 아니면 404.
- * 지운·거부·중복 서류와 아직 읽는 중인 서류는 이미지를 보관하지 않아 404 (6차 A05 · ENG-04 — 전에는 지운 서류의 이미지가 그대로 내려받아졌다)
+ * 지운·거부·중복 서류와 아직 읽는 중인 서류는 이미지를 보관하지 않아 404 (전에는 지운 서류의 이미지가 그대로 내려받아졌다)
  */
 export function docImage(ctx: Ctx, docId: string): { image: Buffer; mime: string } {
   const id = String(docId ?? "");
@@ -1641,7 +1641,7 @@ export function demoDocTypes(ctx: Ctx, caseId: string): DocType[] {
 }
 
 /**
- * 시연 단추의 선택 인자 (v3 3차 검토 R3-4). ticket: 화면이 만든 판독 대기표 — uploadDoc 의 ticket 과 같다.
+ * 시연 단추의 선택 인자. ticket: 화면이 만든 판독 대기표 — uploadDoc 의 ticket 과 같다.
  * 주면 판독을 기다리는 동안 uploadProgress(ctx, ticket) 로 '차례를 기다려요 (앞에 N장)'를 물을 수 있다
  */
 export interface DemoOptions {

@@ -1,7 +1,7 @@
 /**
- * '때가 된 일' 한곳 (6차 A04 · A14r) — settleDueClaims(now).
+ * '때가 된 일' 한곳 — settleDueClaims(now).
  *
- * 시간이 지나야 일어나는 일을 누군가 화면을 열 때만 계산하던 것(엔지니어링 검토 ENG-08 — 지급 완료 뒤 아무도 화면을 열지 않으면
+ * 시간이 지나야 일어나는 일을 누군가 화면을 열 때만 계산하던 것(지급 완료 뒤 아무도 화면을 열지 않으면
  * 본인도 가족도 지급 알림을 받지 못했다)을 한 함수로 모은다. 서버 안 30초 주기(src/instrumentation.ts)와 POST /api/internal/tick 이 부르고,
  * 화면 조회(claimsOf)는 같은 일 가운데 그 사람의 청구 몫(claim.settleClaimsFor)을 부른다.
  *
@@ -87,7 +87,7 @@ function deadlineNotices(day: string): number {
     const user = getUser(userId);
     if (!user) continue;
     // 청구할 수 있는 건과, 청구서에 담겨 본인의 보내기를 기다리는 건 (요약의 '기한 임박'과 같은 범위).
-    // 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심 — anomaly.inTotal false)은 뺀다 — 원래 건의 알림 하나면 된다 (6차 검증 ADV-03)
+    // 같은 진료로 보이는 짝 가운데 받을 돈에 세지 않는 쪽(중복 의심 — anomaly.inTotal false)은 뺀다 — 원래 건의 알림 하나면 된다
     const views = viewsOf(loadBoard(user)).filter((v) => (v.open || v.stage === "drafted") && !isSuspect(v));
     const due = views
       .map((v) => ({ v, left: daysBetween(day, v.deadline) }))
@@ -102,7 +102,7 @@ function deadlineNotices(day: string): number {
       const first = fresh[0];
       const n = fresh.length;
       const drafted = fresh.filter((x) => x.v.stage === "drafted").length;
-      // 병원 이름은 등록 기관의 것만 — 사람이 고친(등록 기관에 풀리지 않은) 이름은 '등록되지 않은 병원'과 날짜로 (6차 검증 ADV-01)
+      // 병원 이름은 등록 기관의 것만 — 사람이 고친(등록 기관에 풀리지 않은) 이름은 '등록되지 않은 병원'과 날짜로
       const what = `${noticeName(first.v)} ${koDate(first.v.date)} 진료${n > 1 ? ` 등 ${n}건` : ""}의 청구 기한이 ${koDate(first.v.deadline)}까지예요.`;
       const todo = drafted === n
         ? "보내기를 기다리는 청구서에 담긴 진료예요 — 청구이음을 열어 청구서를 보내 주세요."

@@ -89,12 +89,12 @@ export function NeedSenior({ title }: { title: string }) {
   );
 }
 
-/** 막혔을 때 물어볼 곳. 번호는 조사 자료 기준(도우미와 같은 값). (FIX-3 · SRC-HOURS) 운영시간은 공식 자료로 확인하지 못해 적지 않는다(docs/SOURCES.md 11절) */
+/** 막혔을 때 물어볼 곳. 번호는 조사 자료 기준(도우미와 같은 값). 운영시간은 공식 자료로 확인하지 못해 적지 않는다(docs/SOURCES.md 11절) */
 export function CallCenters({ post, s24 }: { post: string; s24: string }) {
   return (
     <section className="card" aria-label="물어볼 곳">
       <p className="f-strong">궁금하거나 잘 안 될 때</p>
-      {/* (6차 A18) 실제 기관의 상담 번호다 — 이 모의 시연의 청구는 그곳에 없다는 것을 번호 바로 위에 밝힌다 */}
+      {/* 실제 기관의 상담 번호다 — 이 모의 시연의 청구는 그곳에 없다는 것을 번호 바로 위에 밝힌다 */}
       <p className="tag f-grey">실제 상담 창구 — 이 시연의 청구 내역은 없어요</p>
       <div className="f-call">
         <p>우체국보험 고객센터 <a href={`tel:${post}`} aria-label={`${post} — 우체국보험 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{post}</a><br /><span className="f-sub">심사와 지급에 대한 것</span></p>
@@ -131,9 +131,9 @@ export function NoBreak({ text }: { text: string | null | undefined }) {
 }
 
 /**
- * 보내기 전 확인 요약 (6차 A03): 병원·건수·예상 금액·받는 계좌를 다음 단추 바로 위에 — 큰 글씨 좁은 화면에서도 첫 화면 안에 들게
+ * 보내기 전 확인 요약: 병원·건수·예상 금액·받는 계좌를 다음 단추 바로 위에 — 큰 글씨 좁은 화면에서도 첫 화면 안에 들게
  * 이름표와 값을 한 줄씩 붙여 쓴다. '자세히'로 접지 않는다(건마다의 내용은 단추 아래에 펼쳐 둔다).
- * (6차 검증 P2) 병원 칸은 한 줄 — 둘 이상이면 '첫 병원 외 N곳'(병원마다의 이름은 단추 아래 목록에 있다)
+ * 병원 칸은 한 줄 — 둘 이상이면 '첫 병원 외 N곳'(병원마다의 이름은 단추 아래 목록에 있다)
  */
 export function ConfirmCard({ count, names, amountLabel, amount, account, ownerName }: {
   count: number; names: readonly string[]; amountLabel: string; amount: string; account: string; ownerName: string;
@@ -150,7 +150,7 @@ export function ConfirmCard({ count, names, amountLabel, amount, account, ownerN
 }
 
 /**
- * 동의하는 내용 전문 (6차 검증 P2·KNOWN-A03): 다음·보내기 단추 바로 아래에 접지 않고 둔다. 칸 옆의 짧은 이름표(CONSENT_TEXT.short)는
+ * 동의하는 내용 전문: 다음·보내기 단추 바로 아래에 접지 않고 둔다. 칸 옆의 짧은 이름표(CONSENT_TEXT.short)는
  * aria-describedby 로 이 문장을 가리킨다 — 화면 읽기는 칸에서 전문을 함께 읽는다
  */
 export function ConsentFull({ s24 }: { s24: boolean }) {

@@ -1,5 +1,5 @@
 /**
- * (6차 A18) '이미 다른 곳에서 청구했어요' — 본인(또는 '청구서 작성까지' 허락받은 가족)이 건 하나를 표시하거나 되돌린다.
+ * '이미 다른 곳에서 청구했어요' — 본인(또는 '청구서 작성까지' 허락받은 가족)이 건 하나를 표시하거나 되돌린다.
  *
  * 창구·팩스·다른 앱으로 이미 청구한 진료가 신용정보원 이력에 아직 나오지 않으면(반영이 늦을 수 있다 — 모의 규칙) 찾기는 그 진료를 받을 돈으로 센다.
  * 표시하면 그 건은 SkipReason 'claimed_elsewhere'로 청구 대상 밖에 서고(받을 돈 합계·기한 알림에서 빠짐), 다시 찾아도 그대로이며, 되돌리면 돌아온다.
@@ -38,7 +38,7 @@ export function markClaimedElsewhere(ctx: Ctx, caseId: string, undo = false): Ca
     }
     refreshStages(subject);
     audit(ctx.me.id, subject.id, undo ? "case.elsewhere.undo" : "case.elsewhere", c.id);
-    // 가족이 바꿨으면 본인에게 알린다 (링크·전화번호·계좌번호 없는 글 — ./notice. 병원 이름은 등록 기관의 것만 — 6차 검증 ADV-01)
+    // 가족이 바꿨으면 본인에게 알린다 (링크·전화번호·계좌번호 없는 글 — ./notice. 병원 이름은 등록 기관의 것만)
     if (ctx.me.id !== subject.id) {
       notify(
         subject.id, "case", undo ? `${ctx.me.name} 님이 '다른 곳에서 청구했어요' 표시를 되돌렸어요` : `${ctx.me.name} 님이 진료를 '이미 다른 곳에서 청구했어요'로 표시했어요`,
