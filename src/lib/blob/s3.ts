@@ -23,6 +23,7 @@ type Req =
   | { op: "get"; key: string }
   | { op: "del"; key: string }
   | { op: "list"; prefix: string; token?: string | null; max?: number }
+  | { op: "delMany"; keys: string[] }
   | { op: "clear"; prefix: string }
   | { op: "ping" };
 
@@ -37,8 +38,13 @@ interface Reply {
   error?: { message: string; code?: string; status?: number };
 }
 
-/** 한 요청을 기다리는 최대 시간 */
-const WAIT_MS = 60_000;
+/**
+ * 한 요청을 기다리는 최대 시간. 작업 스레드도 같은 시간에 그 요청을 그만둔다(abortSignal — 늦게 끝난 요청이 쌓이지 않게).
+ * 전에는 60초였다 — S3 가 답하지 않으면 올리기가 60초 '읽는 중'에 머물렀고, 동기 호출(되돌리기)은 서버 전체를 60초 멈췄다(검증 VDB-2·3)
+ */
+export const WAIT_MS = 15_000;
+/** 서류 이미지 한 장 쓰기의 제한 (올리기가 '읽는 중'에 머무는 시간의 상한 — 넘으면 '사진을 보관하지 못했어요') */
+export const PUT_WAIT_MS = 10_000;
 
 export class BlobError extends Error {
   code?: string;
@@ -95,12 +101,12 @@ export class S3Bridge {
   }
 
   /** 답이 올 때까지 주 스레드를 멈춘다 */
-  callSync(msg: Req): Reply {
+  callSync(msg: Req, timeoutMs = WAIT_MS): Reply {
     if (this.closed) throw new BlobError("S3 보관 계층이 닫혔어요");
     const id = ++this.seq;
     Atomics.store(this.flag, 0, 0);
-    this.syncPort.postMessage({ ...msg, id });
-    const deadline = Date.now() + WAIT_MS;
+    this.syncPort.postMessage({ ...msg, id, timeoutMs });
+    const deadline = Date.now() + timeoutMs;
     for (;;) {
       Atomics.store(this.flag, 0, 0);
       const m = receiveMessageOnPort(this.syncPort);
@@ -111,7 +117,7 @@ export class S3Bridge {
         return r;
       }
       const left = deadline - Date.now();
-      if (left <= 0) throw new BlobError(`S3 가 ${WAIT_MS / 1000}초 동안 답하지 않았어요`, "TIMEOUT");
+      if (left <= 0) throw new BlobError(`S3 가 ${Math.round(timeoutMs / 1000)}초 동안 답하지 않았어요`, "TIMEOUT");
       Atomics.wait(this.flag, 0, 0, Math.min(left, 1000));
     }
   }
@@ -130,7 +136,7 @@ export class S3Bridge {
       this.waiting.set(id, { resolve, reject, timer });
       // 기다리는 동안은 프로세스가 끝나지 않게(스크립트가 답을 받기 전에 끝나지 않게)
       this.asyncPort.ref();
-      this.asyncPort.postMessage({ ...msg, id });
+      this.asyncPort.postMessage({ ...msg, id, timeoutMs });
     });
   }
 

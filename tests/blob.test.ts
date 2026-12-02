@@ -73,7 +73,7 @@ describe("db 보관 (기본)", () => {
     expect(col).toBe(img);
     expect(readImageSync(col)!.equals(Buffer.from(img))).toBe(true);
     expect((await readImage(col))!.equals(Buffer.from(img))).toBe(true);
-    expect(resetBlobs()).toBe(0);
+    expect(await resetBlobs()).toBe(0);
     expect(await blobHealth()).toEqual({ driver: "db", ok: true });
   });
 

@@ -11,11 +11,13 @@
  * 읽기는 지금처럼 앱의 이미지 API(/api/docs/[id]/image)가 로그인·대신 보기 권한을 확인한 뒤 내려 준다(공개 주소·미리 서명한 주소 없음).
  *
  * 동기/비동기: 이미지를 쓰고 읽는 곳은 비동기(올리기·화면 이미지·검토 읽기 — 주 스레드를 멈추지 않는다)로 부르고,
- * 동기 API 를 지켜야 하는 곳(resetDemo 의 접두사 비우기, 동기 docImage)만 작업 스레드를 Atomics.wait 로 기다린다(s3.ts).
+ * 동기 API 를 지켜야 하는 곳(동기 docImage — 시험과 옛 호출부)만 작업 스레드를 Atomics.wait 로 기다린다(s3.ts).
+ * 시연 되돌리기(resetDemo)의 객체 비우기는 기다리지 않는다 — 뒤에서 돌고, 실패는 기록과 /api/health 의 blob.cleanup 으로 알린다(검증 VDB-3).
+ * 시간 제한: 요청 하나 15초, 이미지 쓰기 10초 (s3.ts WAIT_MS·PUT_WAIT_MS — 작업 스레드도 그때 요청을 그만둔다).
  * 지우기는 DB 쪽(열 비우기·행 지우기)을 먼저 하고, 객체는 그 동기 실행이 끝난 뒤(트랜잭션이 끝난 뒤) 지운다 — 그때도 아직 그 행이
  * 같은 가리킴을 갖고 있으면(트랜잭션이 되돌려짐) 지우지 않는다. 놓친 객체는 고아 정리(sweepOrphans · npm run blob:sweep)가 줍는다.
  */
-import { BlobError, S3Bridge, type S3Config, type S3Item } from "./s3";
+import { BlobError, PUT_WAIT_MS, S3Bridge, type S3Config, type S3Item } from "./s3";
 
 export { BlobError } from "./s3";
 export type BlobDriver = "db" | "s3";
@@ -103,12 +105,20 @@ const jobs = (): Set<Promise<void>> => (g.__claimIeumBlobJobs ??= new Set());
 
 /**
  * 보관할 이미지를 받아 ci_docs.image 열에 넣을 값을 돌려준다. db: 바이트 그대로 · s3: 객체를 쓰고(서버 쪽 암호화) 가리킴.
- * s3 에서는 이 호출이 끝나야 객체가 있다 — 열에 가리킴을 넣는 일은 부르는 쪽이 한다(못 넣으면 discardObject)
+ * s3 에서는 이 호출이 끝나야 객체가 있다 — 열에 가리킴을 넣는 일은 부르는 쪽이 한다(못 넣으면 discardObject).
+ * 쓰지 못하면(연결 거부·오류·10초 안에 답이 없음) BlobError 를 던진다. 그때 객체가 실제로는 쓰였을 수도 있어(답만 늦음) 뒤에서 한 번 지워 본다
  */
 export async function keepImage(userId: string, docId: string, image: Uint8Array, mime: string): Promise<Uint8Array> {
   if (blobDriver() === "db") return image;
   const key = imageKey(userId, docId);
-  await bridge().callAsync({ op: "put", key, body: image, contentType: mime });
+  const b = bridge();
+  try {
+    await b.callAsync({ op: "put", key, body: image, contentType: mime }, PUT_WAIT_MS);
+  } catch (e) {
+    // 가리킴은 아무 행에도 붙지 않았다 — 남았을지 모를 객체를 지운다(실패하면 고아 정리가 줍는다)
+    forgetImage(refOf(key), () => false);
+    throw e instanceof BlobError ? e : new BlobError(e instanceof Error ? e.message : String(e), "S3");
+  }
   return refOf(key);
 }
 
@@ -164,14 +174,70 @@ export async function flushBlobJobs(): Promise<void> {
   while (set.size) await Promise.allSettled([...set]);
 }
 
+/** 마지막 되돌리기의 객체 비우기 — 실패했으면 /api/health 의 blob.cleanup 이 'failed' (다음 비우기가 성공할 때까지) */
+let lastCleanup: { at: number; ok: boolean } | null = null;
+
 /**
- * 시연 되돌리기(resetDemo): s3 면 접두사 아래를 모두 지운다 — DB 의 서류 행이 모두 사라졌으므로 그 아래 객체는 모두 고아다. 동기.
- * db 면 할 일이 없다(행과 함께 사라졌다)
+ * 시연 되돌리기(resetDemo): s3 면 접두사 아래의 객체를 지운다 — DB 의 서류 행이 모두 사라졌으므로 그 아래 객체는 고아다.
+ * 기다리지 않는다(검증 VDB-3): 전에는 답이 올 때까지 주 스레드를 멈췄고(S3 가 답하지 않으면 서버 전체가 60초 멈춤),
+ * S3 에 닿지 않으면 DB 를 이미 되돌린 뒤에 예외를 던져 /api/demo/reset 이 500 을 돌려주면서 자료는 지워진 상태가 됐다.
+ * 이제 DB 되돌리기는 그대로 성공하고, 객체 비우기는 뒤에서 돈다. 실패는 기록하고(남은 객체는 npm run blob:sweep 이 줍는다)
+ * /api/health 의 blob.cleanup: "failed" 로 따로 알린다.
+ * 뒤에서 도는 사이에 새로 올린 서류의 객체를 지우지 않게, 그 서류 행이 있는 키는 남긴다(행이 없는 키·꼴이 다른 키만 지운다).
+ * 돌려주는 Promise 는 실패해도 거부되지 않는다(지운 수, 실패면 0). db 면 할 일이 없다(행과 함께 사라졌다)
  */
-export function resetBlobs(): number {
+export function resetBlobs(): Promise<number> {
+  let b: S3Bridge;
+  let prefix: string;
+  try {
+    if (blobDriver() !== "s3") return Promise.resolve(0);
+    b = bridge();
+    prefix = s3Config().prefix;
+  } catch (e) {
+    lastCleanup = { at: Date.now(), ok: false };
+    console.error("시연 되돌리기: S3 설정이 틀려 서류 이미지 객체를 비우지 못했어요 — DB 는 되돌렸어요", e instanceof Error ? e.message : e);
+    return Promise.resolve(0);
+  }
+  const work = (async () => {
+    // 서류 표(claims/store)는 이 모듈을 부른다 — 서로 부르는 고리를 만들지 않게 쓸 때 연다
+    const { docImageRefState } = await import("../claims/store");
+    let deleted = 0;
+    let token: string | null = null;
+    do {
+      const page = await b.callAsync({ op: "list", prefix, token });
+      const doomed = (page.items ?? []).filter((o) => {
+        const who = parseImageKey(o.key, prefix);
+        return !who || docImageRefState(who.docId, who.userId, refOf(o.key)) === "none";
+      }).map((o) => o.key);
+      if (doomed.length) deleted += (await b.callAsync({ op: "delMany", keys: doomed })).deleted ?? 0;
+      token = page.next ?? null;
+    } while (token);
+    return deleted;
+  })();
+  const set = jobs();
+  const job: Promise<number> = work.then(
+    (n) => {
+      lastCleanup = { at: Date.now(), ok: true };
+      return n;
+    },
+    (e) => {
+      lastCleanup = { at: Date.now(), ok: false };
+      console.error(
+        "시연 되돌리기: S3 의 서류 이미지 객체를 비우지 못했어요 — DB 는 되돌렸어요. 남은 객체는 고아 정리(npm run blob:sweep)가 지워요",
+        e instanceof Error ? e.message : e,
+      );
+      return 0;
+    },
+  );
+  const tracked: Promise<void> = job.then(() => undefined).finally(() => set.delete(tracked));
+  set.add(tracked);
+  return job;
+}
+
+/** 시험 정리용: 이 서비스의 접두사 아래를 모두 지운다(행이 있어도) — 기다린다, 실패하면 던진다 */
+export async function clearPrefix(): Promise<number> {
   if (blobDriver() !== "s3") return 0;
-  const cfg = s3Config();
-  return bridge().callSync({ op: "clear", prefix: cfg.prefix }).deleted ?? 0;
+  return (await bridge().callAsync({ op: "clear", prefix: s3Config().prefix }, 60_000)).deleted ?? 0;
 }
 
 /** 객체 하나를 지운다 (고아 정리) — 이 서비스의 접두사 아래만 */
@@ -209,7 +275,7 @@ let healthCache: { at: number; ok: boolean; error?: string } | null = null;
  * 보관 계층이 쓸 수 있는가 (/api/health). 쓰기 없음: s3 면 접두사 아래를 한 건만 나열한다(2초 제한, 10초 기억).
  * error 는 설정·연결 오류의 종류만(비밀값·키 없음)
  */
-export async function blobHealth(): Promise<{ driver: BlobDriver | "invalid"; ok: boolean; error?: string }> {
+export async function blobHealth(): Promise<{ driver: BlobDriver | "invalid"; ok: boolean; error?: string; cleanup?: "failed" }> {
   let driver: BlobDriver;
   try {
     driver = blobDriver();
@@ -217,8 +283,10 @@ export async function blobHealth(): Promise<{ driver: BlobDriver | "invalid"; ok
     return { driver: "invalid", ok: false, error: "config" };
   }
   if (driver === "db") return { driver, ok: true };
+  // 마지막 되돌리기의 객체 비우기가 실패했으면 따로 알린다 (DB 되돌리기는 성공했다 — resetBlobs)
+  const cleanup = lastCleanup && !lastCleanup.ok ? { cleanup: "failed" as const } : {};
   const now = Date.now();
-  if (healthCache && now - healthCache.at < HEALTH_TTL_MS) return { driver, ok: healthCache.ok, ...(healthCache.error ? { error: healthCache.error } : {}) };
+  if (healthCache && now - healthCache.at < HEALTH_TTL_MS) return { driver, ok: healthCache.ok, ...(healthCache.error ? { error: healthCache.error } : {}), ...cleanup };
   let ok = false;
   let error: string | undefined;
   try {
@@ -228,7 +296,7 @@ export async function blobHealth(): Promise<{ driver: BlobDriver | "invalid"; ok
     error = e instanceof BlobError ? (e.code === "CONFIG" ? "config" : e.code === "TIMEOUT" ? "timeout" : "unreachable") : "unreachable";
   }
   healthCache = { at: now, ok, error };
-  return { driver, ok, ...(error ? { error } : {}) };
+  return { driver, ok, ...(error ? { error } : {}), ...cleanup };
 }
 
 /** 시험용: 헬스 기억을 비운다 */

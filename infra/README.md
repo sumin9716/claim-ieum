@@ -11,7 +11,7 @@
 EB "web" (Docker, Next.js, t3.medium × 2~4) ─┬─ RDS PostgreSQL 16 (격리 서브넷, 암호화, TLS 강제, PITR 7일)
                                               ├─ S3 서류 버킷 (비공개, SSE-S3, TLS 강제, 버전 관리)
                                               └─ EB "ops" 내부 ALB (출처: web 인스턴스만)
-EB "ops" (Docker, Django, t3.small × 1~2) ─┬─ 같은 RDS (claim_ops: 앱 표 읽기 + 자기 표)
+EB "ops" (Docker, Django, t3.small × 1~2) ─┬─ 같은 RDS (claim_ops: 앱 표 읽기 + public_ops 에 자기 표)
                                             └─ EC2 Elasticsearch 단일 노드 (Docker + nori, 9200: web·ops 인스턴스만, 데이터 EBS)
 EventBridge Scheduler (1분) → SSM Run Command → web 인스턴스 안 127.0.0.1 → POST /api/internal/tick (+ 지표 → CloudWatch)
 ```
@@ -35,6 +35,7 @@ EventBridge Scheduler (1분) → SSM Run Command → web 인스턴스 안 127.0.
 cd infra && . .venv/bin/activate
 npx aws-cdk@2 synth --quiet          # cdk.out/ClaimIeum.template.json, ClaimIeumEdge.template.json
 python -m pytest -q                  # 48개 — 합성·RDS·S3·보안 그룹·EB 환경변수·CloudFront·WAF·tick·경보·cfn-lint
+INFRA_PG_URL=postgres://postgres@127.0.0.1:5432/postgres python -m pytest -q tests/test_roles_sql.py   # 4개 — 로컬 PostgreSQL 16(슈퍼유저 연결)에 roles.sql 1→2→3단계. 주소가 없으면 건너뛴다
 cfn-lint cdk.out/ClaimIeum.template.json --regions ap-northeast-2
 cfn-lint cdk.out/ClaimIeumEdge.template.json --regions us-east-1
 ```
@@ -68,8 +69,8 @@ npx aws-cdk@2 deploy --all -c requireBundles=true -c ebSolutionStack="<0에서 �
    DATABASE_URL="postgresql://claim_admin:<admin 비밀번호>@localhost:15432/claimieum?sslmode=require" npm run db:init
    ```
    (포트 포워딩이라 호스트 이름 검증(verify-full)은 맞지 않는다 — 이 한 번만 `sslmode=require`.)
-2. **앱·운영 계정** — 같은 연결로 `psql … -v app_password=… -v ops_password=… -v schema=public -f infra/sql/roles.sql`. 비밀번호는 `claim-ieum/db/claim_app`·`claim-ieum/db/claim_ops` 시크릿의 `password`. `claim_app` 은 DML 만, `claim_ops` 는 앱 표 읽기 + Django 자기 표 만들기. (이 파일은 로컬 PostgreSQL 16 에서 돌려 권한이 뜻대로 걸리는 것 — 앱 계정 DDL 거부, 운영 계정 앱 표 쓰기 거부 — 을 확인했다.) **이 단계 전에는 web·ops 의 헬스 체크가 DB 를 열지 못해 환경이 Degraded 다.**
-3. **Django** — ops 인스턴스에서 `docker exec <컨테이너> python manage.py migrate`(PACK 의 이미지가 시작할 때 하면 생략), 운영자 계정은 `OPS_ADMIN_USER`·`OPS_ADMIN_PASSWORD`(시크릿 `claim-ieum/ops/OPS_ADMIN_PASSWORD`)로 첫 실행 때 만들어진다.
+2. **앱·운영 계정** — 같은 연결로 `psql … -v app_password=… -v ops_password=… -v schema=public -f infra/sql/roles.sql`. 비밀번호는 `claim-ieum/db/claim_app`·`claim-ieum/db/claim_ops` 시크릿의 `password`. `claim_app` 은 DML 만, `claim_ops` 는 앱 표 읽기만 하고 Django 자기 표는 이 파일이 만들어 두는 `public_ops` 스키마(`<schema>_ops` — ops 의 `OPS_DB_SCHEMA` 기본값과 같다; ops 에 `OPS_DB_SCHEMA` 를 따로 주면 `-v ops_schema=<같은 값>` 도 준다)에만 만든다. 앱 스키마(`public`)에는 `claim_ops` 의 CREATE 가 없다 — web 드라이버는 앱 스키마의 표를 모두 앱 표로 보고 `db:reset` 이 지운다. 스키마는 마스터가 만들고 `claim_ops` 에 USAGE·CREATE 를 준다(RDS 마스터는 슈퍼유저가 아니라 PostgreSQL 16 에서 `CREATE SCHEMA … AUTHORIZATION claim_ops` 가 'must be able to SET ROLE' 로 거부된다). 여러 번 돌려도 되고, 옛 판 roles.sql 이 주었던 앱 스키마 CREATE 도 거둔다. (로컬 PostgreSQL 16 에서 슈퍼유저가 아닌 마스터로 1→2→3단계를 그대로 돌려 확인했다 — `INFRA_PG_URL=… python -m pytest tests/test_roles_sql.py`: migrate 성공·운영자 계정 생성, 앱 계정 DDL·운영 스키마 접근 거부, 운영 계정 앱 표 쓰기·앱 스키마 표 만들기 거부.) **이 단계 전에는 web·ops 의 헬스 체크가 DB 를 열지 못해 환경이 Degraded 다.**
+3. **Django** — 2단계 **뒤에** ops 인스턴스에서 `docker exec <컨테이너> python manage.py migrate`(`claim_ops` 로 붙는다 — 2단계가 만든 `public_ops` 에 auth·admin·세션·`ops_sync_run` 표를 만든다). PACK 의 이미지는 시작할 때 migrate 를 하지만 실패해도 로그만 남기고 뜨므로, 2단계 전에 환경이 먼저 떴다면 이 명령을 한 번 돌리고 `OK` 로 끝나는지 본다. 운영자 계정은 `OPS_ADMIN_USER`·`OPS_ADMIN_PASSWORD`(시크릿 `claim-ieum/ops/OPS_ADMIN_PASSWORD`)로 첫 실행 때 만들어진다.
 4. **검색 색인** — ops 인스턴스에서 `python manage.py search_setup && python manage.py search_sync --full`. ES 는 EC2 user data 가 처음 부팅 때 이미지를 빌드해 띄운다(몇 분) — `curl http://<ElasticsearchPrivateUrl>/_cat/plugins` 에 `analysis-nori` 가 보이는지 SSM 세션으로 확인.
 5. **운영 콘솔** — 인터넷에 열지 않는다. `aws ssm start-session --target <ops 인스턴스> --document-name AWS-StartPortForwardingSession --parameters portNumber=80,localPortNumber=8080` 뒤 `http://localhost:8080/ops/admin/`.
 

@@ -1,12 +1,16 @@
 """
 운영 콘솔 (Django Admin, 읽기 전용). 앱 표는 추가·수정·삭제를 열지 않는다 — 도메인 규칙(보내기는 본인만, 지급은 보험사 등)을
 운영 화면이 건너뛰지 못하게. 서류 이미지는 보여 주지 않는다(판독 결과와 판정만).
+Django 인증 사용자·그룹(auth) 화면도 내린다 — 콘솔에서 운영자 계정을 만들거나 지우지 못하게. 운영자 계정은 명령줄로만
+(OPS_ADMIN_USER·OPS_ADMIN_PASSWORD 로 migrate 때 한 번, 그 밖은 manage.py createsuperuser·changepassword).
 """
 from __future__ import annotations
 
 import json
 
 from django.contrib import admin
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.utils.html import format_html
 
 from search.models import SyncRun
@@ -18,6 +22,10 @@ admin.site.site_header = "청구이음 운영 콘솔 (모의)"
 admin.site.site_title = "청구이음 운영 콘솔 (모의)"
 admin.site.index_title = "가상 자료 — 읽기 전용"
 admin.site.site_url = None
+
+for _auth_model in (get_user_model(), Group):
+    if admin.site.is_registered(_auth_model):
+        admin.site.unregister(_auth_model)
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):

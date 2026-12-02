@@ -4,7 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll } from "vitest";
-import { closeBlob, flushBlobJobs, resetBlobs } from "@/lib/blob";
+import { clearPrefix, closeBlob, flushBlobJobs } from "@/lib/blob";
 
 process.env.S3_PREFIX = `t/${process.pid}-${randomBytes(4).toString("hex")}/`;
 
@@ -17,7 +17,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await flushBlobJobs();
   try {
-    resetBlobs();
+    await clearPrefix();
   } finally {
     closeBlob();
   }

@@ -32,7 +32,7 @@ vi.mock("@/lib/ocr", async (orig) => {
 import { GET as imageGet } from "@/app/api/docs/[id]/image/route";
 import { GET as healthGet } from "@/app/api/health/route";
 import {
-  blobDriver, closeBlob, flushBlobJobs, forgetBlobHealth, isBlobRef, keyOfRef, objectBytes, putKey, resetBlobs,
+  blobDriver, clearPrefix, closeBlob, flushBlobJobs, forgetBlobHealth, isBlobRef, keyOfRef, objectBytes, putKey,
 } from "@/lib/blob";
 import { sweepOrphans } from "@/lib/blob/sweep";
 import {
@@ -160,7 +160,7 @@ for (const drv of DRIVERS) {
     afterAll(async () => {
       if (s3) {
         await flushBlobJobs();
-        resetBlobs();
+        await clearPrefix();
         closeBlob();
       }
       vi.unstubAllEnvs();
@@ -304,8 +304,25 @@ for (const drv of DRIVERS) {
       expect(up2.doc.status).not.toBe("rejected");
       if (s3) expect((await keysUnder()).length).toBe(1);
       resetDemo();
+      // 객체 비우기는 뒤에서 돈다(되돌리기가 S3 를 기다리지 않는다 — 검증 VDB-3)
+      await flushBlobJobs();
       if (s3) expect(await keysUnder()).toEqual([]);
       expect(docsOfUser("u_kim")).toEqual([]);
+
+      // 되돌린 바로 뒤(비우기가 끝나기 전)에 새로 올린 서류의 객체는 지우지 않는다 — 행이 없는 객체·꼴이 다른 객체만 지운다
+      if (s3) {
+        findGaps(kim);
+        await uploadDoc(kim, imgs.get("receipt")!, "photo", { caseId: K1().id });
+        await putKey(`${PREFIX}u_kim/doc_0000000000dead`, new Uint8Array([1]), "image/png");
+        await putKey(`${PREFIX}notes.txt`, new Uint8Array([2]), "text/plain");
+        resetDemo();
+        findGaps(kim);
+        const up3 = await uploadDoc(kim, imgs.get("receipt")!, "photo", { caseId: K1().id });
+        expect(up3.doc.status).toBe("ok");
+        await flushBlobJobs();
+        expect(await keysUnder()).toEqual([`${PREFIX}u_kim/${up3.doc.id}`]);
+        expect(docImage(kim, up3.doc.id).image.subarray(0, 4).toString("hex")).toBe("89504e47");
+      }
     });
 
     it("/api/health: db·blob 칸 (드라이버·ok) — 기존 모양은 그대로", async () => {

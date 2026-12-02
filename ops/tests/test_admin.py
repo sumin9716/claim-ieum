@@ -84,3 +84,30 @@ def test_stats_page(operator, api, scenario):
     assert "운영 통계 (모의)" in html
     assert f"{s['unclaimed']['cases']}건" in html and f"{s['urgent']['cases']}건" in html
     assert "이상 신호" in html and "다른 곳에서 청구" in html
+
+
+def test_no_admin_screen_can_write(operator):
+    """VA-04: 앱 표뿐 아니라 콘솔에 올라온 모든 화면(Django 인증 사용자·그룹 포함)이 추가·수정·삭제를 열지 않는다."""
+    from django.contrib.auth.models import Group
+
+    req = operator.get("/ops/admin/").wsgi_request
+    for model, ma in admin.site._registry.items():
+        name = model._meta.label
+        assert not ma.has_add_permission(req), name
+        assert not ma.has_change_permission(req), name
+        assert not ma.has_delete_permission(req), name
+    # 인증 사용자·그룹 화면은 콘솔에 없다 — 운영자 계정은 명령줄(OPS_ADMIN_USER·manage.py)로만 관리
+    User = get_user_model()
+    me = User.objects.get(username="op-test")
+    for path in ("/ops/admin/auth/user/", "/ops/admin/auth/user/add/", "/ops/admin/auth/group/add/",
+                 f"/ops/admin/auth/user/{me.pk}/change/", f"/ops/admin/auth/user/{me.pk}/delete/"):
+        assert operator.get(path).status_code in (403, 404), path
+    assert operator.post(f"/ops/admin/auth/user/{me.pk}/delete/", {"post": "yes"}).status_code in (403, 404)
+    assert operator.post("/ops/admin/auth/group/add/", {"name": "probe"}).status_code in (403, 404)
+    assert operator.post("/ops/admin/auth/user/add/", {"username": "probe", "password1": "Zx!probe-12345",
+                                                       "password2": "Zx!probe-12345"}).status_code in (403, 404)
+    assert User.objects.filter(username="op-test").exists()
+    assert not User.objects.filter(username="probe").exists() and not Group.objects.filter(name="probe").exists()
+    assert "/ops/admin/auth/" not in operator.get("/ops/admin/").content.decode()
+    # 예외: Django 기본 '내 비밀번호 바꾸기'(로그인한 자기 계정만) — README '운영 콘솔' 절에 적어 둠
+    assert operator.get("/ops/admin/password_change/").status_code == 200
