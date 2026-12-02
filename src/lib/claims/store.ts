@@ -3,6 +3,7 @@
  * JSON 으로 넣어 둔 열을 풀어 계약의 모양(GapCase · CaseDoc · Claim)에 보조 값을 덧붙인 행으로 돌려준다.
  */
 import type { AnomalyKind } from "../ai/anomaly";
+import { blobDriver, forgetImage, MAX_REF_BYTES, readImage, readImageSync } from "../blob";
 import { all, demoNow, get, run, tx } from "../db";
 import type {
   CaseDoc, CaseStage, Claim, DocType, FieldKey, GapCase, ItemTag, ParsedDoc, SkipReason,
@@ -179,15 +180,36 @@ export function getDoc(id: string, userId: string): DocRow | undefined {
   return r && toDoc(r);
 }
 
+/**
+ * 서류 이미지 (ci_docs.image 열 — 바이트 또는 S3 가리킴, src/lib/blob). 동기: S3 면 답이 올 때까지 주 스레드를 멈춘다 —
+ * 요청 경로에서는 getDocImageAsync 를 쓴다. 행이 없거나 S3 객체가 없으면 undefined
+ */
 export function getDocImage(id: string, userId: string): { image: Buffer; mime: string } | undefined {
   const r = id ? get<{ image: Uint8Array; mime: string }>("SELECT image, mime FROM ci_docs WHERE id = ? AND userId = ?", String(id), userId) : undefined;
-  return r && { image: Buffer.from(r.image), mime: r.mime };
+  if (!r) return undefined;
+  const image = readImageSync(r.image);
+  return image ? { image, mime: r.mime } : undefined;
 }
 
-export type NewDoc = Omit<DocRow, "id" | "createdAt"> & { image: Buffer };
+/** getDocImage 의 비동기판 — S3 에서 읽는 동안 주 스레드를 멈추지 않는다 (이미지 API·받은 서류 검토) */
+export async function getDocImageAsync(id: string, userId: string): Promise<{ image: Buffer; mime: string } | undefined> {
+  const r = id ? get<{ image: Uint8Array; mime: string }>("SELECT image, mime FROM ci_docs WHERE id = ? AND userId = ?", String(id), userId) : undefined;
+  if (!r) return undefined;
+  const image = await readImage(r.image);
+  return image ? { image, mime: r.mime } : undefined;
+}
+
+/**
+ * image 는 ci_docs.image 열에 넣을 값 — db 보관이면 이미지 바이트, s3 보관이면 blob.keepImage 가 돌려준 가리킴(객체는 이미 있음).
+ * id 는 미리 정한 서류 번호(blob.keepImage 로 객체를 먼저 쓸 때 — newDocId). 없으면 새로 만든다
+ */
+export type NewDoc = Omit<DocRow, "id" | "createdAt"> & { image: Uint8Array; id?: string };
+
+/** 새 서류 번호 (doc_ + 무작위 14자리 16진) */
+export const newDocId = (): string => `doc_${crypto.randomUUID().replaceAll("-", "").slice(0, 14)}`;
 
 export function insertDoc(d: NewDoc): DocRow {
-  const id = `doc_${crypto.randomUUID().replaceAll("-", "").slice(0, 14)}`;
+  const id = d.id ?? newDocId();
   run(
     `INSERT INTO ci_docs (id,caseId,userId,uploadedBy,source,docType,status,issues,confidence,createdAt,image,mime,sha256,parsed,reviewFields,
        hospitalId,hospitalName,receiptNo,rxNo,chartNo,periodStart,periodEnd,claimId,transferSha256,readState,leaseOwner,leaseUntil,ticket)
@@ -224,13 +246,57 @@ export function updateDoc(id: string, patch: Partial<Omit<DocRow, "id" | "userId
  * 지문(sha256)과 사유는 남겨 '무엇을 왜 버렸는지'는 보관함에 보인다
  */
 export function dropDocImage(id: string, userId: string): void {
+  // S3 보관이면 가리킴을 먼저 읽어 두고, 열을 비운 뒤 객체를 지운다(트랜잭션이 끝난 뒤 — blob.forgetImage). 바이트(db)면 읽지 않는다
+  const ref = blobDriver() === "s3" ? imageRefOf(id, userId) : null;
   run("UPDATE ci_docs SET image = ?, parsed = NULL WHERE id = ? AND userId = ?", new Uint8Array(0), id, userId);
+  if (ref) forgetImage(ref, () => holdsImage(id, userId, ref));
 }
 
-/** 판독을 마치고 쓸 수 있는 서류의 이미지를 저장한다 — 올린 사진은 판독 차례에 위치 정보를 지운 사본을 만들고 나서야 저장한다 */
+/** 판독을 마치고 쓸 수 있는 서류의 이미지를 저장한다 — 올린 사진은 판독 차례에 위치 정보를 지운 사본을 만들고 나서야 저장한다 (db 보관) */
 export function setDocImage(id: string, userId: string, image: Buffer): void {
   run("UPDATE ci_docs SET image = ? WHERE id = ? AND userId = ?", image, id, userId);
 }
+
+/**
+ * S3 에 먼저 쓴 이미지의 가리킴을 붙인다 — 아직 그 서류가 있고, 거부되지 않았고, 이미지가 비어 있을 때만(조건부 UPDATE).
+ * 붙였으면 true. false 면 부르는 쪽이 객체를 지운다(blob.discardObject)
+ */
+export function attachDocImage(id: string, userId: string, ref: Uint8Array): boolean {
+  return Number(run(
+    "UPDATE ci_docs SET image = ? WHERE id = ? AND userId = ? AND status != 'rejected' AND length(image) = 0", ref, id, userId,
+  ).changes) === 1;
+}
+
+/** 열에 든 S3 가리킴 (이미지 바이트는 읽지 않는다 — 길이로 거른다). 없으면 null */
+function imageRefOf(id: string, userId: string): Uint8Array | null {
+  const r = get<{ image: Uint8Array }>(
+    `SELECT image FROM ci_docs WHERE id = ? AND userId = ? AND length(image) > 0 AND length(image) <= ${MAX_REF_BYTES}`, id, userId,
+  );
+  return r ? new Uint8Array(r.image) : null;
+}
+
+/** 그 서류 행이 아직 이 가리킴을 갖고 있는가 (미뤄 둔 객체 지우기 직전에 — 트랜잭션이 되돌려졌으면 지우지 않는다) */
+const holdsImage = (id: string, userId: string, ref: Uint8Array): boolean =>
+  !!get<{ x: number }>("SELECT 1 AS x FROM ci_docs WHERE id = ? AND userId = ? AND image = ?", id, userId, ref);
+
+/** 서류 행을 지운다 (동의 거두기). S3 보관이면 객체도 지운다(트랜잭션이 끝난 뒤) */
+export function deleteDoc(id: string, userId: string): void {
+  const ref = blobDriver() === "s3" ? imageRefOf(id, userId) : null;
+  run("DELETE FROM ci_docs WHERE id = ? AND userId = ?", id, userId);
+  if (ref) forgetImage(ref, () => holdsImage(id, userId, ref));
+}
+
+/** 고아 정리용: 이 서류 행이 이 가리킴을 갖고 있는가 · 그 행이 있는가 */
+export function docImageRefState(id: string, userId: string, ref: Uint8Array): "held" | "row" | "none" {
+  if (holdsImage(id, userId, ref)) return "held";
+  return get<{ x: number }>("SELECT 1 AS x FROM ci_docs WHERE id = ? AND userId = ?", id, userId) ? "row" : "none";
+}
+
+/** 고아 정리용: S3 가리킴을 가진 서류 행 (객체가 없는 가리킴을 찾으려고) */
+export const docImageRefs = (): { id: string; userId: string; image: Uint8Array }[] =>
+  all<{ id: string; userId: string; image: Uint8Array }>(
+    `SELECT id, userId, image FROM ci_docs WHERE length(image) > 0 AND length(image) <= ${MAX_REF_BYTES} ORDER BY id`,
+  );
 
 /** 이 서류에 이미지가 남아 있는가 (이미지를 읽지 않고 길이만 본다) */
 export const hasDocImage = (id: string, userId: string): boolean =>
@@ -256,7 +322,7 @@ export const inflightUploads = (userId: string, now: number = Date.now()): numbe
 /** 리스가 끝났는데 아직 읽는 중인 올린 사진 (그 프로세스가 멈췄다) */
 export const staleUploads = (now: number): DocRow[] =>
   all<RawDoc>(
-    `SELECT ${DOC_COLS} FROM ci_docs WHERE claimId IS NULL AND source != 's24' AND readState = 'pending' AND (leaseUntil IS NULL OR leaseUntil < ?)`, now,
+    `SELECT ${DOC_COLS} FROM ci_docs WHERE claimId IS NULL AND source != 's24' AND readState = 'pending' AND (leaseUntil IS NULL OR leaseUntil < ?) ORDER BY rowid`, now,
   ).map(toDoc);
 
 /**
@@ -370,7 +436,8 @@ export function getClaimRow(id: string, userId?: string): ClaimRow | undefined {
 export const claimsToResume = (userId: string, now: number): ClaimRow[] =>
   all<RawClaim>(
     `SELECT * FROM ci_claims WHERE userId = ? AND state = 'sent'
-       AND (reviewState = 'queued' OR (reviewState = 'running' AND (leaseOwner IS NULL OR leaseUntil IS NULL OR leaseUntil < ?)))`,
+       AND (reviewState = 'queued' OR (reviewState = 'running' AND (leaseOwner IS NULL OR leaseUntil IS NULL OR leaseUntil < ?)))
+     ORDER BY createdAt, rowid`,
     userId, now,
   ).map(toClaim);
 
@@ -411,11 +478,12 @@ export const markPaidNotified = (id: string): boolean =>
 export const usersWithDueClaims = (): string[] =>
   all<{ userId: string }>(
     `SELECT DISTINCT userId FROM ci_claims
-      WHERE state = 'sending' OR (state = 'sent' AND (paidNotified = 0 OR reviewState IN ('queued','running')))`,
+      WHERE state = 'sending' OR (state = 'sent' AND (paidNotified = 0 OR reviewState IN ('queued','running')))
+      ORDER BY userId`,
   ).map((r) => r.userId);
 
 /** 건이 있는 사람 ('찾기'를 한 사람) */
-export const usersWithCases = (): string[] => all<{ userId: string }>("SELECT DISTINCT userId FROM ci_cases").map((r) => r.userId);
+export const usersWithCases = (): string[] => all<{ userId: string }>("SELECT DISTINCT userId FROM ci_cases ORDER BY userId").map((r) => r.userId);
 
 /** 작성 중(보내기를 기다리는) 청구서 전부 */
 export const draftClaimsAll = (): ClaimRow[] => all<RawClaim>("SELECT * FROM ci_claims WHERE state = 'draft' ORDER BY createdAt, rowid").map(toClaim);
@@ -524,7 +592,7 @@ export const deleteDraftClaim = (id: string): boolean =>
 
 /** 보내는 중(sending)에 남은 청구서 (멈춘 보내기를 되살피려고) */
 export const sendingClaimsOf = (userId: string): ClaimRow[] =>
-  all<RawClaim>("SELECT * FROM ci_claims WHERE userId = ? AND state = 'sending'", userId).map(toClaim);
+  all<RawClaim>("SELECT * FROM ci_claims WHERE userId = ? AND state = 'sending' ORDER BY createdAt, rowid", userId).map(toClaim);
 
 // ───────────────────────── 청구서 덧정보 (ci_claim_meta) ─────────────────────────
 

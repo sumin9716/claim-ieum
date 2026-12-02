@@ -8,7 +8,8 @@
  *   INSERT OR IGNORE        → INSERT … ON CONFLICT DO NOTHING
  *   INSERT OR REPLACE       → INSERT … ON CONFLICT (기본 키) DO UPDATE SET 나머지 열 = EXCLUDED.열   (기본 키는 스키마에서 읽은 표)
  *   MIN(a, b) · MAX(a, b)   → LEAST · GREATEST  (인수가 둘 이상인 스칼라 꼴만. 집계 MIN(x)·MAX(x) 는 그대로)
- *   IFNULL → COALESCE, GROUP_CONCAT → STRING_AGG, CAST(… AS INTEGER) → BIGINT, CAST(… AS REAL) → DOUBLE PRECISION
+ *   IFNULL → COALESCE, GROUP_CONCAT → STRING_AGG, CAST(… AS REAL) → DOUBLE PRECISION
+ *   CAST(x AS INTEGER)      → ci_int((x)::text)  (SQLite 처럼 앞쪽 정수만 읽고 없으면 0 — 스키마의 함수, schema.ts)
  *   LIKE                    → ILIKE  (SQLite 의 LIKE 는 영문 대소문자를 가리지 않는다)
  *   ORDER BY 항목            → 오름차순 NULLS FIRST · 내림차순 NULLS LAST  (SQLite 는 NULL 을 가장 작은 값으로 본다)
  *   BEGIN IMMEDIATE         → BEGIN  (쓰기 잠금은 드라이버가 pg_advisory_xact_lock 으로 잡는다)
@@ -190,7 +191,29 @@ export function translate(sql: string, tables?: TableMap): Translated {
       }
       if (isCall && W === "IFNULL") { repl[i] = "COALESCE"; continue; }
       if (isCall && W === "GROUP_CONCAT") { repl[i] = "STRING_AGG"; continue; }
-      if (W === "INTEGER") { repl[i] = "BIGINT"; continue; }
+      if (isCall && W === "CAST") {
+        // CAST(x AS INTEGER): SQLite 는 글자의 앞쪽 정수만 읽고(없으면 0) 실패하지 않는다 — PostgreSQL 의 ::bigint 는 '12ab' 에서 실패한다.
+        // 같은 뜻의 함수 ci_int(글자)(src/lib/db/schema.ts 가 스키마에 만든다)로: ci_int((x)::text)
+        const close = closeOf(toks, nx);
+        let depth = 0;
+        for (let k = nx + 1; k < close; k++) {
+          const tk = toks[k];
+          if (tk.k === "punct" && tk.v === "(") depth++;
+          else if (tk.k === "punct" && tk.v === ")") depth--;
+          else if (depth === 0 && isWord(tk, "AS")) {
+            const ty = nextSig(toks, k + 1);
+            if (up(toks[ty]) === "INTEGER" && nextSig(toks, ty + 1) === close) {
+              repl[i] = "ci_int";
+              repl[nx] = "((";
+              repl[k] = ")::text";
+              repl[ty] = "";
+            }
+            break;
+          }
+        }
+        continue;
+      }
+      if (W === "INTEGER") { if (repl[i] === undefined) repl[i] = "BIGINT"; continue; }
       if (W === "REAL") { repl[i] = "DOUBLE PRECISION"; continue; }
       if (W === "LIKE") { repl[i] = "ILIKE"; continue; }
       if (W === "IMMEDIATE" || W === "DEFERRED" || W === "EXCLUSIVE") {
@@ -332,7 +355,7 @@ export function splitStatements(sql: string): string[] {
 /**
  * 시험·점검이 쓰는 SQLite 전용 조회를 PostgreSQL 의 같은 뜻 조회로 바꾼다 (없으면 null).
  *   PRAGMA table_info(t)                        → 열 이름·타입 (cid 순)
- *   SELECT name FROM sqlite_master WHERE type = 'table' [AND name LIKE …] → 지금 스키마의 표 이름
+ *   SELECT name FROM sqlite_master WHERE type = 'table' [AND name LIKE …] → 지금 스키마의 표 이름 (드라이버의 덧표 schema_version·seed__* 는 빼고)
  *   PRAGMA user_version                         → 표 판 (schema_version 표)
  */
 export function pgIntrospect(sql: string): string | null {
@@ -351,7 +374,8 @@ export function pgIntrospect(sql: string): string | null {
   if (m) {
     const rest = m[2].replace(/\bname\b/g, "table_name").replace(/;\s*$/, "");
     const what = /COUNT/i.test(m[1]) ? "COUNT(*) AS n" : "table_name AS name";
-    return `SELECT ${what} FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'schema_version'${rest} ${/COUNT/i.test(m[1]) ? "" : "ORDER BY table_name"}`;
+    return `SELECT ${what} FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'schema_version'`
+      + ` AND table_name NOT LIKE 'seed\\_\\_%'${rest} ${/COUNT/i.test(m[1]) ? "" : "ORDER BY table_name"}`;
   }
   return null;
 }

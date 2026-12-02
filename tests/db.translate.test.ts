@@ -58,9 +58,13 @@ describe("SQLite 전용 구문", () => {
     expect(() => translate("INSERT OR REPLACE INTO nope (a) VALUES (?)", tables)).toThrow(/기본 키/);
   });
   it("스칼라 MIN/MAX(인수 둘 이상) → LEAST/GREATEST, 집계 MIN(x)·MAX(x) 는 그대로", () => {
-    expect(pg("SELECT MIN(a, b), MAX(x), MAX(CAST(SUBSTR(id, 4) AS INTEGER)) AS n FROM t")).toBe(
-      "SELECT LEAST(a, b), MAX(x), MAX(CAST(SUBSTR(id, 4) AS BIGINT)) AS n FROM t",
+    expect(pg("SELECT MIN(a, b), MAX(x), MAX(y) AS n FROM t")).toBe("SELECT LEAST(a, b), MAX(x), MAX(y) AS n FROM t");
+  });
+  it("CAST(x AS INTEGER) → ci_int((x)::text) — SQLite 처럼 앞쪽 정수만 읽고 없으면 0 (매개변수가 들어 있어도)", () => {
+    expect(pg("SELECT MAX(CAST(SUBSTR(id, ?) AS INTEGER)) AS n FROM t WHERE id LIKE ?")).toBe(
+      "SELECT MAX(ci_int((SUBSTR(id, $1) )::text )) AS n FROM t WHERE id ILIKE $2",
     );
+    expect(pg("SELECT CAST(a AS TEXT), CAST(b AS INTEGER) + 1 FROM t")).toBe("SELECT CAST(a AS TEXT), ci_int((b )::text ) + 1 FROM t");
   });
   it("IFNULL → COALESCE, GROUP_CONCAT → STRING_AGG, CAST AS REAL → DOUBLE PRECISION", () => {
     expect(pg("SELECT IFNULL(a, 0), GROUP_CONCAT(b, ','), CAST(c AS REAL) FROM t")).toBe(
@@ -122,7 +126,7 @@ describe("표 정의", () => {
     for (const s of schemas) for (const t of s.tables) expect(map.has(t), t).toBe(true);
     expect(statements.filter((s) => /^CREATE TABLE "[a-z0-9_]+" \(/.test(s))).toHaveLength(schemas.reduce((n, s) => n + s.tables.length, 0));
     expect(statements.some((s) => /INTEGER|BLOB|AUTOINCREMENT|\bREAL\b/.test(s.replace(/'[^']*'/g, "")))).toBe(false);
-    expect(statements).toContain('CREATE TABLE "public__seed"."hosp_visits" (LIKE "public"."hosp_visits")');
+    expect(statements).toContain('CREATE TABLE "public"."seed__hosp_visits" (LIKE "public"."hosp_visits")');
   });
 });
 

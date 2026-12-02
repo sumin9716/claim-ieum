@@ -1,0 +1,4 @@
+# 개발·시험용 (실행 의존성 포함)
+-r requirements.txt
+pytest==9.2.0
+pytest-django==4.14.0

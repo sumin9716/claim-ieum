@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { AppError, activeDelegation, audit, getUser, helpersOf, type Ctx } from "../core";
 // 알림은 문구 규칙(링크·전화번호·계좌번호 0)을 보는 notice.notify 로 보낸다
 import { noticeName, notify } from "./notice";
+import { blobDriver, discardObject, flushBlobJobs, keepImage } from "../blob";
 import { demoNow, today, tx } from "../db";
 import { josa, koDate, won } from "../format";
 import {
@@ -28,7 +29,7 @@ import {
 } from "./board";
 import {
   casesOfUser, claimMeta, claimTransition, claimsOfUser, claimsToResume, deleteDraftClaim, docsOfClaim, docsOfUser, failReviewLease, finishDocRead,
-  freeReceivedDocs, getClaimRow, getDocImage, holdsReviewLease, insertClaim, insertDoc, markPaidNotified, noticeDays, patchClaimMeta, recordNotice, sendingClaimsOf,
+  freeReceivedDocs, getClaimRow, getDocImageAsync, newDocId, holdsReviewLease, insertClaim, insertDoc, markPaidNotified, noticeDays, patchClaimMeta, recordNotice, sendingClaimsOf,
   setDraftCases, syncReviewDone, takeDocLease, takeReviewLease, updateCase, updateClaim, updateDoc,
   type CaseEstSnap, type CaseRow, type ClaimRow, type DocRow, type ReviewState,
 } from "./store";
@@ -1200,7 +1201,9 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
     && (caseIds.has(d.caseId) || (mateIds.has(d.caseId) && (d.docType === "prescription" || d.docType === "visit_cert"))));
 
   const allExact = cases.every((c) => !!r.caseEst[c.id]?.exact);
-  const receiptNo = tx(() => {
+  // S3 보관(BLOB_STORE=s3)이면 받은 서류의 이미지를 접수 트랜잭션 전에 쓴다 — 쓰는 동안 쓰기 잠금을 쥐지 않게. 접수하지 못하면 지운다
+  const keptReceived = blobDriver() === "s3" ? await keepReceivedImages(subject.id, received) : received.map((d) => ({ id: undefined, image: d.image }));
+  const receiptNo = undoKeptOnError(keptReceived, () => tx(() => {
     // 보내는 동안 청구서가 사라졌으면(시연 초기화 등) 접수하지 않는다
     if (getClaimRow(r.id)?.state !== "sending") throw new AppError("보내는 사이에 청구서가 바뀌었어요. 아무것도 접수하지 않았어요.", 409);
     const done = receiveClaim({
@@ -1235,16 +1238,16 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
     // 보낼 때의 건별 예상액(어림이면 범위)을 남겨 둔다 — 서류를 읽어 금액이 어림보다 줄면 그 까닭을 보여 주려고
     patchClaimMeta(r.id, { sentEst: r.caseEst });
     // 받은 서류를 보관함에 넣는다(아직 읽지 않음). 읽기는 접수 뒤에 한다
-    for (const d of received) {
+    received.forEach((d, i) => {
       const c = s24Cases.find((k) => k.visitId === d.visitId);
       insertDoc({
-        caseId: c?.id ?? null, userId: subject.id, uploadedBy: ctx.me.id, source: "s24", docType: d.docType, status: "review",
-        issues: ["받은 서류를 읽는 중이에요"], confidence: 0, image: d.image, mime: "image/png",
+        id: keptReceived[i].id, caseId: c?.id ?? null, userId: subject.id, uploadedBy: ctx.me.id, source: "s24", docType: d.docType, status: "review",
+        issues: ["받은 서류를 읽는 중이에요"], confidence: 0, image: keptReceived[i].image, mime: "image/png",
         sha256: d.imageSha256 ?? createHash("sha256").update(d.image).digest("hex"), parsed: null, reviewFields: [],
         hospitalId: c?.hospitalId ?? null, hospitalName: c?.hospitalName ?? null, receiptNo: null, rxNo: null, chartNo: null,
         periodStart: null, periodEnd: null, claimId: r.id, transferSha256: d.sha256, readState: "pending",
       });
-    }
+    });
     const moved = claimTransition(r.id, "sending", "sent", {
       sentBy: ctx.me.id, sentAt, transmissionNo, receiptNo: done.receiptNo,
       reviewState: received.length ? "queued" : "none", reviewTotal: received.length, reviewDone: 0, reviewError: null,
@@ -1263,7 +1266,7 @@ async function sendLocked(ctx: Ctx, claimId: string, seen?: SeenDraft): Promise<
     }
     audit(ctx.me.id, subject.id, "claim.send", `${r.id} receipt=${done.receiptNo} s24=${transmissionNo ?? "-"} docs=${uploaded.length}+${received.length}`);
     return done.receiptNo;
-  });
+  }));
 
   // ③ 서류 검토: 전송받은 서류가 있으면 백그라운드에서 읽고, 없으면(이미 다 읽은 서류뿐) 바로 결과를 붙인다
   if (received.length) enqueueReview(r.id);
@@ -1327,13 +1330,14 @@ function enqueueReview(claimId: string): boolean {
   return true;
 }
 
-/** 줄 서 있는 서류 검토 작업이 모두 끝날 때까지 기다린다 (테스트와 스크립트용) */
+/** 줄 서 있는 서류 검토 작업이 모두 끝날 때까지 기다린다 (테스트와 스크립트용). S3 보관이면 미뤄 둔 객체 지우기도 */
 export async function flushJobs(): Promise<void> {
   let seen: Promise<void>;
   do {
     seen = jobs().chain;
     await seen;
   } while (seen !== jobs().chain);
+  if (blobDriver() === "s3") await flushBlobJobs();
 }
 
 /**
@@ -1397,6 +1401,34 @@ export function receivedConfirmBlock(claimId: string): string | null {
   return null;
 }
 
+/**
+ * S3 보관: 받은 서류마다 서류 번호를 미리 정해 객체를 쓰고 가리킴을 돌려준다(blob.keepImage). 하나라도 못 쓰면 쓴 것을 지우고 던진다.
+ * (db 보관은 부르지 않는다 — 바이트를 그대로 넣고 insertDoc 이 번호를 만든다)
+ */
+async function keepReceivedImages(userId: string, received: ReceivedDoc[]): Promise<{ id?: string; image: Uint8Array }[]> {
+  const out: { id?: string; image: Uint8Array }[] = [];
+  try {
+    for (const d of received) {
+      const id = newDocId();
+      out.push({ id, image: await keepImage(userId, id, d.image, "image/png") });
+    }
+  } catch (e) {
+    for (const k of out) await discardObject(k.image);
+    throw e;
+  }
+  return out;
+}
+
+/** 접수 트랜잭션이 실패하면(아무것도 접수하지 않음) 미리 쓴 객체를 지운다 */
+function undoKeptOnError<T>(kept: { id?: string; image: Uint8Array }[], fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    for (const k of kept) if (k.id) void discardObject(k.image);
+    throw e;
+  }
+}
+
 /** 받은 서류를 사람이 확인한 뒤 서류 검토 결과를 다시 만들어 붙인다 (confirmDoc 이 부른다). 결과가 바뀌면 알린다 */
 export function reviewReceivedAgain(claimId: string): void {
   finishReview(claimId, true);
@@ -1404,7 +1436,7 @@ export function reviewReceivedAgain(claimId: string): void {
 
 /** 전송받은 서류 한 장을 읽어 보관함에 쓸 기록을 만든다 (쓰기는 리스를 확인하며 runReview 가 한다). 이미지가 없으면 null */
 async function readReceived(d: DocRow, subject: User): Promise<Partial<DocRow> | null> {
-  const img = getDocImage(d.id, d.userId);
+  const img = await getDocImageAsync(d.id, d.userId);
   if (!img) return null;
   const parsed = await readDocument(img.image);
   const a = assessDoc(parsed);

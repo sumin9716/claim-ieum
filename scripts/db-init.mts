@@ -6,8 +6,9 @@
  *   DATABASE_URL=postgres://… DB_ALLOW_RESET=1 npm run db:reset
  *
  * 표를 만드는 일(DDL)은 이 명령만 한다 — 마이그레이션 계정(표 주인)으로 돌린다. 앱(web)은 DML 만 하는 계정으로 붙을 수 있다:
- *   --grant <계정>  그 계정에 두 스키마(앱 · <스키마>__seed)의 USAGE 와 표의 SELECT·INSERT·UPDATE·DELETE·TRUNCATE,
- *                   자동 번호(시퀀스)의 USAGE·SELECT·UPDATE 를 준다 (CREATE 는 주지 않는다 — 앱이 요청 중에 표를 만들 수 없다)
+ *   --grant <계정>  그 계정에 스키마의 USAGE 와 표의 SELECT·INSERT·UPDATE·DELETE(시드 사본 seed__* 포함),
+ *                   자동 번호(시퀀스)의 USAGE·SELECT·UPDATE 를 준다 (CREATE·TRUNCATE 는 주지 않는다 — 앱이 요청 중에 표를 만들 수 없다).
+ *                   infra/sql/roles.sql 의 claim_app 과 같은 권한이다
  * 판이 다르면(코드가 새 판) db:init 은 멈추고 db:reset 을 하라고 말한다(시연 DB 라 옮기지 않고 새로 만든다).
  * DATABASE_URL 이 없으면 SQLite(DB_PATH, 기본 .data/app.db)를 열어 같은 일을 한다(판이 다르면 SQLite 는 늘 새로 만든다).
  *
@@ -16,7 +17,7 @@
  */
 import process from "node:process";
 import { all, closeDb, db, dbDriver, openPostgres, resetDemo, SCHEMA_VERSION } from "../src/lib/db.ts";
-import { qi, seedSchemaOf } from "../src/lib/db/schema.ts";
+import { qi } from "../src/lib/db/schema.ts";
 import { schemaName } from "../src/lib/db/pg.ts";
 
 const args = process.argv.slice(2);
@@ -43,11 +44,11 @@ function main(): Record<string, unknown> {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(grant)) throw new Error(`--grant 계정 이름이 이상해요: ${grant}`);
     const role = qi(grant);
     db().exec(
-      [schema, seedSchemaOf(schema)].flatMap((s) => [
-        `GRANT USAGE ON SCHEMA ${qi(s)} TO ${role}`,
-        `GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA ${qi(s)} TO ${role}`,
-        `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${qi(s)} TO ${role}`,
-      ]).join(";\n"),
+      [
+        `GRANT USAGE ON SCHEMA ${qi(schema)} TO ${role}`,
+        `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${qi(schema)} TO ${role}`,
+        `GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA ${qi(schema)} TO ${role}`,
+      ].join(";\n"),
     );
   }
   return { driver, schema, version: SCHEMA_VERSION, created, reset, tables: tables.length, granted: grant ?? null };

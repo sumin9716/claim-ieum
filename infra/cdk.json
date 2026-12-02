@@ -21,6 +21,7 @@
     "region": "ap-northeast-2",
     "vpcCidr": "10.40.0.0/16",
     "maxAzs": 2,
+    "dbEngineVersion": "16.13",
     "dbInstanceType": "t4g.micro",
     "dbAllocatedStorageGb": 20,
     "dbMaxAllocatedStorageGb": 100,

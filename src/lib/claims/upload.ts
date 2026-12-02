@@ -14,6 +14,7 @@ import { AppError, audit, getUser, type Ctx } from "../core";
 import { checkEditedName, noticeName, notify } from "./notice";
 import { refreshAnomalies, type IdEditRecord } from "./anomaly";
 import type { IdField } from "../ai/anomaly";
+import { blobDriver, discardObject, keepImage } from "../blob";
 import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
 import { fixJosa, josa, won } from "../format";
@@ -34,7 +35,7 @@ import {
 import { receivedConfirmBlock, reviewReceivedAgain } from "./claim";
 import {
   casesOfUser, deleteCase, docByTicket, docsOfUser, dropDocImage, failStaleUpload, getCase, getDoc, getDocImage, hasDocImage, holdsDocLease, inflightUploads,
-  insertCase, insertDoc, setDocImage, staleUploads, updateDoc,
+  insertCase, insertDoc, setDocImage, staleUploads, updateDoc, attachDocImage, getDocImageAsync,
   type CaseRow, type DocRow, type StoredParsed,
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
@@ -919,6 +920,19 @@ function resultOfOutcome(ctx: Ctx, docId: string, outcome: Outcome): UploadResul
 }
 
 /**
+ * S3 보관: 판정을 마쳐 받아들인 서류의 이미지(위치 정보를 지운 사본)를 쓰고 가리킴을 붙인다.
+ * 그사이 서류가 지워졌거나 되돌리기로 사라졌으면 쓴 객체를 지운다. 쓰지 못하면 기록만 한다 — 판정은 그대로, 이미지 API 는 404
+ */
+async function keepUploadImage(docId: string, userId: string, image: Buffer, meta: Metadata): Promise<void> {
+  try {
+    const ref = await keepImage(userId, docId, image, `image/${meta.format}`);
+    if (!attachDocImage(docId, userId, ref)) await discardObject(ref);
+  } catch (e) {
+    console.error("서류 이미지를 S3 에 보관하지 못했어요", docId, e instanceof Error ? e.message : e);
+  }
+}
+
+/**
  * 받은 올리기를 판독하고 판정해 저장한다 (뒤에서 돈다). 판독 차례를 기다리는 동안에도 이 프로세스의 리스를 늘린다(jobs.heartbeat).
  * 결과는 아직 그 서류의 리스를 쥐고 있을 때만 쓴다 — 멈춘 사이 tick 이 '다시 올려 주세요'로 끝냈으면 버린다.
  */
@@ -932,6 +946,8 @@ async function readUpload(job: {
     let kept: Buffer | null = null;
     let parsed: ParsedDoc | null = null;
     let failure: string | null = null;
+    const s3 = blobDriver() === "s3";
+    let keep: Buffer | null = null;
     try {
       // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (gate.ts). 받을 때 한도를 이미 보았다(admitted)
       const read = await withReadSlot(subject.id, ticket, async () => {
@@ -975,11 +991,16 @@ async function readUpload(job: {
       // 고른 건이 그사이 청구서에 담겼을 수도 있으니 다시 읽는다
       const target = wanted ? getCase(wanted.id, subject.id) ?? null : null;
       const placed = settle(subject, docId, stored.docType, stored, j, target, null);
-      // 쓸 수 있는 서류만 이미지를 보관한다 (거부된 서류는 settle 이 판독 결과까지 지웠다)
-      if (getDoc(docId, subject.id)?.status !== "rejected") setDocImage(docId, subject.id, kept);
+      // 쓸 수 있는 서류만 이미지를 보관한다 (거부된 서류는 settle 이 판독 결과까지 지웠다).
+      // S3 보관이면 이 트랜잭션 뒤에 쓴다(아래) — 객체를 쓰는 동안 쓰기 잠금을 쥐지 않게, 거부된 사진은 S3 에 한 번도 쓰지 않게
+      if (getDoc(docId, subject.id)?.status !== "rejected") {
+        if (s3) keep = kept;
+        else setDocImage(docId, subject.id, kept);
+      }
       audit(ctx.me.id, subject.id, "doc.upload", `${docId} ${stored.docType} ${j.status} source=${source} conf=${parsed.confidence} case=${placed.caseId ?? "-"}${placed.created ? " new" : ""}`);
       return { placed };
     });
+    if (keep) await keepUploadImage(docId, subject.id, keep, job.meta);
     noteTicket(ticket, subject.id, outcome);
     return outcome;
   } catch (e) {
@@ -1592,13 +1613,29 @@ export function looseDocs(ctx: Ctx): DocDetail[] {
  * 지운·거부·중복 서류와 아직 읽는 중인 서류는 이미지를 보관하지 않아 404 (전에는 지운 서류의 이미지가 그대로 내려받아졌다)
  */
 export function docImage(ctx: Ctx, docId: string): { image: Buffer; mime: string } {
+  const id = imageDocId(ctx, docId);
+  return getDocImage(id, ctx.subject.id) ?? missingImage();
+}
+
+/** docImage 의 비동기판 — S3 보관(BLOB_STORE=s3)에서 읽는 동안 주 스레드를 멈추지 않는다. 이미지 API 가 쓴다. 권한·404 규칙은 같다 */
+export async function docImageAsync(ctx: Ctx, docId: string): Promise<{ image: Buffer; mime: string }> {
+  const id = imageDocId(ctx, docId);
+  return (await getDocImageAsync(id, ctx.subject.id)) ?? missingImage();
+}
+
+function imageDocId(ctx: Ctx, docId: string): string {
   const id = String(docId ?? "");
   const doc = getDoc(id, ctx.subject.id);
   if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
   if (doc.status === "rejected" || !hasDocImage(id, ctx.subject.id)) {
     throw new AppError(doc.readState === "pending" ? "아직 읽는 중이라 사진을 보여 드릴 수 없어요." : "지웠거나 쓸 수 없는 서류라 사진을 보관하지 않았어요.", 404);
   }
-  return getDocImage(id, ctx.subject.id)!;
+  return id;
+}
+
+/** 열에는 가리킴이 있는데 S3 에 객체가 없다(밖에서 지워짐) — 서버 오류가 아니라 '사진 없음' */
+function missingImage(): never {
+  throw new AppError("보관한 사진을 찾지 못했어요.", 404);
 }
 
 // ───────────────────────── 시연 편의 (실제 제도가 아님) ─────────────────────────

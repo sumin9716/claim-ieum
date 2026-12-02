@@ -83,6 +83,10 @@ export function startupCheck(env: Env = process.env): StartupReport {
     if (!["RATE_LIMIT_UPLOAD", "RATE_LIMIT_ASSISTANT", "RATE_LIMIT_FIND"].includes(key)) warnings.push(`${key} 는 쓰지 않는 이름이에요 (UPLOAD·ASSISTANT·FIND).`);
   }
 
+  // 서류 이미지 보관 (src/lib/blob — STACK-SPEC §6): 틀리면 올리기·이미지 보기가 요청 때 실패하므로 시작에서 멈춘다
+  if (set("BLOB_STORE") && !["db", "s3"].includes(env.BLOB_STORE!.trim().toLowerCase())) errors.push(`BLOB_STORE 는 db 또는 s3 예요 (지금 '${env.BLOB_STORE}').`);
+  else if (env.BLOB_STORE?.trim().toLowerCase() === "s3" && !set("S3_BUCKET")) errors.push("BLOB_STORE=s3 에는 S3_BUCKET 이 필요해요.");
+
   if (set("DEMO_CONSOLES") && parseSwitch(env.DEMO_CONSOLES) === null) errors.push(`DEMO_CONSOLES 는 on 또는 off 예요 (지금 '${env.DEMO_CONSOLES}').`);
   if (env.NODE_ENV === "production" && parseSwitch(env.DEMO_CONSOLES) !== false) {
     warnings.push("운영 빌드인데 가상 기관·실험실·시연 도우미가 켜져 있어요(로그인 없음). 실제 배포라면 DEMO_CONSOLES=off.");

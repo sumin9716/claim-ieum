@@ -1,0 +1,33 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div id="content-main">
+  <p>기준일 {{ s.today }} · 앱이 저장한 값만 셉니다. 미청구 금액은 <strong>낸 돈 합계</strong>입니다(예상 보험금은 앱이 볼 때마다 계산하고 저장하지 않아 여기 없습니다).</p>
+  <div class="module"><h2>미청구 · 기한</h2><table>
+    <tr><th>미청구 건수</th><td>{{ s.unclaimed.cases }}건</td></tr>
+    <tr><th>미청구 건의 낸 돈 합계</th><td>{{ s.unclaimed.paidSum }}원</td></tr>
+    <tr><th>같은 진료로 보여 한 번만 센 건</th><td>{{ s.unclaimed.suspectNotCounted }}건</td></tr>
+    <tr><th>기한 임박 ({{ s.urgent.days }}일 이하)</th><td>{{ s.urgent.cases }}건</td></tr>
+  </table></div>
+  <div class="module"><h2>단계별 건수</h2><table>{% for k, v in s.stages.items %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table></div>
+  <div class="module"><h2>경로별 (청구 대상 건)</h2><table>{% for k, v in s.routes.items %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table></div>
+  <div class="module"><h2>청구서 · 우체국보험(가상) 접수</h2><table>
+    {% for k, v in s.claims.items %}<tr><th>청구서 {{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
+    <tr><th>접수</th><td>{{ s.insurer.received }}</td></tr><tr><th>서류 검토 결과 붙음</th><td>{{ s.insurer.reviewed }}</td></tr>
+    <tr><th>담당자 확인(모의)</th><td>{{ s.insurer.staffConfirmed }}</td></tr>
+  </table></div>
+  <div class="module"><h2>서류 판정 분포</h2><table>
+    {% for k, v in s.docs.status.items %}<tr><th>판정 {{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
+    {% for k, v in s.docs.byType.items %}<tr><th>종류 {{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
+  </table></div>
+  <div class="module"><h2>이상 점검 · 다른 곳에서 청구</h2><table>
+    <tr><th>이상 신호</th><td>{{ s.anomalies.total }}건 (같은 진료 의심 {{ s.anomalies.suspect }}건)</td></tr>
+    {% for k, v in s.anomalies.byKind.items %}<tr><th>신호 {{ k }}</th><td>{{ v }}</td></tr>{% endfor %}
+    <tr><th>'이미 다른 곳에서 청구' 표시</th><td>{{ s.elsewhere.cases }}건 (동의를 거둔 뒤 남긴 표시 {{ s.elsewhere.keptAfterRevoke }}건)</td></tr>
+  </table></div>
+  <div class="module"><h2>색인 맞추기</h2><table>
+    {% if s.lastSync %}<tr><th>마지막</th><td>{{ s.lastSync.at }} · {{ s.lastSync.scope }} · 넣음 {{ s.lastSync.indexed }} · 지움 {{ s.lastSync.deleted }} · {{ s.lastSync.tookMs }}ms {% if not s.lastSync.ok %}· 실패 {{ s.lastSync.error }}{% endif %}</td></tr>
+    {% else %}<tr><td>아직 없음</td></tr>{% endif %}
+  </table></div>
+  <details><summary>같은 값 (API /ops/api/stats/overview)</summary><pre>{{ raw }}</pre></details>
+</div>
+{% endblock %}

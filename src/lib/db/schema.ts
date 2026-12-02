@@ -9,7 +9,9 @@
  *   두 방언에서 같은 뜻이 되게(드라이버는 SELECT 목록에 rowid 를 적지 않은 조회의 결과에서 이 열을 뺀다)
  * 드라이버의 덧표
  *   schema_version (version)          PRAGMA user_version 의 자리 — 판이 다르면 DB_ALLOW_RESET=1 일 때만 지우고 다시 만든다
- *   <스키마>__seed.<표> · seed_meta    시드를 떠 둔 사본 — resetDemo() 가 시드를 다시 돌리지 않고 되돌린다(기준일·떠 둔 프로세스가 같을 때만)
+ *   seed__<표> · seed__meta            시드를 떠 둔 사본(같은 스키마) — resetDemo() 가 시드를 다시 돌리지 않고 되돌린다(기준일·떠 둔 프로세스가 같을 때만).
+ *                                      같은 스키마에 두는 까닭: 앱 계정(DML 만 — infra/sql/roles.sql 의 claim_app)이 스키마 하나의 표 권한만으로 되돌리기를 할 수 있게.
+ *                                      PRAGMA·sqlite_master 대역(translate.ts pgIntrospect)은 이 표들을 보이지 않는다
  * 모두 순수 함수다(DB 를 읽지 않는다). 실행은 src/lib/db/pg.ts.
  */
 import { joinTranslated, splitStatements, tokenize, topCommas, closeOf, translate, up, MIXED, type TableMap, type Tok } from "./translate";
@@ -91,27 +93,46 @@ function createTable(toks: Tok[], tables: TableMap): string {
 }
 
 
-/** 시드 사본을 두는 스키마의 이름 */
-export const seedSchemaOf = (schema: string) => `${schema}__seed`;
+/**
+ * 드라이버가 스키마에 만드는 덧것(함수 ci_int·sum(boolean), 시드 사본, 판 표의 모양)의 판. 바꾸면 올린다 —
+ * 앱의 판(db.ts VERSION)과 함께 schema_version 에 적고, 다르면 앱의 판이 다를 때와 같이 다룬다(DB_ALLOW_RESET)
+ */
+export const PG_DRIVER = 2;
+
+/** 시드 사본 표의 이름 (같은 스키마 안) */
+export const SEED_PREFIX = "seed__";
+export const seedTableOf = (table: string) => `${SEED_PREFIX}${table}`;
+export const SEED_META = `${SEED_PREFIX}meta`;
 
 /** 빈 스키마에 앱의 표·색인과 드라이버의 덧표를 만든다 (한 번에 보낼 문장들). seedTables: 시드를 떠 둘 표 */
 export function createStatements(moduleSchemas: string[], version: number, schema: string, seedTables: string[]): { statements: string[]; tables: TableMap } {
   const tables: TableMap = new Map();
   const statements: string[] = [];
   for (const s of moduleSchemas) statements.push(...translateSchema(s, tables).statements);
-  statements.push(`CREATE TABLE schema_version (version BIGINT NOT NULL, "createdAt" TEXT COLLATE "C" NOT NULL)`);
-  statements.push(`INSERT INTO schema_version (version, "createdAt") VALUES (${Number(version)}, ${ql(new Date().toISOString())})`);
-  const seed = seedSchemaOf(schema);
-  statements.push(`CREATE SCHEMA ${qi(seed)}`);
-  for (const t of seedTables) statements.push(`CREATE TABLE ${qi(seed)}.${qi(t)} (LIKE ${qi(schema)}.${qi(t)})`);
-  statements.push(`CREATE TABLE ${qi(seed)}.seed_meta (day TEXT COLLATE "C" NOT NULL, token TEXT COLLATE "C" NOT NULL)`);
+  // SQLite 는 참·거짓이 정수라 SUM(a > 0) 처럼 센다. PostgreSQL 에는 sum(boolean) 이 없어 이 스키마에 같은 뜻의 집계를 둔다(행이 없으면 NULL)
+  statements.push(
+    `CREATE FUNCTION ${qi(schema)}.ci_sum_bool(acc BIGINT, v BOOLEAN) RETURNS BIGINT LANGUAGE sql IMMUTABLE AS `
+    + `'SELECT CASE WHEN v IS NULL THEN acc ELSE COALESCE(acc, 0) + CASE WHEN v THEN 1 ELSE 0 END END'`,
+  );
+  statements.push(`CREATE AGGREGATE ${qi(schema)}.sum(BOOLEAN) (SFUNC = ${qi(schema)}.ci_sum_bool, STYPE = BIGINT)`);
+  // SQLite 의 CAST(글자 AS INTEGER): 앞쪽의 정수만 읽고 없으면 0, NULL 은 NULL (translate.ts 가 CAST(x AS INTEGER) 를 이것으로 옮긴다)
+  statements.push(
+    `CREATE FUNCTION ${qi(schema)}.ci_int(v TEXT) RETURNS BIGINT LANGUAGE sql IMMUTABLE AS `
+    + `'SELECT CASE WHEN v IS NULL THEN NULL ELSE COALESCE(substring(v from ''^\\s*([-+]?[0-9]+)'')::bigint, 0) END'`,
+  );
+  statements.push(`CREATE TABLE schema_version (version BIGINT NOT NULL, "pgDriver" BIGINT NOT NULL, "createdAt" TEXT COLLATE "C" NOT NULL)`);
+  statements.push(`INSERT INTO schema_version (version, "pgDriver", "createdAt") VALUES (${Number(version)}, ${PG_DRIVER}, ${ql(new Date().toISOString())})`);
+  for (const t of seedTables) statements.push(`CREATE TABLE ${qi(schema)}.${qi(seedTableOf(t))} (LIKE ${qi(schema)}.${qi(t)})`);
+  statements.push(`CREATE TABLE ${qi(schema)}.${qi(SEED_META)} (day TEXT COLLATE "C" NOT NULL, token TEXT COLLATE "C" NOT NULL)`);
   return { statements, tables };
 }
 
-/** 스키마의 앱 표와 시드 사본을 모두 지운다 (판이 다를 때 · db:reset). tables: 지금 스키마에 있는 표 이름 */
+/** 스키마의 앱 표와 시드 사본을 모두 지운다 (판이 다를 때 · db:reset). existing: 지금 스키마에 있는 표 이름(시드 사본 포함) */
 export function dropStatements(schema: string, existing: string[]): string[] {
   const out = existing.map((t) => `DROP TABLE ${qi(schema)}.${qi(t)} CASCADE`);
-  out.push(`DROP SCHEMA ${qi(seedSchemaOf(schema))} CASCADE`);
+  out.push(`DROP AGGREGATE IF EXISTS ${qi(schema)}.sum(BOOLEAN)`);
+  out.push(`DROP FUNCTION IF EXISTS ${qi(schema)}.ci_sum_bool(BIGINT, BOOLEAN)`);
+  out.push(`DROP FUNCTION IF EXISTS ${qi(schema)}.ci_int(TEXT)`);
   return out;
 }
 

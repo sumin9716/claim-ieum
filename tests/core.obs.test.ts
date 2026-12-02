@@ -99,6 +99,9 @@ describe("요청 로그 (JSON 한 줄)", () => {
   });
 });
 
+// 시험 DB 의 저널: 기본 실행은 메모리 SQLite, test:pg(DATABASE_URL)는 PostgreSQL (STACK-SPEC §4)
+const JOURNAL = process.env.DATABASE_URL ? "postgresql" : "memory";
+
 describe("/api/health · 지표", () => {
   it("200 이고 DB 에 쓰지 않는다 (문장 계측)", async () => {
     await healthGet(new Request("http://localhost:3000/api/health")); // 연결을 먼저 연다
@@ -106,7 +109,7 @@ describe("/api/health · 지표", () => {
     expect(result.status).toBe(200);
     expect(result.headers.get("cache-control")).toBe("no-store");
     const j = await result.json();
-    expect(j).toMatchObject({ ok: true, status: "ok", today: "2026-11-27", db: { journal: "memory" }, consoles: true });
+    expect(j).toMatchObject({ ok: true, status: "ok", today: "2026-11-27", db: { journal: JOURNAL }, consoles: true });
     expect(j.metrics).toBeUndefined();
     expect(statements.length).toBeGreaterThan(0);
     expect(writes).toEqual([]);
@@ -116,7 +119,7 @@ describe("/api/health · 지표", () => {
     const j = await (await healthGet(new Request("http://localhost:3000/api/health?detail=1"))).json();
     expect(j.metrics).toMatchObject({
       process: { pid: process.pid }, ocr: { active: 0, waiting: 0 }, reviews: { queued: 0, running: 0, partial: 0, failed: 0 },
-      db: { journal: "memory" }, requests: { byClass: expect.any(Object) },
+      db: { journal: JOURNAL }, requests: { byClass: expect.any(Object) },
     });
     vi.stubEnv("INTERNAL_TICK_TOKEN", "tick-token-0123456789abcdef");
     expect((await (await healthGet(new Request("http://localhost:3000/api/health?detail=1"))).json()).metrics).toBeNull();

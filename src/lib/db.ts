@@ -16,6 +16,7 @@ import { MYDATA_MODULE } from "./mydata/schema";
 import { INSURER_MODULE } from "./insurer/schema";
 import { CLAIMS_MODULE } from "./claims/schema";
 import { openPg, pgStats, resetPg, schemaName, type PgDatabase } from "./db/pg";
+import { resetBlobs } from "./blob";
 
 /** 스키마가 바뀌면 올린다. 시연용 DB 라 옮기지 않고 새로 만든다 */
 const VERSION = 10;
@@ -102,6 +103,16 @@ export function db(): DatabaseSync {
 
 /** PostgreSQL 연결을 연다 (빈 스키마면 만들고 시드한다 — src/lib/db/pg.ts openPg). opts 는 db:init · db:reset 이 쓴다 */
 export function openPostgres(opts: { forceReset?: boolean } = {}): { created: boolean } {
+  try {
+    return openPgWith(opts);
+  } catch (e) {
+    // 열다가 실패하면(판이 다름·권한 없음·연결 안 됨) 반쯤 연 연결을 남기지 않는다 — 다음 db() 가 다시 연다
+    g.__claimIeumDb = undefined;
+    g.__claimIeumPg = undefined;
+    throw e;
+  }
+}
+function openPgWith(opts: { forceReset?: boolean }): { created: boolean } {
   const { created } = openPg({
     url: process.env.DATABASE_URL!,
     schema: schemaName(),
@@ -191,9 +202,12 @@ export function demoNow(real: Date = new Date()): Date {
 
 /** 시연 데이터를 처음 상태로 되돌린다 */
 export function resetDemo() {
-  if (process.env.DATABASE_URL) {
-    db();
-    tx(() => resetPg(g.__claimIeumPg!, MODULES, today()));
+  db();
+  const pg = g.__claimIeumPg;
+  if (pg) {
+    tx(() => resetPg(pg, MODULES, today()));
+    // 서류 행이 모두 사라졌으니 S3 보관(BLOB_STORE=s3)의 접두사 아래도 비운다 (db 보관이면 할 일 없음 — src/lib/blob)
+    resetBlobs();
     return;
   }
   tx(() => {
@@ -203,6 +217,7 @@ export function resetDemo() {
     for (const m of MODULES) m.seed?.();
   });
   compact();
+  resetBlobs();
 }
 
 /**

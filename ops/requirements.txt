@@ -1,0 +1,7 @@
+# 청구이음 ops (Django) — 실행 의존성 (버전 고정). Python 3.12 이상.
+Django==5.2.19
+djangorestframework==3.18.3
+psycopg[binary]==3.3.9
+elasticsearch==8.17.2
+gunicorn==27.0.1
+whitenoise==6.12.0

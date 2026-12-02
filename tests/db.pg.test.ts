@@ -47,7 +47,6 @@ afterAll(async () => {
   await c.connect();
   for (const s of extraSchemas) {
     await c.query(`DROP SCHEMA IF EXISTS "${s}" CASCADE`);
-    await c.query(`DROP SCHEMA IF EXISTS "${s}__seed" CASCADE`);
   }
   await c.end();
 });
@@ -62,6 +61,11 @@ describe.skipIf(!URL_)("PostgreSQL 드라이버", () => {
       expect(typeof r.m).toBe("number");
       expect([r.yes, r.no]).toEqual([1, 0]);
       expect(get<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE id = ?", "nobody")!.n).toBe(0);
+    });
+    it("CAST(x AS INTEGER) 는 SQLite 처럼 앞쪽 정수만 읽고 없으면 0 (PostgreSQL 의 ::bigint 처럼 실패하지 않는다)", () => {
+      expect(get("SELECT CAST('12ab' AS INTEGER) AS a, CAST('abc' AS INTEGER) AS b, CAST(NULL AS INTEGER) AS c, CAST(' -7x' AS INTEGER) AS d, CAST(3.9 AS INTEGER) AS e"))
+        .toEqual({ a: 12, b: 0, c: null, d: -7, e: 3 });
+      expect(get<{ n: number }>("SELECT MAX(CAST(SUBSTR(id, ?) AS INTEGER)) AS n FROM users", 3)!.n).toBe(0); // 'u_kim' → 'kim' → 0
     });
     it("BYTEA 는 Uint8Array 로 오가고, 소수는 소수대로 남는다", () => {
       const bytes = new Uint8Array([0, 1, 2, 250, 255]);
@@ -191,7 +195,7 @@ describe.skipIf(!URL_)("PostgreSQL 드라이버", () => {
       await c.end();
       const refused = check("version", { DATABASE_SCHEMA: schema, DB_ALLOW_RESET: "" });
       expect(refused.opened).toBe(false);
-      expect(String(refused.error)).toMatch(/판\(9\).*코드의 판\(10\).*DB_ALLOW_RESET=1/);
+      expect(String(refused.error)).toMatch(/판\(9\/2\).*코드의 판\(10\/2 — 앱\/드라이버\).*DB_ALLOW_RESET=1/);
       const redone = check("version", { DATABASE_SCHEMA: schema, DB_ALLOW_RESET: "1" });
       expect(redone).toMatchObject({ opened: true, created: true });
       expect(initScript({ DATABASE_SCHEMA: schema, DB_ALLOW_RESET: "" })).toMatchObject({ ok: true, created: false, version: 10 });

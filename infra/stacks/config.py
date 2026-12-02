@@ -51,6 +51,8 @@ DEFAULTS: dict[str, Any] = {
     "vpcCidr": "10.40.0.0/16",
     "maxAzs": 2,
     # --- RDS
+    # 16 의 부 버전 (자동 부 버전 올림이 켜져 있다). 배포 전에 `aws rds describe-db-engine-versions --engine postgres` 로 있는 값인지 본다
+    "dbEngineVersion": "16.13",
     "dbInstanceType": "t4g.micro",
     "dbAllocatedStorageGb": 20,
     "dbMaxAllocatedStorageGb": 100,

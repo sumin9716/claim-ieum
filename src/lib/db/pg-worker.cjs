@@ -33,17 +33,36 @@ const ready = (async () => {
 const asParam = (v) => (v instanceof Uint8Array && !Buffer.isBuffer(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : v);
 
 function reply(msg) {
-  port.postMessage(msg);
+  port.postMessage({ ...msg, id: current });
   Atomics.store(flag, 0, 1);
   Atomics.notify(flag, 0);
 }
+
+// 예상하지 못한 오류로 스레드가 죽으면 주 스레드는 답을 기다리다 시간 제한(120초)에 걸린다 — 지금 문장에 오류로 답하고 연결을 깨진 것으로 둔다
+const fail = (e) => {
+  broken = e instanceof Error ? e : new Error(String(e));
+  reply({ error: { message: `PostgreSQL 작업 스레드 오류: ${broken.message}`, code: "WORKER" } });
+};
+process.on("uncaughtException", fail);
+process.on("unhandledRejection", fail);
 
 let chain = Promise.resolve();
 port.on("message", (m) => {
   chain = chain.then(() => handle(m));
 });
+let current = 0;
+
+// 같은 글의 문장은 이름을 붙여 한 번만 준비(parse·plan)하게 한다 — 질의마다 수십 µs 를 아낀다. 글이 너무 많아지면(동적 IN 목록 등) 이름 없이 보낸다
+const names = new Map();
+const MAX_NAMED = 3000;
+function nameOf(text) {
+  let n = names.get(text);
+  if (n === undefined && names.size < MAX_NAMED) names.set(text, (n = `ci${names.size}`));
+  return n;
+}
 
 async function handle(m) {
+  current = m.id;
   try {
     await ready;
     if (broken) throw broken;
@@ -63,7 +82,15 @@ async function handle(m) {
     if (m.sp) await client.query("SAVEPOINT ci_stmt");
     let r;
     try {
-      r = await client.query({ text: m.text, values: (m.values || []).map(asParam) });
+      try {
+        r = await client.query({ name: nameOf(m.text), text: m.text, values: (m.values || []).map(asParam) });
+      } catch (e) {
+        // 표를 다시 만든 뒤(db:reset) 결과 모양이 바뀐 준비 문장: 이름 없이 한 번 더 (같은 연결의 이름들은 버린다)
+        if (!(e && e.code === "0A000" && /cached plan/.test(e.message))) throw e;
+        names.clear();
+        if (m.sp) await client.query("ROLLBACK TO SAVEPOINT ci_stmt");
+        r = await client.query({ text: m.text, values: (m.values || []).map(asParam) });
+      }
     } catch (e) {
       if (m.sp) await client.query("ROLLBACK TO SAVEPOINT ci_stmt");
       throw e;

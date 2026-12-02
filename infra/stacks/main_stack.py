@@ -126,7 +126,7 @@ class ClaimIeumStack(Stack):
         )
 
         # ── RDS PostgreSQL 16 ─────────────────────────────────────────────────────────────
-        pg = rds.DatabaseInstanceEngine.postgres(version=rds.PostgresEngineVersion.VER_16)
+        pg = rds.DatabaseInstanceEngine.postgres(version=rds.PostgresEngineVersion.of(cfg.dbEngineVersion, "16"))
         params = rds.ParameterGroup(self, "DbParams", engine=pg, parameters={"rds.force_ssl": "1"})
         db = rds.DatabaseInstance(
             self,
@@ -447,7 +447,6 @@ class ClaimIeumStack(Stack):
             ),
         )
         web_env.add_resource_dependency(app)
-        web_env.add_resource_dependency(ops_env)
 
         # ── CloudFront ────────────────────────────────────────────────────────────────────
         # CSP·X-Frame-Options·nosniff·Referrer-Policy·Permissions-Policy 는 앱(src/lib/limits/headers.ts)이 정본이다(C03).

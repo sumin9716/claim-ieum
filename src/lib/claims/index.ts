@@ -30,7 +30,7 @@ export {
 /** CaseView.mayNotPay 의 모양 (rules/maynotpay.ts) */
 export type { MayNotPay, MayNotPaySource } from "../rules";
 export {
-  uploadDoc, startUpload, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, looseDocs, TOO_MANY_TEXT, STALE_UPLOAD_TEXT,
+  uploadDoc, startUpload, uploadProgress, confirmDoc, removeDoc, docDetail, docImage, docImageAsync, looseDocs, TOO_MANY_TEXT, STALE_UPLOAD_TEXT,
   fetchFromHospitalApp, demoPhoto, demoDocTypes, demoUnlistedPhotos, demoPhotoOfVisit, MAX_IMAGE_BYTES, MIN_IMAGE_SIDE, MAX_IMAGE_PIXELS,
   type UploadSource, type UploadOptions, type DemoOptions, type UploadResult, type DocDetail, type Corrections, type ConfirmOptions, type UnlistedVisit,
   type UploadStart, type UploadQueued, type UploadProgress,

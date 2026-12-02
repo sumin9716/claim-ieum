@@ -1403,6 +1403,7 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
  * 서버가 쓰는 중이면 잠깐 기다린다(busy_timeout).
  */
 async function openTestDb() {
+  if (process.env.DATABASE_URL && process.env.E2E_PG_SCHEMA) return openTestPg();
   const file = process.env.E2E_DB_FILE;
   ok(file, "시험용 DB 파일을 알아야 한다 (run.mjs 가 E2E_DB_FILE 로 넘긴다 — E2E_BASE_URL 로 돌릴 때는 E2E_DB_PATH 도 주세요)");
   const { DatabaseSync } = await import("node:sqlite");
@@ -1411,16 +1412,36 @@ async function openTestDb() {
   return db;
 }
 
+/**
+ * DATABASE_URL 일 때(운영 구성): 서버와 같은 PostgreSQL 스키마를 연다. 시나리오가 쓰는 꼴(prepare(sql).get/run, close)만 — 모두 비동기라 await 한다.
+ * SQL 은 SQLite 방언 그대로 받아 ? → $n, 대소문자가 섞인 열 이름에 큰따옴표만 붙인다(여기서 쓰는 두 문장에 충분하다)
+ */
+async function openTestPg() {
+  const { default: pg } = await import("pg");
+  const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await c.connect();
+  await c.query(`SET search_path TO "${process.env.E2E_PG_SCHEMA}"`);
+  const pgSql = (sql) => { let n = 0; return sql.replace(/\?/g, () => `$${++n}`).replace(/\b(?=\w*[a-z])(?=\w*[A-Z])[A-Za-z_]\w*\b/g, (w) => `"${w}"`); };
+  return {
+    prepare: (sql) => ({
+      get: async (...p) => (await c.query(pgSql(sql), p)).rows[0],
+      run: async (...p) => ({ changes: (await c.query(pgSql(sql), p)).rowCount }),
+    }),
+    close: () => c.end(),
+  };
+}
+
 /** 우체국보험 접수 건의 시계를 sec 초 앞당긴다 — '접수하고 그만큼 지났다'와 같다 (가상 우체국보험의 심사 단계는 이 시계로 센다) */
 async function ageInsurerClaim(receiptNo, sec) {
   const db = await openTestDb();
   try {
-    const row = db.prepare("SELECT clockAt FROM ins_claims WHERE receiptNo = ?").get(receiptNo);
+    // PostgreSQL(openTestPg)은 비동기라 await — SQLite 의 값에는 await 가 그대로 값을 준다
+    const row = await db.prepare("SELECT clockAt FROM ins_claims WHERE receiptNo = ?").get(receiptNo);
     ok(row, `접수 건 ${receiptNo} 이 DB 에 있어야 한다`);
     const older = new Date(Date.parse(row.clockAt) - sec * 1000).toISOString();
-    db.prepare("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?").run(older, receiptNo);
+    await db.prepare("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?").run(older, receiptNo);
   } finally {
-    db.close();
+    await db.close();
   }
 }
 

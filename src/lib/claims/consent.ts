@@ -20,7 +20,7 @@
 import { AppError, audit, getUser, helpersOf, type Ctx } from "../core";
 import { all, demoNow, get, run, tx } from "../db";
 import { notify } from "./notice";
-import { casesOfUser, claimsOfUser, docsOfUser, inflightUploads } from "./store";
+import { casesOfUser, claimsOfUser, deleteDoc, docsOfUser, inflightUploads } from "./store";
 
 export type ConsentScope = "card" | "history" | "s24";
 export const CONSENT_SCOPES: readonly ConsentScope[] = ["card", "history", "s24"];
@@ -142,8 +142,8 @@ export function revokeConsent(ctx: Ctx): RevokeResult {
       run("DELETE FROM ci_claims WHERE id = ? AND userId = ? AND state = 'draft'", id, subject.id);
       run("DELETE FROM ci_claim_meta WHERE claimId = ?", id);
     }
-    // 서류 행을 지우면 사진(image 열)도 함께 사라진다 — 이미지 GET 은 404
-    for (const id of dropDocs) run("DELETE FROM ci_docs WHERE id = ? AND userId = ?", id, subject.id);
+    // 서류 행을 지우면 사진(image 열)도 함께 사라진다 — 이미지 GET 은 404. S3 보관이면 객체도 지운다(store.deleteDoc)
+    for (const id of dropDocs) deleteDoc(id, subject.id);
     for (const id of dropCases) {
       run("DELETE FROM ci_cases WHERE id = ? AND userId = ?", id, subject.id);
       run("DELETE FROM ci_anomalies WHERE caseId = ? AND userId = ?", id, subject.id);

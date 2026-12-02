@@ -57,9 +57,20 @@ if (sets.some((s) => s !== "tune")) {
 
 const root = path.resolve(import.meta.dirname, "..");
 const vitest = path.join(root, "node_modules", "vitest", "vitest.mjs");
+// DATABASE_URL 이 있으면(운영 구성 — PostgreSQL) 묶음마다 새 스키마를 쓰고 끝나면 지운다. 메모리 SQLite 처럼 묶음마다 빈 DB 에서 시작해야
+// 기준일이 다른 묶음(보류 B)과 보류 자료 넣기가 서로 섞이지 않는다 (STACK-SPEC C06 — 두 드라이버의 값이 같은지 견준다)
+const pgSchemaOf = (s: string) => (env.DATABASE_URL ? `eval_${s.toLowerCase()}_${process.pid}` : undefined);
+function dropPgSchema(schema: string) {
+  const code = `const{Client}=require("pg");const c=new Client({connectionString:process.env.DATABASE_URL});`
+    + `c.connect().then(async()=>{await c.query('DROP SCHEMA IF EXISTS "${schema}" CASCADE');await c.end();})`
+    + `.catch(e=>{console.error(e.message);process.exit(1)})`;
+  spawnSync(process.execPath, ["-e", code], { cwd: root, env, stdio: "inherit" });
+}
 for (const s of sets) {
+  const schema = pgSchemaOf(s);
   const r = spawnSync(process.execPath, [vitest, "run", "--config", "tests/eval/gaps/vitest.config.mts"], {
-    cwd: root, env: { ...env, EVAL_GAPS_SET: s, DEMO_TODAY: SETS[s] }, stdio: "inherit",
+    cwd: root, env: { ...env, EVAL_GAPS_SET: s, DEMO_TODAY: SETS[s], ...(schema ? { DATABASE_SCHEMA: schema } : {}) }, stdio: "inherit",
   });
+  if (schema) dropPgSchema(schema);
   if (r.status !== 0) process.exit(r.status ?? 1);
 }

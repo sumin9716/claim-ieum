@@ -10,11 +10,11 @@
  *                 여러 인스턴스 사이에서도 쓰기 묶음이 하나씩 돈다. 중첩은 바깥 것에 합친다(db.ts).
  *                 묶음 안에서 문장 하나가 실패해도 묶음은 이어진다(SQLite 와 같게) — 문장마다 SAVEPOINT 를 함께 보낸다(아래 stmtSavepoints)
  *   초기화        스키마 판 표(schema_version). 빈 스키마면 advisory lock 안에서 한 번만 만들고 시드한다. 판이 다르면 DB_ALLOW_RESET=1 일 때만 다시 만든다
- *   resetDemo()   표를 비우고(TRUNCATE … RESTART IDENTITY), 기준일에만 기대는 시드(seedByDay 모듈)는 떠 둔 사본에서 되돌린다
+ *   resetDemo()   표를 비우고(DELETE + 자동 번호 처음으로 — TRUNCATE 권한 없이), 기준일에만 기대는 시드(seedByDay 모듈)는 떠 둔 사본에서 되돌린다
  */
 import path from "node:path";
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from "node:worker_threads";
-import { createStatements, dropStatements, qi, ql, seedSchemaOf, tableMapOf } from "./schema";
+import { createStatements, dropStatements, PG_DRIVER, qi, ql, SEED_META, seedTableOf, tableMapOf } from "./schema";
 import { joinTranslated, pgIntrospect, splitStatements, translate, type TableMap, type Translated } from "./translate";
 
 export type PgValue = null | number | bigint | string | Uint8Array;
@@ -60,16 +60,36 @@ class Bridge {
     this.worker.unref();
     this.port.unref();
   }
+  /** 보낸 문장의 번호 — 답은 같은 번호를 달고 온다(늦게 온 다른 답을 제 답으로 읽지 않게) */
+  private seq = 0;
+  /** 시험·점검용: 깨웠는데 답이 아직 없던 횟수 · 버린 옛 답 수 */
+  early = 0;
+  stale = 0;
   call(msg: { op: "query"; text: string; values: PgValue[]; strip: boolean; sp?: boolean } | { op: "exec"; text: string } | { op: "close" }): Reply {
     if (this.closed) throw new PgError("PostgreSQL 연결이 닫혔어요");
+    const id = ++this.seq;
     Atomics.store(this.flag, 0, 0);
-    this.port.postMessage(msg);
-    const waited = Atomics.wait(this.flag, 0, 0, WAIT_MS);
-    const m = receiveMessageOnPort(this.port);
-    if (!m) throw new PgError(waited === "timed-out" ? `PostgreSQL 이 ${WAIT_MS / 1000}초 동안 답하지 않았어요` : "PostgreSQL 작업 스레드의 답이 없어요");
-    const r = m.message as Reply;
-    if (r.error) throw new PgError(r.error.message, r.error.code, r.error.detail);
-    return r;
+    this.port.postMessage({ ...msg, id });
+    const deadline = Date.now() + WAIT_MS;
+    let woke = false;
+    for (;;) {
+      // 깃발을 내린 뒤 우편함을 본다 — 그 사이에 온 답은 깃발을 다시 올리므로 놓치지 않는다
+      Atomics.store(this.flag, 0, 0);
+      const m = receiveMessageOnPort(this.port);
+      if (m) {
+        const r = m.message as Reply & { id: number };
+        if (r.id !== id) {
+          this.stale++;
+          continue;
+        }
+        if (r.error) throw new PgError(r.error.message, r.error.code, r.error.detail);
+        return r;
+      }
+      if (woke) this.early++;
+      const left = deadline - Date.now();
+      if (left <= 0) throw new PgError(`PostgreSQL 이 ${WAIT_MS / 1000}초 동안 답하지 않았어요`);
+      woke = Atomics.wait(this.flag, 0, 0, Math.min(left, 1000)) !== "timed-out";
+    }
   }
   close() {
     if (this.closed) return;
@@ -132,7 +152,7 @@ export class PgStatement {
 
 const BEGIN = /^\s*BEGIN(\s+(DEFERRED|IMMEDIATE|EXCLUSIVE))?(\s+TRANSACTION)?\s*$/i;
 const END = /^\s*(COMMIT|END|ROLLBACK)(\s+TRANSACTION)?\s*$/i;
-/** SQLite 에만 있는 관리 문장 — PostgreSQL 에서는 할 일이 없다 (빈 쪽 정리는 autovacuum, 번호표는 TRUNCATE … RESTART IDENTITY) */
+/** SQLite 에만 있는 관리 문장 — PostgreSQL 에서는 할 일이 없다 (빈 쪽 정리는 autovacuum, 번호표는 resetPg 가 setval 로) */
 const NOOP = /^\s*(PRAGMA\b|VACUUM\b|DELETE\s+FROM\s+sqlite_sequence\b)/i;
 
 /** node:sqlite 의 DatabaseSync 가운데 앱·시험이 쓰는 것(prepare·exec·isTransaction·close) */
@@ -216,10 +236,12 @@ function existingTables(d: PgDatabase): string[] {
     .rows.map((r) => String(r.name));
 }
 
-function versionOf(d: PgDatabase, tables: string[]): number | null {
+/** 스키마의 판: 앱의 판과 드라이버 덧것의 판을 "10/2" 처럼 (판 표가 없으면 null, 드라이버 판 열이 없던 옛 스키마는 "10/1") */
+function versionOf(d: PgDatabase, tables: string[]): string | null {
   if (!tables.includes("schema_version")) return null;
-  const r = d.raw(`SELECT MAX(version) AS v FROM ${qi(d.schema)}.schema_version`).rows[0];
-  return r && r.v !== null ? Number(r.v) : null;
+  const cols = d.raw(`SELECT column_name AS c FROM information_schema.columns WHERE table_schema = ${ql(d.schema)} AND table_name = 'schema_version'`).rows.map((r) => r.c);
+  const r = d.raw(`SELECT MAX(version) AS v${cols.includes("pgDriver") ? ', MAX("pgDriver") AS p' : ""} FROM ${qi(d.schema)}.schema_version`).rows[0];
+  return r && r.v !== null ? `${Number(r.v)}/${r.p ?? 1}` : null;
 }
 
 export const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,50}$/;
@@ -276,20 +298,20 @@ export function openPg(o: OpenOptions): { db: PgDatabase; created: boolean } {
   try {
     const present = existingTables(d);
     const v = versionOf(d, present);
+    const want = `${o.version}/${PG_DRIVER}`;
     const app = present.filter((t) => t !== "schema_version");
     const allow = process.env.DB_ALLOW_RESET === "1";
-    if (v !== o.version || o.forceReset) {
-      if ((app.length > 0 || v !== null) && !(allow && (o.forceReset || v !== o.version))) {
+    if (v !== want || o.forceReset) {
+      if ((app.length > 0 || v !== null) && !(allow && (o.forceReset || v !== want))) {
         throw new PgError(
           o.forceReset
             ? "db:reset 은 DB_ALLOW_RESET=1 일 때만 해요 — 이 스키마의 표와 자료를 모두 지웁니다."
-            : `PostgreSQL 스키마 '${o.schema}' 의 판(${v ?? "없음"})이 코드의 판(${o.version})과 달라 시작하지 않아요. `
+            : `PostgreSQL 스키마 '${o.schema}' 의 판(${v ?? "없음"})이 코드의 판(${want} — 앱/드라이버)과 달라 시작하지 않아요. `
               + "시연 자료를 지우고 다시 만들려면 DB_ALLOW_RESET=1 npm run db:reset 을 하세요(또는 DB_ALLOW_RESET=1 로 띄우면 시작할 때 다시 만듭니다).",
         );
       }
       if (o.noCreate) throw new PgError(`PostgreSQL 스키마 '${o.schema}' 가 비어 있어요 — npm run db:init 으로 표를 먼저 만드세요.`);
-      if (present.length > 0) d.raw(dropStatements(o.schema, present).join(";\n"));
-      else if (d.raw(`SELECT 1 AS ok FROM pg_namespace WHERE nspname = ${ql(seedSchemaOf(o.schema))}`).rows.length) d.raw(`DROP SCHEMA ${qi(seedSchemaOf(o.schema))} CASCADE`);
+      d.raw(dropStatements(o.schema, present).join(";\n"));
       const seedTables = o.modules.filter((m) => m.seedByDay).flatMap((m) => m.tables);
       d.raw(createStatements(o.modules.map((m) => m.schema), o.version, o.schema, seedTables).statements.join(";\n"));
       d.stmtSavepoints = false; // 시드 중 실패는 묶음 전체를 무른다
@@ -330,14 +352,14 @@ const g = globalThis as unknown as { __claimIeumPgSeedToken?: string };
  */
 export function resetPg(d: PgDatabase, modules: PgModule[], day: string): { restored: boolean } {
   const all = modules.flatMap((m) => m.tables);
-  const seedSchema = seedSchemaOf(d.schema);
-  d.raw(`TRUNCATE ${all.map((t) => `${qi(d.schema)}.${qi(t)}`).join(", ")} RESTART IDENTITY`);
+  // 비우고 자동 번호(숨은 rowid·IDENTITY)를 처음으로 — SQLite 의 DELETE + DELETE FROM sqlite_sequence 와 같은 뜻. TRUNCATE 는 쓰지 않는다(앱 계정은 DML 만)
+  d.raw([...all.map((t) => `DELETE FROM ${qi(d.schema)}.${qi(t)}`), ...identityResets(d, all)].join(";\n"));
   const token = g.__claimIeumPgSeedToken;
-  const meta = d.raw(`SELECT day, token FROM ${qi(seedSchema)}.seed_meta`).rows[0];
+  const meta = d.raw(`SELECT day, token FROM ${qi(d.schema)}.${qi(SEED_META)}`).rows[0];
   const valid = !!token && !!meta && meta.day === day && meta.token === token;
   d.stmtSavepoints = false; // 되돌리기 중 실패는 묶음 전체를 무른다
   try {
-    restoreOrSeed(d, modules, valid, seedSchema);
+    restoreOrSeed(d, modules, valid);
   } finally {
     d.stmtSavepoints = true;
   }
@@ -345,13 +367,11 @@ export function resetPg(d: PgDatabase, modules: PgModule[], day: string): { rest
   return { restored: valid };
 }
 
-function restoreOrSeed(d: PgDatabase, modules: PgModule[], valid: boolean, seedSchema: string) {
+function restoreOrSeed(d: PgDatabase, modules: PgModule[], valid: boolean) {
   for (const m of modules) {
     if (m.seedByDay && valid) {
       const sql: string[] = [];
-      for (const t of m.tables) {
-        sql.push(`INSERT INTO ${qi(d.schema)}.${qi(t)} SELECT * FROM ${qi(seedSchema)}.${qi(t)}`);
-      }
+      for (const t of m.tables) sql.push(`INSERT INTO ${qi(d.schema)}.${qi(t)} SELECT * FROM ${qi(d.schema)}.${qi(seedTableOf(t))}`);
       sql.push(...identityResets(d, m.tables));
       d.raw(sql.join(";\n"));
     } else {
@@ -360,7 +380,7 @@ function restoreOrSeed(d: PgDatabase, modules: PgModule[], valid: boolean, seedS
   }
 }
 
-/** 표들의 자동 번호(IDENTITY)를 지금 가장 큰 값 다음으로 맞춘다 — 사본에서 번호째 되돌린 뒤 */
+/** 표들의 자동 번호(IDENTITY — 숨은 rowid 포함)를 지금 가장 큰 값 다음으로(비었으면 1) 맞춘다 */
 const identityCache = new Map<string, { table: string; column: string }[]>();
 function identityResets(d: PgDatabase, tables: string[]): string[] {
   const key = `${d.schema}:${tables.join(",")}`;
@@ -381,17 +401,17 @@ function identityResets(d: PgDatabase, tables: string[]): string[] {
 /** 지금의 시드 결과를 사본으로 떠 둔다 (seedByDay 모듈의 표). 이 프로세스의 표(token)를 남긴다 */
 export function snapshot(d: PgDatabase, modules: PgModule[], day: string): void {
   const tables = seedTablesOf(modules);
-  const seedSchema = seedSchemaOf(d.schema);
   const token = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const sql = [`TRUNCATE ${[...tables.map((t) => `${qi(seedSchema)}.${qi(t)}`), `${qi(seedSchema)}.seed_meta`].join(", ")}`];
-  for (const t of tables) sql.push(`INSERT INTO ${qi(seedSchema)}.${qi(t)} SELECT * FROM ${qi(d.schema)}.${qi(t)}`);
-  sql.push(`INSERT INTO ${qi(seedSchema)}.seed_meta (day, token) VALUES (${ql(day)}, ${ql(token)})`);
+  const s = qi(d.schema);
+  const sql = [...tables.map((t) => `DELETE FROM ${s}.${qi(seedTableOf(t))}`), `DELETE FROM ${s}.${qi(SEED_META)}`];
+  for (const t of tables) sql.push(`INSERT INTO ${s}.${qi(seedTableOf(t))} SELECT * FROM ${s}.${qi(t)}`);
+  sql.push(`INSERT INTO ${s}.${qi(SEED_META)} (day, token) VALUES (${ql(day)}, ${ql(token)})`);
   d.raw(sql.join(";\n"));
   g.__claimIeumPgSeedToken = token;
 }
 
 /** DB 크기 (읽기만) — /api/health 의 dbStats 자리 */
 export function pgStats(d: PgDatabase): { journal: string; pages: number; freePages: number; freeRatio: number } {
-  const r = d.raw("SELECT pg_database_size(current_database()) AS bytes").rows[0];
+  const r = d.prepare("SELECT pg_database_size(current_database()) AS bytes").get();
   return { journal: "postgresql", pages: Math.round(Number(r?.bytes ?? 0) / 8192), freePages: 0, freeRatio: 0 };
 }
