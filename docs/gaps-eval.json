@@ -3274,8 +3274,8 @@
     "tune": {
      "set": "tune",
      "today": "2026-11-27",
-     "at": "2026-12-02T01:32:07.283Z",
-     "commit": "491b4a4 + src 수정",
+     "at": "2026-12-02T05:00:29.362Z",
+     "commit": "e5259d1 + src 수정",
      "seal": null,
      "persons": [
       {
@@ -3573,8 +3573,8 @@
     "holdA": {
      "set": "holdA",
      "today": "2026-11-27",
-     "at": "2026-12-02T01:32:08.322Z",
-     "commit": "491b4a4 + src 수정",
+     "at": "2026-12-02T05:00:30.342Z",
+     "commit": "e5259d1 + src 수정",
      "seal": {
       "sha256": "15590cf5180c231e90106082b385f95f6c3812ffcdc2758dd2d8c71e4231fb98",
       "sealed": true,
@@ -4007,8 +4007,8 @@
     "holdB": {
      "set": "holdB",
      "today": "2027-05-20",
-     "at": "2026-12-02T01:32:09.398Z",
-     "commit": "491b4a4 + src 수정",
+     "at": "2026-12-02T05:00:31.360Z",
+     "commit": "e5259d1 + src 수정",
      "seal": {
       "sha256": "907b5ccbffef61bb90b525c301cd0e7638eed67ef866f61cf07b2751cc526f93",
       "sealed": true,
