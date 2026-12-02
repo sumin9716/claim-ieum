@@ -156,7 +156,8 @@ describe("규칙 기반 답변 (API 키가 없을 때)", () => {
     expect(POST_CALL_CENTER).toBe("1599-0100");
     expect(S24_CALL_CENTER).toBe("1811-3000");
     expect(call).toContain("1599-0100");
-    expect(call).toContain("평일 9시부터 18시");
+    // (FIX-3 · SRC-HOURS) 운영시간은 출처를 확인하지 못해 말하지 않는다 — 번호만 (docs/SOURCES.md 11절)
+    expect(call).not.toMatch(/9\s*시|18\s*시|오후\s*6\s*시/);
     expect(call).toContain("1811-3000");
     const scam = (await ask(self("u_kim"), "누가 인증번호를 알려 달래요")).text;
     expect(scam).toContain("사기일 수 있으니");

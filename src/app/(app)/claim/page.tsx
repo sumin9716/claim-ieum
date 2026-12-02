@@ -3,6 +3,7 @@ import { FreshOnBack } from "@/components/Actions";
 import { ClaimBuilder, type PickCase } from "@/components/flow/ClaimBuilder";
 import { Box, NeedSenior } from "@/components/flow/Parts";
 import { docNames, rangeText } from "@/components/flow/text";
+import { koDate } from "@/lib/format";
 import { canSendNow, suspectOf } from "@/components/cases/text";
 import { casesOf, claimsOf, summaryFor, type CaseView } from "@/lib/claims";
 import { policiesOf } from "@/lib/core";
@@ -134,18 +135,45 @@ export default async function ClaimPage({ searchParams }: { searchParams: Promis
   );
 }
 
+const ORDINAL = ["첫 번째", "두 번째", "세 번째", "네 번째", "다섯 번째"];
+
 function DraftNotice({ drafts, isOwner, ownerName, meId }: {
-  drafts: { id: string; cases: { hospitalName: string }[]; estLow: number; estHigh: number; draftedBy: string; draftedByName: string }[];
+  drafts: { id: string; cases: { date: string }[]; estLow: number; estHigh: number; draftedBy: string; draftedByName: string }[];
   isOwner: boolean; ownerName: string; meId: string;
 }) {
-  const d = drafts[0];
+  const title = isOwner ? "보내기를 기다리는 청구서가 있어요" : `${ownerName} 님의 보내기를 기다리는 청구서가 있어요`;
+  const action = isOwner ? "확인하고 보내기" : "준비한 내용 보기";
   // (FIX-2 · 재검증 REV-N2) 다른 사람이 준비한 청구서면 누가 준비했는지 말한다 — 그 진료는 이 화면에서 다시 고를 수 없고, 그 청구서를 열어 고치거나 보낸다
-  const byOther = d.draftedBy !== meId;
+  if (drafts.length === 1) {
+    const d = drafts[0];
+    return (
+      <Box kind="warn" icon="📄" title={title}>
+        {d.draftedBy !== meId && <p>{d.draftedByName} 님이 준비한 청구서예요. 그 청구서에 담긴 진료는 여기서 다시 고를 수 없어요.</p>}
+        <p>{d.cases.length}건 · {rangeText(d.estLow, d.estHigh)}</p>
+        <p><Link className="f-link" href={`/claim/${d.id}`}>{action}</Link></p>
+      </Box>
+    );
+  }
+  // (FIX-3 · 재검증2 REV2-N5) 작성 중 청구서가 둘 이상이면 청구서마다 준비한 사람·건수·링크를 적는다 — 전에는 첫 청구서(drafts[0])만 말하고
+  // '외 1개'로 줄여, 가족이 준비한 청구서가 뒤에 있으면 누가 준비했는지도, 그 청구서로 가는 길도 보이지 않았다.
+  // 병원 이름은 적지 않는다(사람이 고친 이름이 꼬리표 없이 옮겨 가지 않게) — 첫 진료 날짜로 가린다
+  const byOther = drafts.some((d) => d.draftedBy !== meId);
   return (
-    <Box kind="warn" icon="📄" title={isOwner ? "보내기를 기다리는 청구서가 있어요" : `${ownerName} 님의 보내기를 기다리는 청구서가 있어요`}>
-      {byOther && <p>{d.draftedByName} 님이 준비한 청구서예요. 그 청구서에 담긴 진료는 여기서 다시 고를 수 없어요.</p>}
-      <p>{d.cases.length}건 · {rangeText(d.estLow, d.estHigh)}{drafts.length > 1 ? ` 외 ${drafts.length - 1}개` : ""}</p>
-      <p><Link className="f-link" href={`/claim/${d.id}`}>{isOwner ? "확인하고 보내기" : "준비한 내용 보기"}</Link></p>
+    <Box kind="warn" icon="📄" title={title}>
+      <p>작성 중인 청구서가 {drafts.length}개 있어요.</p>
+      {drafts.map((d, i) => {
+        const nth = ORDINAL[i] ?? `${i + 1}번째`;
+        const first = d.cases[0]?.date;
+        return (
+          <p key={d.id}>
+            {d.draftedBy !== meId ? `${d.draftedByName} 님이 준비한 청구서예요. ` : "직접 준비한 청구서예요. "}
+            {first ? `${koDate(first)}${d.cases.length > 1 ? ` 진료 등 ${d.cases.length}건` : " 진료 1건"}` : `${d.cases.length}건`} · {rangeText(d.estLow, d.estHigh)}
+            <br />
+            <Link className="f-link" href={`/claim/${d.id}`}>{nth} 청구서 {action}</Link>
+          </p>
+        );
+      })}
+      {byOther && <p className="f-sub">다른 사람이 준비한 청구서에 담긴 진료는 여기서 다시 고를 수 없어요.</p>}
     </Box>
   );
 }

@@ -97,28 +97,84 @@ const NAME_CHARS = /^[가-힣A-Za-z0-9 ()·]+$/;
 /** 병원 이름에 있을 까닭이 없는 지시·돈 낱말 (사칭 문자의 단골 — 이름이 화면·도우미로 옮겨 가 '안내'처럼 읽히지 않게) */
 // '안내'·'이음'은 넣지 않는다 — 편안내과·이음이비인후과처럼 실제 병원 이름에 흔히 들어간다
 // (FIX-2 · 재검증 ADV-01) '따님 통장으로 넣어요'·'아들 통장 번호 불러요'가 지나갔다 — 통장·번호·넣어/넣으·불러·알려·연락·입력·접속·주소를 더한다
-const NAME_WORDS = /계좌|입금|송금|이체|보험금|환급|수수료|연락처|전화|문자|카톡|카카오톡|링크|클릭|누르세요|받으세요|보내세요|하세요|주세요|십시오|청구이음|비밀번호|인증번호|도우미|통장|번호|넣어|넣으|불러|알려|연락|입력|접속|주소/;
+// (FIX-3 · 재검증2 REV2-N3) 메신저 이름(오픈채팅·텔레그램·위챗 …)과 '보험사'·'담당'·'따님께'·'…에게'를 더한다. 낱말은 띄어쓰기·가운뎃점·괄호를
+// 지운 글에서 찾으므로 앞뒤 낱말이 붙어 다른 낱말이 되기 쉬운 것('예정' — 한예 정형외과, '현금' — 서현 금강, '직원' — 정직 원광)은 넣지 않고
+// 낱말 끝 모양(NAME_NOMINAL)으로 본다. '주소'는 '…주 소아과'(민주 소아과)와 헷갈리지 않게 뒤에 '아과'가 오면 보지 않는다.
+// '드림'(드림 치과)·'명의'(명의 한의원)·'바람'(솔바람 한의원)·'라인'·'아이디'(병원 이름에 흔함)는 넣지 않는다.
+// 붙인 글에서 앞뒤 낱말이 만나 생기는 것 — '광화문 자연치과'의 '문자', '청담 당당치과'의 '담당' — 은 그 모양만 뺀다
+const NAME_WORDS = new RegExp([
+  "계좌|입금|송금|이체|보험금|환급|수수료|연락처|전화|문자(?!연)|카톡|카카오톡|링크|클릭|누르세요|받으세요|보내세요|하세요|주세요|십시오|청구이음|비밀번호|인증번호|도우미",
+  "통장|번호|넣어|넣으|불러|알려|연락|입력|접속|주소(?!아과|아청소년)",
+  "오픈채팅|채팅|텔레그램|위챗|왓츠앱|페이스북|메신저|보험사|(?<!청)담당|님께|님한테|에게",
+].join("|"));
 /**
  * (FIX-2 · 재검증 ADV-01) 문장으로 끝나는 낱말 — 병원 이름의 낱말은 '…요'·'…니다'·'…시오'·'…라고'로 끝나지 않는다.
  * 낱말 목록에 없는 지시·안내 말('…로 넣어요', '…해 드려요')도 문장 끝 모양으로 막는다
  */
 const NAME_SENTENCE = /(요|니다|시오|라고)(?=\s|$|[()·])/;
-/** (FIX-2 · 재검증 ADV-01) 띄어 쓴 주소 — 'bit ly 3xYz'·'bit 닷 ly'·'naver me'·'claim ieum top' (영문 낱말 + 사이(공백·dot·닷·점) + 주소 꼬리) */
-const SPACED_URL = /(?<![a-z0-9])[a-z0-9][a-z0-9-]*(?:\s+|\s*(?:dot|닷|쩜|점)\s*)(?:ly|gl|co|to|me|io|kr|cc|gg|la|do|im|is|sh|st|so|top|xyz|com|net|org|link|site|app|shop|info|biz|vip|icu|club|online|kakao|naver|page)(?![a-z0-9])/i;
+/**
+ * (FIX-3 · 재검증2 REV2-N3) 명사형 지시 끝말 — '딸 명의로 받기'·'김실장 찾기'·'아드님께 맡기기 바람'·'현금 찾아 둘 것'·'방문 예정'·'확인 요망'.
+ * '…기'는 지시에 쓰는 움직씨 줄기(받·찾·맡기·보내·넣·부르·알리·전하·건네·드리, 앞 글자에 붙은 하)에 붙은 것만 본다 — 경기·향기·아기·온기 같은
+ * 이름은 그대로. '바람'은 '…기 바람'·'…함 바람'만(솔바람 한의원은 그대로), '예정'·'요망'은 앞에 다른 낱말이 있고 낱말 끝에 올 때만, '것'은 낱말 끝에 올 때만
+ */
+const NAME_NOMINAL = /(?:받|찾|맡|맡기|드리|보내|넣|부르|알리|전하|건네|(?<=[가-힣])하)기(?=\s|$|[()·])|(?:기|함)\s*바람(?=\s|$|[()·])|(?<=[가-힣]\s?)(?:예정|요망)(?=\s|$|[()·])|[가-힣]\s+것(?=\s|$|[()·])/;
+
+/** 주소의 사이(공백 말고 'dot'·'닷'·'쩜'·'점')와 짧은 주소에 흔한 꼬리 */
+const SPACED_TLD = "(?:ly|gl|co|to|me|io|kr|cc|gg|la|do|im|is|sh|st|so|top|xyz|com|net|org|link|site|app|shop|info|biz|vip|icu|club|online|kakao|naver|page)";
+/** (FIX-2 · 재검증 ADV-01) 'bit 닷 ly'·'abc dot xyz'·'smile 점 me' — 사이에 'dot·닷·쩜·점'을 넣은 주소는 언제나 막는다 */
+const DOTTED_URL = new RegExp(`(?<![a-z0-9])[a-z0-9][a-z0-9-]*\\s*(?:dot|닷|쩜|점)\\s*${SPACED_TLD}(?![a-z0-9])`, "i");
+/**
+ * (FIX-3 · 재검증2 REV2-N4) 공백만 둔 꼴('bit ly'·'naver me'·'claim ieum top')은 영어 낱말 병원 이름('Smile Me 치과'·'Medi Top 의원'·
+ * 'Easy Do 한의원')과 모양이 같다 — 링크 표시가 하나 더 있을 때만 막는다: 짧은 주소·우리 이름에 흔한 첫 낱말(bit·naver·claim·ieum …),
+ * 낱말로 쓰이지 않는 꼬리(ly·gl·kr·xyz·icu·naver·kakao), 뒤에 영문과 숫자가 섞인 경로 토막('3xYz').
+ */
+const SPACED_URL = new RegExp(`(?<![a-z0-9])([a-z0-9][a-z0-9-]*)\\s+(${SPACED_TLD})(?![a-z0-9])(?:\\s*\\/?\\s*([a-z0-9]+))?`, "gi");
+const SHORT_HOST = /^(?:bit|bitly|tinyurl|naver|kakao|goo|han|me2|url|vo|ow|buly|cutt|shorturl|lnk|claim|ieum|claimieum|ieumclaim|ieum24|cheonggu|chunggu)$/i;
+const WORDLESS_TLD = /^(?:ly|gl|kr|xyz|icu|naver|kakao)$/i;
+const MIXED_TOKEN = /^(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{3,}$/i;
+/** 붙여 쓴 짧은 주소 이름 ('bitly 3xYz') */
+const SHORT_WORD = /(?<![a-z0-9])(?:bitly|tinyurl|cuttly|shorturl|naverme|me2do|hangl|googl)(?![a-z0-9])/i;
+function spacedUrl(value: string): boolean {
+  if (DOTTED_URL.test(value) || SHORT_WORD.test(value)) return true;
+  for (const m of value.matchAll(SPACED_URL)) {
+    if (SHORT_HOST.test(m[1]) || WORDLESS_TLD.test(m[2]) || (m[3] !== undefined && MIXED_TOKEN.test(m[3]))) return true;
+  }
+  return false;
+}
+
+/** (FIX-3 · 재검증2 REV2-N3) 한글로 적은 숫자 — 사이에 글자 아닌 것(괄호·영문·숫자·공백 …)이 두 자까지 끼어도 한 덩이로 본다 ('공일)공일)이삼)…', '공x일x공') */
+const KO_RUN_LOOSE = /[공영일이삼사오육칠팔구](?:[^가-힣]{0,2}[공영일이삼사오육칠팔구]){2,}/g;
+/** 숫자처럼 읽히는 낱말 — 한글 숫자 음절과 고유어 수(하나·둘 …). 병원 이름에 흔한 '이비인후'의 '이'는 세지 않는다 */
+const NUMBER_SYLLABLES = /[공영일이삼사오육칠팔구]|하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉/g;
+/** 숫자처럼 읽히는 낱말 수의 상한 (모의 규칙 — '공일 가 공일 나 이삼 …'처럼 두 자씩 끊어 쓴 번호를 막으려고. 보통 이름은 다섯 개를 넘지 않는다) */
+export const EDITED_NAME_NUMBER_WORDS_MAX = 5;
+
+/** 이름에 든 숫자의 수 — 한글로 적은 숫자 덩이(사이에 글자 아닌 것이 끼어도)는 숫자로 센다 */
+function digitCount(value: string): number {
+  const s = normalizeText(value, true).replace(KO_RUN_LOOSE, (m) => m.replace(/[^공영일이삼사오육칠팔구]/g, "").replace(/./g, (ch) => KO_DIGIT[ch] ?? ch));
+  return (s.match(/\d/g) ?? []).length;
+}
 
 /**
  * 사람이 고친 병원 이름을 정규화하고 검사한다. 통과하면 저장할 값(정규화한 이름), 아니면 까닭을 던질 글.
- * 순서: 정규화(NFKC·공백·대시) → 알림 문구 규칙(한글 숫자까지 바꿔서) → 띄어 쓴 주소 → 지시 낱말·문장 끝 → 허용 글자 → 숫자 수 → 길이
+ * 순서: 정규화(NFKC·공백·대시) → 알림 문구 규칙(한글 숫자까지 바꿔서) → 띄어 쓴 주소 → 지시 낱말·문장 끝·명사형 끝 → 허용 글자 → 숫자 수 → 길이
+ * (FIX-3 · 재검증2 REV2-N3) 지시 낱말은 글자 아닌 것(공백·가운뎃점·괄호 …)을 모두 지운 글로 본다 — '보·험·금'·'(입)(금)'·'송·금'
  */
 export function checkEditedName(raw: string): { value: string } | { problem: string } {
   const value = normalizeText(raw);
   const plain = "서류에 적힌 병원 이름만 적어 주세요.";
   if (noticeProblem(value)) return { problem: `병원 이름에는 주소·전화번호 같은 것을 넣을 수 없어요. ${plain}` };
-  if (SPACED_URL.test(value)) return { problem: `병원 이름에는 주소·전화번호 같은 것을 넣을 수 없어요. ${plain}` };
-  if (NAME_WORDS.test(value.replace(/\s/g, "")) || NAME_SENTENCE.test(value)) return { problem: `병원 이름에는 계좌·입금 같은 안내 글을 넣을 수 없어요. ${plain}` };
+  if (spacedUrl(value)) return { problem: `병원 이름에는 주소·전화번호 같은 것을 넣을 수 없어요. ${plain}` };
+  const letters = value.replace(/[^가-힣A-Za-z0-9]/g, "");
+  if (NAME_WORDS.test(letters) || NAME_SENTENCE.test(value) || NAME_NOMINAL.test(value)) {
+    return { problem: `병원 이름에는 계좌·입금 같은 안내 글을 넣을 수 없어요. ${plain}` };
+  }
   if (!NAME_CHARS.test(value)) return { problem: `병원 이름에는 한글·영문·숫자·괄호만 쓸 수 있어요 — 주소·전화번호 같은 것은 넣을 수 없어요. ${plain}` };
-  if ((normalizeText(value, true).match(/\d/g) ?? []).length > EDITED_NAME_DIGITS_MAX) {
+  if (digitCount(value) > EDITED_NAME_DIGITS_MAX) {
     return { problem: `병원 이름에는 숫자를 ${EDITED_NAME_DIGITS_MAX}자까지만 쓸 수 있어요 — 주소·전화번호 같은 것은 넣을 수 없어요. ${plain}` };
+  }
+  if ((letters.replace(/이비인후/g, "").match(NUMBER_SYLLABLES) ?? []).length > EDITED_NAME_NUMBER_WORDS_MAX) {
+    return { problem: `병원 이름에 숫자처럼 읽히는 글자가 너무 많아요 — 주소·전화번호 같은 것은 넣을 수 없어요. ${plain}` };
   }
   if (value.length > EDITED_NAME_MAX) return { problem: `병원 이름은 ${EDITED_NAME_MAX}자까지 적을 수 있어요. ${plain}` };
   return { value };

@@ -89,7 +89,7 @@ export function NeedSenior({ title }: { title: string }) {
   );
 }
 
-/** 막혔을 때 물어볼 곳. 번호는 조사 자료 기준(도우미와 같은 값) */
+/** 막혔을 때 물어볼 곳. 번호는 조사 자료 기준(도우미와 같은 값). (FIX-3 · SRC-HOURS) 운영시간은 공식 자료로 확인하지 못해 적지 않는다(docs/SOURCES.md 11절) */
 export function CallCenters({ post, s24 }: { post: string; s24: string }) {
   return (
     <section className="card" aria-label="물어볼 곳">
@@ -97,7 +97,7 @@ export function CallCenters({ post, s24 }: { post: string; s24: string }) {
       {/* (6차 A18) 실제 기관의 상담 번호다 — 이 모의 시연의 청구는 그곳에 없다는 것을 번호 바로 위에 밝힌다 */}
       <p className="tag f-grey">실제 상담 창구 — 이 시연의 청구 내역은 없어요</p>
       <div className="f-call">
-        <p>우체국보험 고객센터 <a href={`tel:${post}`} aria-label={`${post} — 우체국보험 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{post}</a><br /><span className="f-sub">평일 오전 9시~오후 6시 · 심사와 지급에 대한 것</span></p>
+        <p>우체국보험 고객센터 <a href={`tel:${post}`} aria-label={`${post} — 우체국보험 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{post}</a><br /><span className="f-sub">심사와 지급에 대한 것</span></p>
         <p>실손24 고객센터 <a href={`tel:${s24}`} aria-label={`${s24} — 실손24 고객센터, 실제 상담 창구(이 시연의 청구 내역은 없어요)`}>{s24}</a><br /><span className="f-sub">병원 서류 전송에 대한 것</span></p>
         <p className="f-sub">가까운 우체국 창구에서도 도와드려요. 이 화면은 모의라 실제 접수 내역은 없어요. 위 번호로 전화해도 이 시연의 청구는 찾을 수 없어요.</p>
       </div>
