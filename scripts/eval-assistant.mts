@@ -1,7 +1,7 @@
 /**
  * npm run eval:assistant — 도우미 '이음이' 평가를 돌린다 (tests/eval/assistant/assistant.eval.ts 를 세트마다 vitest 로).
  *
- *   npm run eval:assistant                        조정 세트(검토 질문 67 + adv-6차 37 + fix2-6차 37 + fix3-6차 24 + fix4-6차 34 + fix5-6차 25 = 224)만. docs/assistant-eval.json · docs/assistant-eval.md 의 '최근' 판을 다시 쓴다
+ *   npm run eval:assistant                        조정 세트(검토 질문 67 + adv-6차 37 + fix2-6차 37 + fix3-6차 24 + fix4-6차 34 + fix5-6차 25 + fix6-6차 48 + fix7-6차 14 = 286)만. docs/assistant-eval.json · docs/assistant-eval.md 의 '최근' 판을 다시 쓴다
  *   npm run eval:assistant -- --holdout           보류 세트(50)도 잰다 — 판마다 마지막에 한 번만 (규칙을 고치는 동안에는 쓰지 않는다)
  *   npm run eval:assistant -- --label "6차 후"    결과를 이 판 이름으로 적는다 (같은 이름·같은 세트만 바뀌고 다른 판은 그대로)
  *   npm run eval:assistant -- --holdout2          보류2 세트도 잰다 (tests/eval/assistant/holdout2/questions.holdout2.json 을 holdout2/SEAL.json 과 대조.
