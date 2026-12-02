@@ -1,0 +1,193 @@
+# 청구이음 운영 구성을 로컬에서 한 번에 — PostgreSQL · Elasticsearch(+nori) · S3 에뮬레이터(moto) · ops(Django) · web(Next.js).
+# 자세한 설명: docs/STACK.md '로컬에서 운영 구성으로 돌리기'.
+#
+#   npm run stack:up      # deploy/.stack.env(비밀값 — 처음 한 번 무작위로 만든다)를 쓰고 docker compose up -d --build
+#   npm run stack:down    # 끄기 (자료 볼륨은 남는다. 지우려면 node deploy/stack.mjs down -v)
+#
+# 직접 부를 때는 비밀값을 env 파일이나 셸 변수로 준다(저장소에는 넣지 않는다):
+#   docker compose --env-file deploy/.stack.env up -d --build
+#
+# 처음 한 번 하는 일은 한 번만 도는 서비스가 한다: init(web 이미지 — npm run db:init, 서류 버킷 만들기)
+#   → ops-init(ops 이미지 — migrate, search_setup, search_sync --full). 이미 되어 있으면 그대로 두고 지나간다.
+# 화면: http://localhost:${WEB_PORT:-3000} · 운영 콘솔: http://localhost:${OPS_PORT:-8000}/ops/admin/ (로컬 http 로 로그인하려면 DJANGO_DEBUG=1)
+#
+# 이 구성은 로컬 확인용이다 — 하나의 DB 계정이 DDL·앱·ops 를 모두 맡고(운영은 infra/sql/roles.sql 로 셋을 나눈다),
+# PostgreSQL 은 TLS 없이, Elasticsearch 는 보안을 끄고 돈다. 실제 배포는 infra/ (AWS CDK).
+
+name: claim-ieum
+
+x-web-build: &web-build
+  context: .
+  dockerfile: deploy/web.Dockerfile
+  network: ${BUILD_NETWORK:-default}
+  args:
+    NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+    RDS_CA_URL: ""
+    EXTRA_CA_CERT: ${EXTRA_CA_CERT:-}
+    HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+
+x-ops-build: &ops-build
+  context: .
+  dockerfile: deploy/ops.Dockerfile
+  network: ${BUILD_NETWORK:-default}
+  args:
+    PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
+    RDS_CA_URL: ""
+    EXTRA_CA_CERT: ${EXTRA_CA_CERT:-}
+    HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+
+# web 과 init 이 같이 쓰는 환경변수 (docs/STACK.md 의 환경변수 표)
+x-web-env: &web-env
+  DATABASE_URL: postgres://claimieum:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 없어요 — npm run stack:up 이 deploy/.stack.env 를 만듭니다}@postgres:5432/claimieum
+  DATABASE_SCHEMA: public
+  BLOB_STORE: s3
+  S3_BUCKET: claimieum-docs
+  S3_PREFIX: docs/
+  S3_ENDPOINT: http://s3:5000
+  AWS_REGION: ap-northeast-2
+  # 에뮬레이터는 아무 열쇠나 받는다 — 실제 AWS 에서는 인스턴스 역할을 쓰고 열쇠를 주지 않는다
+  AWS_ACCESS_KEY_ID: local-emulator
+  AWS_SECRET_ACCESS_KEY: local-emulator
+  SEARCH_API_URL: http://ops:8000
+  SEARCH_API_TOKEN: ${OPS_SERVICE_TOKEN:?OPS_SERVICE_TOKEN 이 없어요}
+  DEMO_TODAY: ${DEMO_TODAY:-}
+  DEMO_CONSOLES: ${DEMO_CONSOLES:-on}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+
+x-ops-env: &ops-env
+  DATABASE_URL: postgres://claimieum:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 없어요}@postgres:5432/claimieum
+  DATABASE_SCHEMA: public
+  ELASTICSEARCH_URL: http://elasticsearch:9200
+  SEARCH_INDEX_PREFIX: ci
+  OPS_SERVICE_TOKEN: ${OPS_SERVICE_TOKEN:?OPS_SERVICE_TOKEN 이 없어요}
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY 가 없어요}
+  DJANGO_ALLOWED_HOSTS: ops,localhost,127.0.0.1
+  DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+  OPS_ADMIN_USER: ${OPS_ADMIN_USER:-operator}
+  OPS_ADMIN_PASSWORD: ${OPS_ADMIN_PASSWORD:?OPS_ADMIN_PASSWORD 가 없어요}
+  DEMO_TODAY: ${DEMO_TODAY:-}
+
+services:
+  postgres:
+    image: ${PG_IMAGE:-postgres:16}
+    environment:
+      POSTGRES_DB: claimieum
+      POSTGRES_USER: claimieum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 가 없어요}
+      # 앱은 문자열 정렬을 'C' 대조로 맞춘다(TEXT COLLATE "C") — DB 기본 로케일과 상관없지만 같은 값으로 둔다
+      POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --encoding=UTF8
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimieum -d claimieum"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  elasticsearch:
+    build:
+      context: .
+      dockerfile: deploy/elasticsearch.Dockerfile
+      network: ${BUILD_NETWORK:-default}
+      args:
+        ES_IMAGE: ${ES_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:8.17.0}
+        # 0 이면 nori 없이 — ops 가 대체 분석기(standard + 2~3-gram)로 색인을 만든다
+        INSTALL_NORI: ${INSTALL_NORI:-1}
+    image: claim-ieum-es:local
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  s3:
+    image: ${S3_EMULATOR_IMAGE:-motoserver/moto:5.1.20}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  # 처음 한 번: 앱 표와 시연 자료(이미 같은 판이 있으면 그대로), 서류 버킷(앱은 버킷을 만들지 않는다)
+  init:
+    build: *web-build
+    image: claim-ieum-web:local
+    environment: *web-env
+    command:
+      - sh
+      - -c
+      - >-
+        npm run db:init &&
+        node -e "fetch('http://s3:5000/claimieum-docs',{method:'PUT'}).then(r=>{console.log('bucket claimieum-docs:',r.status);if(r.status>=300&&r.status!==409)process.exit(1)})"
+    depends_on:
+      postgres: { condition: service_healthy }
+      s3: { condition: service_healthy }
+    restart: "no"
+
+  # 처음 한 번: Django 자기 표·운영자 계정, 색인 4개, 전체 색인
+  ops-init:
+    build: *ops-build
+    image: claim-ieum-ops:local
+    environment: *ops-env
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py search_setup && python manage.py search_sync --full"]
+    depends_on:
+      init: { condition: service_completed_successfully }
+      elasticsearch: { condition: service_healthy }
+    restart: "no"
+
+  ops:
+    build: *ops-build
+    image: claim-ieum-ops:local
+    environment:
+      <<: *ops-env
+      OPS_MIGRATE_ON_START: "0"
+    ports:
+      - "127.0.0.1:${OPS_PORT:-8000}:8000"
+    depends_on:
+      ops-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ops/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # 요청 밖에서 바뀐 것(판독 끝·지급)도 색인에 — 5초마다 바뀐 것만 넣는다 (web 도 쓰기 뒤·검색 직전에 맞춘다)
+  ops-sync:
+    build: *ops-build
+    image: claim-ieum-ops:local
+    environment: *ops-env
+    command: ["python", "manage.py", "search_sync", "--loop", "--interval", "5"]
+    depends_on:
+      ops-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  web:
+    build: *web-build
+    image: claim-ieum-web:local
+    environment:
+      <<: *web-env
+      INTERNAL_TICK_TOKEN: ${INTERNAL_TICK_TOKEN:-}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      init: { condition: service_completed_successfully }
+      ops: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  esdata:

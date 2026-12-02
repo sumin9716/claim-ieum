@@ -91,7 +91,8 @@ function Hit({ h, q }: { h: SearchHit; q: string }) {
     </span>
   );
   // 병원·약국은 정보만 — 그 병원의 진료는 '받을 돈' 묶음에 나온다. 목록에 없는 진료를 올리는 길은 묶음 아래 링크 하나
-  if (h.type === "hospitals") return <li className="linkrow">{body}</li>;
+  // (링크처럼 보이지 않게 linkrow 가 아닌 search-info — 누를 수 없는 줄)
+  if (h.type === "hospitals") return <li className="search-info">{body}</li>;
   return (
     <li>
       <Link href={h.href} className="linkrow">

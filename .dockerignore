@@ -1,0 +1,20 @@
+# 저장소 루트를 빌드 맥락으로 쓸 때 빼는 것 (docker compose, docker build -f deploy/*.Dockerfile .).
+# BuildKit 은 deploy/web.Dockerfile.dockerignore · deploy/ops.Dockerfile.dockerignore 를 먼저 쓴다 — 이 파일은 그 밖의 경우(예전 빌더)의 기본.
+**/node_modules
+.next
+.next-*
+.data
+.env
+.env.*
+.git
+*.tsbuildinfo
+next-env.d.ts
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+ops/.venv
+ops/staticfiles
+infra/.venv
+infra/cdk.out
+e2e/shots
+deploy/eb

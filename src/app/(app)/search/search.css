@@ -7,7 +7,10 @@
 .search-ex-h { font-size: 1.05rem; margin: 8px 0 6px; }
 .search-ex { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .search-ex .btn { margin: 0; }
+.search-group { overflow-wrap: anywhere; }
 .search-group .linkrow { min-height: 56px; }
+.search-group .search-info { padding: 12px 0; }
+.search-group .search-info .tag { display: inline-block; margin-top: 4px; }
 .search-group .linkrow .tag { display: inline-block; margin-top: 4px; }
 .search-group .linkcard { display: block; padding: 10px 0 2px; }
 .search-group details > summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; }

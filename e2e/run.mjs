@@ -131,6 +131,7 @@ async function warmUp() {
     "/home", "/gaps", "/gaps/gc_00000", "/upload", "/claim", "/claim/cl_none", "/claims", "/claims/cl_none", "/family", "/alerts",
     "/hospital", "/hospital/37300015", "/silson24", "/insurer", "/insurer/EP-00000000-00000", "/api/docs/progress?ticket=warmup-ticket",
     "/api/gaps", "/api/claims", "/api/cases/gc_00000", "/api/docs/d_none", "/api/docs/d_none/image", "/api/delegations", "/api/notifications",
+    "/search", "/search?q=%EC%A0%95%ED%98%95%EC%99%B8%EA%B3%BC", "/api/search?q=%EC%A0%95%ED%98%95%EC%99%B8%EA%B3%BC",
   ];
   // 한꺼번에 열면 컴파일이 서로 밀려 오히려 느려져, 셋씩 나눠 연다
   for (let i = 0; i < paths.length; i += 3) {

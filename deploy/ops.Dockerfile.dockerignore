@@ -1,0 +1,11 @@
+# deploy/ops.Dockerfile 전용 (BuildKit). ops/ 와 deploy/ops/ 만 맥락에 넣는다.
+*
+!ops
+!deploy/ops
+ops/.venv
+ops/staticfiles
+ops/tests
+ops/.env*
+**/__pycache__
+**/*.pyc
+**/.pytest_cache

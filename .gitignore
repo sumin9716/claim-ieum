@@ -6,3 +6,14 @@ node_modules
 next-env.d.ts
 *.tsbuildinfo
 .next-*
+
+# 운영 구성 (STACK — docs/STACK.md)
+deploy/eb/
+deploy/.stack.env
+infra/.venv/
+infra/cdk.out/
+ops/.venv/
+ops/staticfiles/
+__pycache__/
+*.pyc
+.pytest_cache/
