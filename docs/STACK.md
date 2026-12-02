@@ -121,18 +121,22 @@ docker run -d --name es -p 9200:9200 -e discovery.type=single-node -e xpack.secu
 python3 -m venv .moto && .moto/bin/pip install "moto[server]" && .moto/bin/moto_server -p 5000 &
 curl -X PUT http://localhost:5000/claimieum-docs   # 서류 버킷 (앱은 버킷을 만들지 않는다)
 
-# 1) 앱 표와 시연 자료 (이미 같은 판이 있으면 그대로)
-DATABASE_URL=postgres://postgres@localhost:5432/claimieum DATABASE_SCHEMA=public npm run db:init
+# 1) 앱 표와 시연 자료 (이미 같은 판이 있으면 그대로). 시드는 이때의 기준일로 날짜를 만들므로 web·ops 와 같은 DEMO_TODAY 를 준다
+#    (빼면 실제 오늘이 기준일이 되어 화면의 날짜·남은 날이 문서·e2e 와 어긋난다 — 그때는 입구의 '시연 자료 처음으로 되돌리기')
+DEMO_TODAY=2026-11-27 DATABASE_URL=postgres://postgres@localhost:5432/claimieum DATABASE_SCHEMA=public npm run db:init
 
 # 2) ops — Django 자기 표, 색인, 서버
-cd ops && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cd ops && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt   # 실행 의존성 + pytest(아래 '시험 명령'). 서버만이면 requirements.txt
 export DATABASE_URL=postgres://postgres@localhost:5432/claimieum DATABASE_SCHEMA=public
 export ELASTICSEARCH_URL=http://localhost:9200 SEARCH_INDEX_PREFIX=ci DEMO_TODAY=2026-11-27
 export OPS_SERVICE_TOKEN=<짐작하기 어려운 값> DJANGO_SECRET_KEY=<짐작하기 어려운 값>
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py search_setup          # nori 가 있으면 nori, 없으면 대체 분석기 — 출력의 analyzer
 .venv/bin/python manage.py search_sync --full
+.venv/bin/python manage.py collectstatic --noinput   # DJANGO_DEBUG=0(기본)이면 꼭 — 없으면 운영 콘솔 화면이 500(정적 파일 목록 없음)
 .venv/bin/gunicorn config.wsgi:application -b 127.0.0.1:8000 -w 2 &
+# 운영 콘솔 http://127.0.0.1:8000/ops/admin/ 에 로그인하려면: migrate 전에 OPS_ADMIN_USER·OPS_ADMIN_PASSWORD 를 export(계정을 한 번 만든다),
+# 그리고 로컬 http 에서는 DJANGO_DEBUG=1 (기본 0 은 쿠키가 Secure 라 HTTPS 로만 로그인)
 cd ..
 
 # 3) web — 빌드 서버(운영과 같이 CSP 강제)
@@ -161,7 +165,7 @@ BASE=http://localhost:3000 node scripts/rehearse-demo.mjs   # 10분 대본, 어�
 | `npm run test:s3` | 기존 시험 전체를 S3 보관으로 (`S3_ENDPOINT` 필요 — 에뮬레이터, `DATABASE_URL` 도 주면 PostgreSQL 과 함께) |
 | `DATABASE_URL=… npm run e2e` | 전 구간 시험을 PostgreSQL 로 (스키마 `e2e_<pid>`). `SEARCH_API_URL`·`SEARCH_API_TOKEN` 을 주면 검색 단계가 ops 를 기대 |
 | `DATABASE_URL=… npm run eval:gaps -- --holdout` | 미청구 탐지 평가를 PostgreSQL 로 (세트마다 스키마 `eval_<세트>_<pid>`) |
-| `cd ops && .venv/bin/python -m pytest -q` | ops 시험 (실제 PostgreSQL·Elasticsearch, `DATABASE_URL`·`ELASTICSEARCH_URL`) |
+| `cd ops && .venv/bin/python -m pytest -q` | ops 시험 (실제 PostgreSQL·Elasticsearch, `DATABASE_URL`·`ELASTICSEARCH_URL`). 가상환경에 `requirements-dev.txt`(pytest·pytest-django)가 있어야 한다 — 위 B 2) 대로면 이미 있음 |
 | `cd infra && .venv/bin/python -m pytest -q` | CDK 템플릿 시험 (자격 증명 없이) |
 
 ## 배포 묶음
@@ -234,15 +238,18 @@ Host 를 `localhost` 로 바꿉니다(그 경로는 로그인·쓰기가 없습�
 ## 검증
 
 수치는 각 담당의 마지막 실행과 묶음 담당이 직접 돌린 결과입니다(기준일 2026-11-27, 4코어 기계, 로컬 PostgreSQL 16·Elasticsearch 8.17.0·moto).
+표의 처음 네 줄(`tsc`·`vitest`·`test:pg`·`test:s3`·ops `pytest`)은 검증 뒤 고치기를 마치고 main(`c719a23`, 6차 마지막 고침)을 합친 브랜치에서
+다시 돌린 값입니다. infra 줄은 infra 의 검증 뒤 고치기 때 값(main 합치기는 infra 를 바꾸지 않음), 그 아래 전 구간 시험·CSP·리허설·평가·이미지 줄은
+합치기 전 같은 구성에서 돌린 값입니다(main 이 더한 것은 도우미 문장 규칙과 그 시험뿐).
 '운영 구성'은 PostgreSQL + S3 에뮬레이터 + ops + Elasticsearch(대체 분석기)를 모두 켠 것입니다.
 
 | 무엇 | 결과 |
 |---|---|
-| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 97 파일 통과/4 건너뜀, 1,995 통과/46 건너뜀, 214초 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험) |
-| `npm run test:pg` | 94 파일 통과/1 건너뜀, 1,962 통과/2 건너뜀 (SQLite 파일 전용 시험 1개만 뺌) |
-| S3 보관으로 전체 시험 (`test:s3`) | SQLite + S3 1,969 통과/20 건너뜀 · PostgreSQL + S3 1,979 통과/4 건너뜀 |
-| ops `pytest` | 70 통과 (실제 PostgreSQL·Elasticsearch, 대체 분석기) |
-| infra `pytest` · `cfn-lint` · `cdk synth` | 48 통과 · 두 템플릿 0(W3005 만 무시 — 이유는 infra) · 자원 Edge 6 / 본 103. 묶음 번들을 만든 뒤 `-c requireBundles=true` 로 다시 합성: 성공, 경고 0, web·ops 번들 자산에 `Dockerfile`·`.platform` 이 들어 있고 ES Dockerfile 자산이 `deploy/elasticsearch.Dockerfile` 과 같음 |
+| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 102 파일 통과/4 건너뜀, 2,579 통과/51 건너뜀, 209초 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험과 원래부터 건너뛰는 2개) |
+| `npm run test:pg` | 103 파일 통과/2 건너뜀, 2,594 통과/30 건너뜀, 299초, 끝난 뒤 남은 임시 스키마 0 (SQLite 파일 전용 시험 1개만 뺌). 건너뜀 30 은 S3 에뮬레이터가 있어야 도는 시험(`blob.*`), ops 가 있어야 도는 시험(`search.ops`), 원래부터 건너뛰는 2개 |
+| S3 보관으로 전체 시험 (`test:s3`) | SQLite + S3 2,585 통과/45 건너뜀(227초) · PostgreSQL + S3 2,599 통과/24 건너뜀, **1 실패**(321초) — `tests/claims.send.stuck.test.ts` R2-2 가 가끔 판독 횟수 2(기대 4)로 실패: 그 파일만 PostgreSQL + S3 로 여덟 번 돌려 한 번 더 실패, PostgreSQL 만·SQLite + S3 로는 네 번씩 모두 통과. 원인은 아직 모름 |
+| ops `pytest` | 71 통과 (실제 PostgreSQL·Elasticsearch, 대체 분석기). 문서 B 2) 그대로 만든 가상환경에서 돌림 |
+| infra `pytest` · `cfn-lint` · `cdk synth` | 48 통과/4 건너뜀(`INFRA_PG_URL` 을 주면 52 통과 — `roles.sql` 을 실제 PostgreSQL 에) · 두 템플릿 0(W3005 만 무시 — 이유는 infra) · 자원 Edge 6 / 본 103. 묶음 번들을 만든 뒤 `-c requireBundles=true` 로 다시 합성: 성공, 경고 0, web·ops 번들 자산에 `Dockerfile`·`.platform` 이 들어 있고 ES Dockerfile 자산이 `deploy/elasticsearch.Dockerfile` 과 같음 |
 | 전 구간 시험 — 기본 실행 | 116/116 (107 + 검색 9) 개발 서버 8분 42초 · 빌드 서버(CSP 강제) 7분 23초 |
 | 전 구간 시험 — PostgreSQL 만 | 107/107 개발 서버 9분 31초 · 빌드 서버 6분 24초 (검색 단계가 생기기 전) |
 | 전 구간 시험 — PostgreSQL + ops + Elasticsearch | 116/116 개발 서버 8분 4초, 검색 단계는 모두 `engine: elasticsearch`·대신하기 0 |
