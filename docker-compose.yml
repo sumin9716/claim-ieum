@@ -98,8 +98,8 @@ services:
       discovery.type: single-node
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
-    ulimits:
-      nofile: { soft: 65535, hard: 65535 }
+    # 단일 노드(discovery.type=single-node)는 부트스트랩 검사를 건너뛰므로 nofile 을 따로 올리지 않는다
+    # (Docker 기본값을 따른다 — 호스트의 한도보다 큰 값을 적으면 컨테이너가 뜨지 않는다)
     volumes:
       - esdata:/usr/share/elasticsearch/data
     healthcheck:

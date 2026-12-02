@@ -106,6 +106,8 @@ npm run stack:down      # 끄기 (자료 볼륨은 남음). 볼륨까지 지우�
 `docker compose --env-file deploy/.stack.env up -d --build` 입니다. 같은 파일에 `WEB_PORT`, `OPS_PORT`, `DEMO_TODAY`, 기반 이미지(`NODE_IMAGE` 등),
 `INSTALL_NORI=0`(nori 를 받을 수 없는 곳)을 적을 수 있습니다. 운영 콘솔은 `http://localhost:8000/ops/admin/`(로컬 http 로 로그인하려면 `DJANGO_DEBUG=1`).
 compose 는 로컬 확인용이라 DB 계정 하나가 DDL·앱·ops 를 모두 맡고, PostgreSQL 은 TLS 없이, Elasticsearch 는 보안 없이 돕니다.
+**S3 에뮬레이터(moto)는 자료를 메모리에만 둡니다** — `stack:down` 뒤 다시 띄우면 DB·색인은 남고 서류 이미지만 사라지므로, 입구의 '시연 자료 처음으로 되돌리기'를 누르거나
+`node deploy/stack.mjs down -v` 로 모두 지우고 새로 띄웁니다. Elasticsearch 의 nofile 한도는 따로 올리지 않습니다(단일 노드는 부트스트랩 검사를 건너뜀 — 호스트 한도보다 큰 값을 적으면 컨테이너가 뜨지 않음).
 
 ### B. 직접 실행 (구성 요소를 하나씩)
 
@@ -181,7 +183,7 @@ Host 를 `localhost` 로 바꿉니다(그 경로는 로그인·쓰기가 없습�
 배포 순서(infra/README.md 에 자세히): `npm run bundle:eb` → `cd infra && npx aws-cdk@2 synth -c requireBundles=true`(번들이 없으면 멈춘다) →
 `cdk bootstrap`(두 리전) → `cdk deploy --all -c requireBundles=true …`. 처음 한 번: 마스터 계정으로 `npm run db:init`(포트 포워딩) → `infra/sql/roles.sql`
 → ops 컨테이너 다시 시작(`migrate` 가 다시 돈다) → `python manage.py search_setup && python manage.py search_sync --full`. Beanstalk 은 번들의 Dockerfile 을
-**인스턴스에서 빌드**합니다(`npm ci` + `next build` — 이 환경에서 1분 안팎). 그래서 Dockerfile 은 BuildKit 전용 문법을 쓰지 않습니다.
+**인스턴스에서 빌드**합니다(`npm ci` + `next build` — 검증 기계(4코어)에서 web 이미지 57초~100초, t3.medium 에서는 재지 않음). 그래서 Dockerfile 은 BuildKit 전용 문법을 쓰지 않습니다.
 
 ## 작업·시간 (B01)
 
@@ -236,7 +238,7 @@ Host 를 `localhost` 로 바꿉니다(그 경로는 로그인·쓰기가 없습�
 
 | 무엇 | 결과 |
 |---|---|
-| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 97 파일 통과/4 건너뜀, 1,995 통과/46 건너뜀 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험) |
+| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 97 파일 통과/4 건너뜀, 1,995 통과/46 건너뜀, 214초 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험) |
 | `npm run test:pg` | 94 파일 통과/1 건너뜀, 1,962 통과/2 건너뜀 (SQLite 파일 전용 시험 1개만 뺌) |
 | S3 보관으로 전체 시험 (`test:s3`) | SQLite + S3 1,969 통과/20 건너뜀 · PostgreSQL + S3 1,979 통과/4 건너뜀 |
 | ops `pytest` | 70 통과 (실제 PostgreSQL·Elasticsearch, 대체 분석기) |
@@ -244,12 +246,14 @@ Host 를 `localhost` 로 바꿉니다(그 경로는 로그인·쓰기가 없습�
 | 전 구간 시험 — 기본 실행 | 116/116 (107 + 검색 9) 개발 서버 8분 42초 · 빌드 서버(CSP 강제) 7분 23초 |
 | 전 구간 시험 — PostgreSQL 만 | 107/107 개발 서버 9분 31초 · 빌드 서버 6분 24초 (검색 단계가 생기기 전) |
 | 전 구간 시험 — PostgreSQL + ops + Elasticsearch | 116/116 개발 서버 8분 4초, 검색 단계는 모두 `engine: elasticsearch`·대신하기 0 |
-| 전 구간 시험 — 운영 구성 전체(+ S3), 빌드 서버 | E2E_RESULT_PLACEHOLDER |
-| CSP 강제 (`check-csp`, 빌드 서버) | 기본 실행 25경로 위반 0 · 운영 구성 전체 25경로 위반 0(`enforce`, 머리 빠짐 0) |
-| 시연 대본 (`rehearse-demo`, 빌드 서버) | 기본 실행 어긋남 0 · 운영 구성 전체 어긋남 0·429 0·5xx 0(47.7초 — 올린 서류가 버킷 `docs/<사람>/` 아래에 생김) · web 이미지 컨테이너(SQLite) 어긋남 0(48.8초) |
+| 전 구간 시험 — 운영 구성 전체(+ S3), 빌드 서버 | 116/116 (CSP 강제, 6분 49초) — PostgreSQL + S3 에뮬레이터 + ops + Elasticsearch, 검색 단계 `engine: elasticsearch` |
+| CSP 강제 (`check-csp`, 빌드 서버) | 기본 실행 25경로 위반 0 · 운영 구성 전체(직접 실행) 25경로 위반 0(`enforce`, 머리 빠짐 0) · docker compose 구성 25경로 위반 0 |
+| 시연 대본 (`rehearse-demo`, 빌드 서버) | 기본 실행 어긋남 0 · 운영 구성 전체 어긋남 0·429 0·5xx 0(47.7초 — 올린 서류가 버킷 `docs/<사람>/` 아래에 생김) · docker compose 구성 어긋남 0(53.9초) · web 이미지 컨테이너(SQLite) 어긋남 0(48.8초) |
 | 미청구 탐지 평가 `eval:gaps --holdout` | 기본 실행과 `DATABASE_URL` 이 **같은 값**: 조정 정밀도 83.8%·NDCG@5 0.996, 보류 A 81.1%·0.898, 보류 B 76.2%·0.797 — [gaps-eval.md](gaps-eval.md) '6차 마지막' 줄과 같고, 두 결과 파일이 한 글자도 다르지 않음 |
 | ops 꺼짐 | `/api/health` 200·`status: degraded`·`search.ok: false`, 검색은 내장으로(`fallback: unreachable`), 화면엔 작은 한 줄 |
 | 이미지 빌드 | web 성공(1.26GB) · ops 성공(290MB, collectstatic 154파일) · Elasticsearch `INSTALL_NORI=0` 성공 · **nori 포함은 실패(검증 환경에서 artifacts.elastic.co 에 닿지 못함)** |
+| docker compose (`npm run stack:up`) | 빈 상태에서 65초 만에 7개 서비스가 뜸(init: `db:init` created·버킷, ops-init: migrate·색인 4개·전체 색인) → `/api/health` db·blob·search 모두 ok, 검색 단계(S) 10/10 `engine: elasticsearch`. `stack:down` 뒤 다시 `stack:up`(45초): `db:init` created false·색인 kept — 처음 한 번 일이 되풀이돼도 안전 |
+| Beanstalk 번들 | `npm run bundle:eb` → web 276파일 13.6MB · ops 48파일 0.2MB. 번들 폴더를 그대로 **예전 빌더(`DOCKER_BUILDKIT=0`)** 로 빌드: web 100초·ops 34초 성공(EB 호스트에 BuildKit 이 없어도 되는지), web 번들 이미지 `/api/health` 200 |
 | ops 이미지 | `/ops/healthz` Host=사설 IP 200(검색 API 는 400 그대로), DB 에 닿지 못하면 `migrate` 실패를 알리고 서버는 떠서 healthz 503 |
 
 PostgreSQL 드라이버의 비용(로컬 PostgreSQL, fsync 끔 — 실제 RDS 는 네트워크 왕복이 더해진다): 질의당 12µs(SQLite) 대 121µs, 쓰기 묶음 22µs 대 530µs,

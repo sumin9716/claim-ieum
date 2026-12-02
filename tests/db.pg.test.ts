@@ -7,12 +7,17 @@
  *   ⑤ resetDemo: 사본에서 되돌린 결과가 시드와 같고, 자동 번호가 처음부터
  *   ⑥ 여러 프로세스(자식): 빈 스키마를 셋이 함께 열어도 한 번만 만든다 · 쓰기 묶음이 하나씩 돈다(잃는 쓰기 0) · 판이 다르면 거부/다시 만들기
  *   ⑦ 앱 계정(DDL 권한 없음): db:init --grant 로 받은 DML 만으로 읽기·쓰기·되돌리기가 되고 표 만들기는 거부된다
+ *   ⑧ 연결이 끊긴 뒤(검증 VDB-1): 다시 붙는다 · 묶음 도중이면 그 묶음만 실패하고 몰래 이어지지 않는다 · DB 가 잠시 내려갔다 돌아와도
+ *   ⑨ 글의 NUL 문자(검증 VDB-4) · ⑩ 차등 탐침(검증 VDB-5): 같은 문장을 node:sqlite 와 PostgreSQL 에서 돌려 결과가 같다
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { all, db, get, resetDemo, run, tx } from "@/lib/db";
+import type { PgDatabase } from "@/lib/db/pg";
+import { delegationsOf, getUser, requestDelegation } from "@/lib/core";
 
 const URL_ = process.env.DATABASE_URL;
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -225,5 +230,133 @@ describe.skipIf(!URL_)("PostgreSQL 드라이버", () => {
       expect(r2.opened).toBe(false);
       expect(String(r2.error)).toMatch(/db:init/);
     }, 120_000);
+  });
+  describe("⑧ 연결이 끊긴 뒤 다시 붙는다 (검증 VDB-1)", () => {
+    const myPid = () => get<{ pid: number }>("SELECT pg_backend_pid() AS pid")!.pid;
+    /** 다른 연결로 이 프로세스의 연결을 끊는다 (RDS 재부팅·장애 조치·순단과 같은 모양 — 서버가 연결을 닫는다) */
+    const kill = async (pid: number) => {
+      const { Client } = await import("pg");
+      const c = new Client({ connectionString: URL_ });
+      await c.connect();
+      try {
+        await c.query("SELECT pg_terminate_backend($1)", [pid]);
+      } finally {
+        await c.end();
+      }
+    };
+    /** 묶음(동기) 안에서 끊는다 — 자식 프로세스로 */
+    const killSync = (pid: number) => {
+      const r = spawnSync(process.execPath, ["-e",
+        `const {Client}=require("pg");const c=new Client({connectionString:process.env.DATABASE_URL});
+         c.connect().then(()=>c.query("SELECT pg_terminate_backend($1) AS k",[${pid}])).then(r=>{console.log(r.rows[0].k);return c.end()})`,
+      ], { cwd: ROOT, encoding: "utf8", timeout: 30_000 });
+      expect(r.stdout.trim()).toBe("true");
+    };
+    const audits = (like: string) => get<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE action LIKE ?", like)!.n;
+    const audit = (action: string) => run("INSERT INTO audit (at, actorId, subjectId, action, detail) VALUES ('t','a','s',?,'{}')", action);
+
+    it("자기 연결이 끊겨도 다음 호출이 새 연결로 성공한다 (사람이 다시 띄우지 않아도) · /api/health 도 다시 200", async () => {
+      resetDemo();
+      const first = myPid();
+      await kill(first);
+      await new Promise((r) => setTimeout(r, 300)); // 작업 스레드가 끊긴 것을 알아챈 뒤
+      expect(get<{ n: number }>("SELECT COUNT(*) AS n FROM users")!.n).toBe(8);
+      const second = myPid();
+      expect(second).not.toBe(first);
+      // 끊긴 것을 아직 모를 수도 있는 때(곧바로): 묶음 밖 문장은 새 연결에서 한 번 더 한다
+      await kill(second);
+      expect(get<{ n: number }>("SELECT COUNT(*) AS n FROM users")!.n).toBe(8);
+      // 묶음도 다시 된다
+      await kill(myPid());
+      tx(() => audit("reconnect-tx"));
+      expect(audits("reconnect-tx")).toBe(1);
+      expect(db().isTransaction).toBe(false);
+      // 헬스 체크(로드 밸런서)가 계속 503 이지 않다
+      await kill(myPid());
+      const { GET } = await import("@/app/api/health/route");
+      const res = await GET(new Request("http://localhost/api/health"));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, db: { driver: "postgres", ok: true } });
+    });
+    it("묶음 도중 끊기면 그 묶음은 실패하고(일부만 남지 않는다), 오류를 잡아도 같은 묶음의 다음 문장이 새 연결에서 몰래 돌지 않는다", () => {
+      let inner: unknown = null;
+      let after: unknown = null;
+      expect(() => tx(() => {
+        audit("cut-1");
+        killSync(myPid());
+        try {
+          audit("cut-2");
+        } catch (e) {
+          inner = e;
+        }
+        try {
+          audit("cut-3"); // 새 연결에서 자동 커밋으로 돌면 안 된다
+        } catch (e) {
+          after = e;
+        }
+      })).toThrow(/연결|terminat/i);
+      expect(inner).toBeTruthy();
+      expect(String((after as Error)?.message)).toMatch(/연결이 끊겨/);
+      expect(db().isTransaction).toBe(false);
+      expect(audits("cut-%")).toBe(0);
+      // 마지막 문장 뒤(COMMIT 전)에 끊겨도 묶음은 실패로 알린다
+      expect(() => tx(() => {
+        audit("cut-4");
+        killSync(myPid());
+      })).toThrow();
+      expect(audits("cut-%")).toBe(0);
+      tx(() => audit("after-cut"));
+      expect(audits("after-cut")).toBe(1);
+    });
+    it("DB 가 잠시 내려갔다 돌아오면: 내려간 동안은 곧바로 실패하고, 돌아온 뒤에는 다시 띄우지 않아도 성공한다", () => {
+      const r = check("outage", { DATABASE_SCHEMA: freshSchema() });
+      expect(r, JSON.stringify(r)).toMatchObject({ ok: true, before: 8, during: { ok: false }, after: 8, txAfter: 1 });
+      expect(Number(r.duringMs)).toBeLessThan(15_000);
+    }, 120_000);
+  });
+
+  describe("⑨ 글의 NUL 문자 (검증 VDB-4)", () => {
+    it("NUL(\\u0000)이 든 글도 실패하지 않고 저장된다 — PostgreSQL TEXT 는 NUL 을 받지 않아 드라이버가 지운다", () => {
+      resetDemo();
+      run("INSERT INTO audit (at, actorId, subjectId, action, detail) VALUES ('t','a','s','nul',?)", "앞\u0000뒤");
+      expect(get<{ detail: string }>("SELECT detail FROM audit WHERE action = 'nul'")!.detail).toBe("앞뒤");
+      expect(get<{ n: number }>("SELECT COUNT(*) AS n FROM audit WHERE detail = ?", "앞\u0000뒤")!.n).toBe(1);
+      requestDelegation(getUser("u_park")!, "010-0000-0001", "아\u0000들", "view");
+      expect(delegationsOf("u_park").map((d) => d.relation)).toContain("아들");
+    });
+  });
+
+  describe("⑩ 차등 탐침 — 같은 문장을 node:sqlite 와 PostgreSQL 에서 (검증 VDB-5)", () => {
+    const DDL = "CREATE TABLE probe_t (id TEXT PRIMARY KEY, userId TEXT, amount INTEGER, ratio REAL, name TEXT)";
+    const ROWS: unknown[][] = [["a1", "u1", 100, 1.25, "abc"], ["a2", "u1", 200, null, "Abd"], ["a3", "u2", null, 2.5, "가나다"], ["a4", null, 300, -0.5, null]];
+    const CASES: [string, unknown[]][] = [
+      ["SELECT MAX(1, NULL) AS m, MIN(2, NULL) AS n, MAX(3, 1, 2) AS o", []],
+      ["SELECT id, MAX(amount, 150) AS m, MIN(ratio, 1) AS r, MAX(amount, ?) AS p FROM probe_t ORDER BY id", [250]],
+      ["Select id, name From probe_t Where id = ? Order By id", ["a1"]],
+      ["SELECT userid, USERID AS u2, id FROM probe_t WHERE id = ?", ["a1"]],
+      ["SELECT GROUP_CONCAT(amount) AS s, GROUP_CONCAT(id, '/') AS t FROM probe_t WHERE id = 'a1'", []],
+      ["SELECT ? / 2 AS d, (? + 1) / 2 AS e, 10 / ? AS f", [7, 6, 4]],
+      ["SELECT id, amount / ? AS d, ? * amount / 3 AS e FROM probe_t ORDER BY id", [8, 1]],
+      ["SELECT ? AS n, ? AS s, ? AS z", [5, "x", null]],
+      ["SELECT ROUND(ratio, 1) AS r, ROUND(2.5) AS h, ROUND(-2.5) AS k, ROUND(amount) AS a FROM probe_t ORDER BY id", []],
+      ["SELECT id FROM probe_t ORDER BY id LIMIT -1 OFFSET 2", []],
+    ];
+    it("두 DB 의 결과가 같다", () => {
+      const lite = new DatabaseSync(":memory:");
+      lite.exec(DDL);
+      const pgd = db() as unknown as PgDatabase;
+      pgd.exec(DDL);
+      pgd.tables.set("probe_t", { columns: ["id", "userId", "amount", "ratio", "name"], pk: ["id"] });
+      for (const r of ROWS) {
+        lite.prepare("INSERT INTO probe_t VALUES (?,?,?,?,?)").run(...(r as never[]));
+        run("INSERT INTO probe_t VALUES (?,?,?,?,?)", ...(r as never[]));
+      }
+      for (const [sql, params] of CASES) {
+        const a = lite.prepare(sql).all(...(params as never[])).map((x) => ({ ...x }));
+        const b = all(sql, ...(params as never[]));
+        expect(b, sql).toEqual(a);
+      }
+      lite.close();
+    });
   });
 });

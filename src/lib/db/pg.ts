@@ -11,6 +11,9 @@
  *                 묶음 안에서 문장 하나가 실패해도 묶음은 이어진다(SQLite 와 같게) — 문장마다 SAVEPOINT 를 함께 보낸다(아래 stmtSavepoints)
  *   초기화        스키마 판 표(schema_version). 빈 스키마면 advisory lock 안에서 한 번만 만들고 시드한다. 판이 다르면 DB_ALLOW_RESET=1 일 때만 다시 만든다
  *   resetDemo()   표를 비우고(DELETE + 자동 번호 처음으로 — TRUNCATE 권한 없이), 기준일에만 기대는 시드(seedByDay 모듈)는 떠 둔 사본에서 되돌린다
+ *   연결이 끊김   작업 스레드가 다음 요청 때 새로 붙는다(검증 VDB-1). 묶음 밖 문장은 한 번 더 하고, 묶음 안에서 끊기면 그 묶음은 서버에서 물러졌으므로
+ *                 남은 문장·COMMIT 을 새 연결에서 몰래 돌리지 않고 실패시킨다(lost). ROLLBACK 은 할 일이 없으니 조용히 끝낸다
+ *   글의 NUL      PostgreSQL TEXT 는 \u0000 을 받지 않는다 — 문자열 값에서 지운다(검증 VDB-4. SQLite 는 받아 두고 읽을 때 NUL 앞까지만 준다)
  */
 import path from "node:path";
 import { MessageChannel, receiveMessageOnPort, Worker, type MessagePort } from "node:worker_threads";
@@ -22,7 +25,7 @@ interface Reply {
   rows: Record<string, unknown>[];
   rowCount: number;
   command: string;
-  error?: { message: string; code?: string; detail?: string };
+  error?: { message: string; code?: string; detail?: string; connection?: boolean };
 }
 
 /** 한 문장을 기다리는 최대 시간. 넘으면 작업 스레드가 멈춘 것으로 보고 실패시킨다 */
@@ -34,11 +37,14 @@ export const workerFile = () => path.join(process.cwd(), "src", "lib", "db", "pg
 export class PgError extends Error {
   code?: string;
   detail?: string;
-  constructor(message: string, code?: string, detail?: string) {
+  /** 연결이 끊겨 난 오류인가 (작업 스레드가 다음 요청 때 새로 붙는다) */
+  connection?: boolean;
+  constructor(message: string, code?: string, detail?: string, connection?: boolean) {
     super(message);
     this.name = "PgError";
     this.code = code;
     this.detail = detail;
+    this.connection = connection;
   }
 }
 
@@ -65,7 +71,8 @@ class Bridge {
   /** 시험·점검용: 깨웠는데 답이 아직 없던 횟수 · 버린 옛 답 수 */
   early = 0;
   stale = 0;
-  call(msg: { op: "query"; text: string; values: PgValue[]; strip: boolean; sp?: boolean } | { op: "exec"; text: string } | { op: "close" }): Reply {
+  /** retry: 묶음 밖 — 연결이 끊긴 것을 몰랐으면 작업 스레드가 새 연결에서 한 번 더 한다 */
+  call(msg: { op: "query"; text: string; values: PgValue[]; strip: boolean; sp?: boolean; retry?: boolean } | { op: "exec"; text: string; retry?: boolean } | { op: "close" }): Reply {
     if (this.closed) throw new PgError("PostgreSQL 연결이 닫혔어요");
     const id = ++this.seq;
     Atomics.store(this.flag, 0, 0);
@@ -82,7 +89,7 @@ class Bridge {
           this.stale++;
           continue;
         }
-        if (r.error) throw new PgError(r.error.message, r.error.code, r.error.detail);
+        if (r.error) throw new PgError(r.error.message, r.error.code, r.error.detail, r.error.connection);
         return r;
       }
       if (woke) this.early++;
@@ -131,7 +138,10 @@ export class PgStatement {
       let v = params[n - 1] as PgValue | boolean | undefined;
       if (v === undefined) throw new PgError(`매개변수 ${n} 이 없어요: ${this.sourceSQL.slice(0, 80)}`);
       if (typeof v === "boolean") v = v ? 1 : 0;
-      if (typeof v === "number" && !Number.isInteger(v)) floats.add(n);
+      // node:sqlite 는 JS 수를 REAL 로 묶는다 — 소수, 그리고 나눗셈·SELECT 목록에 홀로 선 자리(t.numFloat)는 정수여도 ::float8
+      if (typeof v === "number" && (!Number.isInteger(v) || t.numFloat.includes(n))) floats.add(n);
+      // PostgreSQL TEXT 는 NUL(\u0000)을 받지 않는다(invalid byte sequence) — 사용자 글에 섞여 와도 500 이 되지 않게 지운다
+      if (typeof v === "string" && v.includes("\u0000")) v = v.replaceAll("\u0000", "");
       values.push(v);
     }
     return this.d.query(joinTranslated(t, floats), values, !t.wantsRowid);
@@ -158,6 +168,8 @@ const NOOP = /^\s*(PRAGMA\b|VACUUM\b|DELETE\s+FROM\s+sqlite_sequence\b)/i;
 /** node:sqlite 의 DatabaseSync 가운데 앱·시험이 쓰는 것(prepare·exec·isTransaction·close) */
 export class PgDatabase {
   private inTx = false;
+  /** 묶음 도중 연결이 끊겼다 — 그 묶음은 서버에서 물러졌다. 남은 문장·COMMIT 은 새 연결에서 돌리지 않고 실패시킨다(ROLLBACK 때 푼다) */
+  private lost: PgError | null = null;
   /** 묶음 안의 문장마다 SAVEPOINT 를 함께 보낸다 — 실패한 문장 하나만 무르고 묶음은 이어지게(SQLite 와 같게) */
   stmtSavepoints = true;
   /** 시험용 계측: 보낸 문장 수 */
@@ -174,12 +186,28 @@ export class PgDatabase {
   /** 옮긴 문장 하나를 보낸다. 묶음 안이면 실패해도 묶음이 깨지지 않게 SAVEPOINT 로 감싼다 */
   query(text: string, values: PgValue[], strip: boolean): Reply {
     this.sent++;
-    return this.bridge.call({ op: "query", text, values, strip, sp: this.inTx && this.stmtSavepoints });
+    return this.guard(() => this.bridge.call({ op: "query", text, values, strip, sp: this.inTx && this.stmtSavepoints, retry: !this.inTx }));
   }
   /** 옮기지 않은 글을 그대로 보낸다(여러 문장 가능, 매개변수 없음) — 드라이버 안에서만 */
   raw(text: string): Reply {
     this.sent++;
-    return this.bridge.call({ op: "exec", text });
+    return this.guard(() => this.bridge.call({ op: "exec", text, retry: !this.inTx }));
+  }
+  /** 묶음 안에서 연결이 끊기면 그 묶음을 '잃은 것'으로 적어 두고, 그 뒤 문장은 보내지 않고 실패시킨다 */
+  private guard(send: () => Reply): Reply {
+    if (this.inTx && this.lost) throw this.lostError();
+    try {
+      return send();
+    } catch (e) {
+      if (this.inTx && e instanceof PgError && e.connection) this.lost = e;
+      throw e;
+    }
+  }
+  private lostError(): PgError {
+    return new PgError(
+      `PostgreSQL 연결이 끊겨 이 묶음(트랜잭션)은 저장되지 않고 물러졌어요 — 처음부터 다시 하세요 (${this.lost?.message ?? ""})`,
+      this.lost?.code, undefined, true,
+    );
   }
   prepare(sql: string): PgStatement {
     return new PgStatement(this, sql);
@@ -192,14 +220,32 @@ export class PgDatabase {
         if (this.inTx) throw new PgError("이미 트랜잭션 안이에요 (cannot start a transaction within a transaction)");
         // IMMEDIATE·EXCLUSIVE = 쓰기 묶음: 스키마마다 하나인 advisory lock 을 함께 잡는다 (풀리는 것은 COMMIT·ROLLBACK 때)
         const write = /IMMEDIATE|EXCLUSIVE/i.test(b[2] ?? "");
+        this.lost = null;
         this.raw(write ? `BEGIN; SELECT pg_advisory_xact_lock(${this.lockKey})` : "BEGIN");
         this.inTx = true;
         continue;
       }
       if (END.test(stmt)) {
         const rollback = /^\s*ROLLBACK/i.test(stmt);
+        const lost = this.lost;
+        this.lost = null;
         try {
-          this.raw(rollback ? "ROLLBACK" : "COMMIT");
+          if (lost) {
+            // 연결과 함께 묶음은 이미 물러졌다: ROLLBACK 은 할 일이 없고, COMMIT 은 저장되지 않았다고 알린다
+            if (!rollback) {
+              this.lost = lost;
+              const e = this.lostError();
+              this.lost = null;
+              throw e;
+            }
+          } else {
+            try {
+              this.raw(rollback ? "ROLLBACK" : "COMMIT");
+            } catch (e) {
+              // ROLLBACK 중 연결이 끊긴 것이면 서버가 이미 물렀다 — 처음 오류를 가리지 않게 조용히 끝낸다
+              if (!(rollback && e instanceof PgError && e.connection)) throw e;
+            }
+          }
         } finally {
           this.inTx = false;
         }
