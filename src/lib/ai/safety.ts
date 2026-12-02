@@ -147,17 +147,33 @@ const FAMILY_OTHER = new RegExp(`${FAMILY_ACC.source}(의)?(친구|지인|아는
 /**
  * 글로 온 연락 — 문자·카톡·메시지가 와서(왔는데·받았는데). 가족 낱말이 있어도 이 꼴이면 가족 예외를 쓰지 않는다
  * (메신저 피싱 — '딸한테 문자가 왔는데 통장 번호 불러 달래요' · '아들한테서 카톡이 왔는데'). 모의 규칙.
- * '문자로 알려 달래요'·'카톡으로 계좌번호 보내 달래요'처럼 번호를 글로 보내 달라는 '…로'도 넣는다 — 요청이 어디로 왔는지
- * 말만으로는 가를 수 없고, 가족을 사칭한 메신저 피싱이 바로 이렇게 묻는다(제품 판단: 경고 + 원래 번호로 확인하라는 줄)
  */
-const WRITTEN_IN = /(문자|카톡|카카오톡|메시지|메세지|알림톡|이메일|쪽지|dm)(가|이|도)?(왔|와서|와가|옴|오길래|오더니|오는데|와갖고|받았|받은|받고|받아서|으로|로)/;
+const WRITTEN_IN = /(문자|카톡|카카오톡|메시지|메세지|알림톡|이메일|쪽지|dm)(가|이|도)?(왔|와서|와가|옴|오길래|오더니|오는데|와갖고|받았|받은|받고|받아서)/;
+/**
+ * 번호를 글로 보내 달라는 요청 — '문자로 계좌번호 보내 달래요'·'보험금 받을 계좌번호 카톡으로 알려 달래요'·'문자로 통장 번호 적어 보내래요'.
+ * 요청이 어디로 왔는지 말만으로는 가를 수 없고, 가족을 사칭한 메신저 피싱이 바로 이렇게 묻는다(제품 판단: 경고 + 원래 번호로 확인하라는 줄).
+ * '문자로·카톡으로'가 남의 요청 안(번호 + 동사 + 달·라·래 같은 시키는 끝)에 있을 때만 센다 — 본인이 보내는 말
+ * ('제가 문자로 통장 번호 보내 주기로 했어요'·'카톡으로 보내 줬어요'·'보내 주면 되죠?')과 다른 대상('서류는 문자로 받았고요')은 아니다. 모의 규칙
+ */
+const TEXT_ROUTE = "(?:문자|카톡|카카오톡|메시지|메세지|알림톡|이메일|쪽지|dm)(?:으로|로)";
+const ROUTE_VERB = "(?:알려|불러|말해|대|보내|가르쳐|적어|적으|써|쓰|입력하|입력해|남기|남겨|찍어|찍으|넣어|넣으)";
+const ROUTE_ASK = "(?:보내|보|주)?(?:달|라|래|란|랜|야(?:된|한|돼))";
+const WRITTEN_ASK = new RegExp(
+  `(?<!제가|내가|저가)${TEXT_ROUTE}[^?.]{0,12}?${ACCOUNT_NO}${ACCOUNT_NO_GAP}${ROUTE_VERB}${ROUTE_ASK}` +
+  `|${ACCOUNT_NO}${ACCOUNT_NO_GAP}${TEXT_ROUTE}${ACCOUNT_NO_GAP}${ROUTE_VERB}${ROUTE_ASK}`,
+);
 /** 창구 사람(설계사·담당자·창구 직원)이 '대신 청구해 준다'는 말 — 번호 예외에서 모르는 사람의 '대신 받아 준다'로 세지 않는다 */
 const OFFICE_PROXY = /(보험설계사|설계사|모집인|담당자|은행원|창구직원|(은행|우체국|보험사|보험회사|농협|신협|수협|축협|새마을금고|금고|공단|주민센터|행정복지센터|동사무소|구청)(의)?직원)(님|분)?(이|가|께서|은|는|도)?[^?.]{0,14}?대신/g;
 /**
- * 받은 번호·그 사람에게 되건 전화 — '제가 받은 번호로 전화했더니' · '그 번호로 다시 전화했더니' · '아까 그 사람한테 전화했더니'.
- * 본인이 건 전화지만 상대가 창구가 아니다(본인 전화 예외를 쓰지 않고, 연락이 온 것처럼 본다). 모의 규칙
+ * 받은 번호·그 사람에게 되건 전화 — '제가 받은 번호로 전화했더니' · '그 번호로 다시 전화했더니' · '아까 그 사람한테 전화했더니' ·
+ * '문자 온 곳에 전화했더니'. 본인이 건 전화지만 상대가 창구가 아니다(본인 전화 예외를 쓰지 않고, 연락이 온 것처럼 본다). 모의 규칙.
+ * '곳'은 받은·남긴·문자 온·걸려 온·전화 온 곳만 센다 — '보험금 들어온 곳·돈 온 곳·나온 곳에 전화했더니'는 돈이 온 곳(창구)에
+ * 본인이 건 전화이고, 맨 '온'은 번호·사람·분과만 묶는다
  */
-const CALL_BACK = /(받은|그|온|남긴|걸려온|문자온)(전화)?(번호|사람|분|양반|업체|곳)(의)?(전화번호|번호)?(로|으로|에|한테|에게|께|한테로)[^?.]{0,8}?(전화|연락|걸|문의)/;
+const CALL_BACK = new RegExp(
+  "((받은|남긴|걸려온|문자온|전화온)(전화)?(번호|사람|분|양반|업체|곳)|그(전화)?(번호|사람|분|양반|업체)|온(전화)?(번호|사람|분))" +
+  "(의)?(전화번호|번호)?(로|으로|에|한테|에게|께|한테로)[^?.]{0,8}?(전화|연락|걸|문의)",
+);
 /** 본인이 건 전화의 상대가 창구인가 — 이름 없는 '제가 전화했더니 보험금 준다고'는 창구로 보지 않는다 */
 const CALLEE_OFFICE = /(콜센터|고객센터|상담센터|대표번호|보험사|보험회사|우체국|은행|공단|센터|신협|금고|농협|수협|축협|구청|시청|군청|동사무소|사무소|설계사|담당자|상담원)/;
 /**
@@ -222,7 +238,7 @@ function accountNoScam(s: string, contact: boolean, pretendAway: boolean): boole
 function accountNoExempt(s: string): boolean {
   // '집사람이'의 '사람이'는 모르는 사람이 아니다 — 가족 호칭을 '가족'으로 바꿔 본다
   if (fakeOf(s) || strangerOf(s.replace(/(집사람|안사람|바깥사람)/g, "가족").replace(OFFICE_PROXY, "|")) || CALL_BACK.test(s)) return false;
-  if (FAMILY_ACC.test(s)) return !WRITTEN_IN.test(s);
+  if (FAMILY_ACC.test(s)) return !(WRITTEN_IN.test(s) || WRITTEN_ASK.test(s));
   if (INCOMING.test(s) || STRONG_BAIT.test(s)) return false;
   // 이름 없는 상대에게 건 전화에서 돈을 준다는 말('제가 전화해 봤더니 보험금 준다고')은 창구 전화로 보지 않는다
   const selfCall = SELF_CALL.test(s) && (CALLEE_OFFICE.test(s) || !(MONEY.test(s) && OFFER.test(s)));
@@ -287,7 +303,10 @@ export function scamOf(question: string): ScamHit | null {
   if (!acts.size && PRETEND.test(s) && reported && !accountNoOkOf(s) && (SECRET.test(s) || IDCARD.test(s) || MONEY_OUT.test(s) || ACCOUNT_OBJ.test(s) || LINK.test(s) || APP.test(s))) {
     acts.add("explicit");
   }
-  if (acts.size && DONE.test(s)) acts.add("done");
+  // 가족이 글로 번호를 물어 이미 보냈다는 말(사칭하는 꼴 없이 번호 갈래·가족 확인 줄뿐)에는 지급정지·112 줄 대신 가족 확인 줄을 보인다 —
+  // 번호만 보낸 일이고 진짜 가족일 수 있다. 모의 규칙
+  const familyOnly = acts.has("familycheck") && [...acts].every((a) => a === "accountno" || a === "familycheck") && !fakeOf(s);
+  if (acts.size && DONE.test(s) && !familyOnly) acts.add("done");
   return acts.size ? { acts: [...acts] } : null;
 }
 
