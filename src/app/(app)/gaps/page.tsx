@@ -152,6 +152,7 @@ export default async function Gaps({ searchParams }: { searchParams: Promise<{ f
         </details>
       )}
 
+      <Link href="/search" className="card linkcard">🔍 병원 이름·병명·날짜로 찾아보기 ›</Link>
       <Link href="/upload" className="card linkcard">📷 목록에 없는 진료가 있나요? 현금으로 냈거나 연결 안 된 병원이면 영수증 사진을 올려 주세요 ›</Link>
       {open.length > 0 && <Link href="/print" className="card linkcard">🖨 받을 돈을 한 장으로 뽑기 — 병원 창구에 가져갈 서류 목록 ›</Link>}
 

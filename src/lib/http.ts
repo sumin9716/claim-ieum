@@ -8,6 +8,7 @@ import { isWrite, ruleFor, type RouteRule } from "./limits/routes";
 import { hashId } from "./obs/hash";
 import { log, reqIdOf, requestLogOn, REQ_ID_HEADER } from "./obs/log";
 import { recordRequest } from "./obs/metrics";
+import { syncSoon } from "./search";
 
 /**
  * 청구이음 API 의 응답에는 건·서류·청구서 같은 개인 자료(이름·금액·질병분류기호)가 실린다.
@@ -94,6 +95,8 @@ export function handler<A extends unknown[]>(fn: (ctx: Ctx, ...args: A) => Promi
           res.headers.set("Retry-After", String(verdict.retryAfterSec));
         } else {
           res = json((await fn(ctx, ...args)) ?? { ok: true });
+          // 쓰기가 끝났으면 그 사람의 검색 색인을 맞춰 달라고 알린다 (STACK-SPEC §7 — 기다리지 않음, SEARCH_API_URL 이 없으면 아무 일도 안 함)
+          if (isWrite(method) && res.status < 400) syncSoon(ctx.subject.id);
         }
       }
     } catch (e) {

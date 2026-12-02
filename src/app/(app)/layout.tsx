@@ -22,6 +22,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
           <div className="row top-btns">
             <FontSize />
+            {/* 찾아보기 입구 (STACK-SPEC §7) — 어르신 화면에서만. 글자 없이 돋보기 하나라 큰 글씨에서도 머리말이 한 줄 */}
+            {seniorView && (
+              <Link href="/search" className="btn ghost small search-btn">
+                <span aria-hidden>🔍</span><span className="sr">찾아보기</span>
+              </Link>
+            )}
             <Link href="/alerts" className="btn ghost small bell">
               <span aria-hidden>🔔</span>
               <span className="sr">{unread > 0 ? "알림, 안 읽은 것 " : "알림"}</span>
