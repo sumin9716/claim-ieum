@@ -98,6 +98,8 @@ const first = await page.locator("a[href^='/gaps/']").first().getAttribute("href
 if (first) await open(first);
 // 6차에 생긴 화면 — 내 정보(동의 거두기)·한 장 요약(인쇄)
 for (const p of ["/me", "/print"]) await open(p);
+// 운영 구성 — 찾아보기(검색은 서버가 한다: web → ops 라 connect-src 를 넓히지 않는다). 빈 화면과 결과 화면
+for (const p of ["/search", `/search?q=${encodeURIComponent("정형외과")}`]) await open(p);
 await page.getByRole("button", { name: /인쇄/ }).first().click({ timeout: 3000 }).then(() => did.push("인쇄 단추")).catch(() => {});
 
 // 청구 상세·보험사 접수 상세: 실손24 로 바로 보낼 수 있는 건 하나를 보낸다

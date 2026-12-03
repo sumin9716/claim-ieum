@@ -1,0 +1,18 @@
+/* 찾아보기 화면 (STACK-SPEC §7) — 큰 입력칸 하나와 큰 '찾기' 단추. 폭 360px·글씨 130% 에서도 한 줄이 넘치지 않게 */
+.search-form { margin: 8px 0 16px; }
+.search-label { font-size: 1.1rem; margin-bottom: 4px; }
+.search-row { display: flex; gap: 8px; align-items: stretch; }
+.search-row input { margin: 0; flex: 1 1 auto; min-width: 0; min-height: 60px; font-size: 1.2rem; }
+.search-row .btn { width: auto; flex: none; min-height: 60px; padding: 0 18px; font-size: 1.15rem; }
+.search-ex-h { font-size: 1.05rem; margin: 8px 0 6px; }
+.search-ex { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.search-ex .btn { margin: 0; }
+.search-group { overflow-wrap: anywhere; }
+.search-group .linkrow { min-height: 56px; }
+.search-group .search-info { padding: 12px 0; }
+.search-group .search-info .tag { display: inline-block; margin-top: 4px; }
+.search-group .linkrow .tag { display: inline-block; margin-top: 4px; }
+.search-group .linkcard { display: block; padding: 10px 0 2px; }
+.search-group details > summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; }
+.search-title { font-size: 1.1rem; }
+.search-title mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; }

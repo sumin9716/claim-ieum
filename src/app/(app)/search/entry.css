@@ -1,0 +1,9 @@
+/*
+ * 찾아보기 입구 (STACK-SPEC §7) — 머리말의 🔍 는 폭 400px 이상에서만.
+ * 360px·글씨 130% 에서는 머리말(청구이음 모의 · 글씨 단추 · 🔔)이 이미 꽉 차 🔍 를 더하면 가로로 넘친다(36px) —
+ * 그 폭에서는 처음 화면·받을 돈 화면의 '찾아보기' 링크 카드가 입구다.
+ */
+.top .search-btn { display: none; }
+@media (min-width: 400px) {
+  .top .search-btn { display: inline-flex; align-items: center; justify-content: center; }
+}

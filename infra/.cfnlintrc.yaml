@@ -1,0 +1,6 @@
+# cfn-lint 설정 — `cfn-lint` 를 infra/ 에서 돌리면 읽는다 (README '검사')
+# 무시하는 규칙과 이유:
+#   W3005  CDK 가 만드는 사용자 지정 자원 공급자(Lambda 역할 → 함수)의 DependsOn 이 GetAtt 와 겹친다는 경고.
+#          aws-cdk-lib 내부가 만드는 것이라 고칠 수 없고 동작에 영향이 없다. 우리 코드의 겹침(OpsEnv)은 지웠다.
+ignore_checks:
+  - W3005

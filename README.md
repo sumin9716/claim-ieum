@@ -232,6 +232,21 @@ J 의 담당자 확인 단계는 화면으로 흉내 낼 수 없는 '접수 뒤 
 
 **검토·수정 이력.** 이 저장소는 여섯 차례의 검토와 수정을 거쳤습니다. 차수마다 무엇을 고쳤고 무엇이 남았는지, 이번 판의 수용 기준 표와 모의 규칙 목록은 [docs/REVIEW.md](docs/REVIEW.md)에 있습니다.
 
+## 운영 구성 (PostgreSQL · S3 · Elasticsearch · Django · AWS)
+
+위의 실행·검증은 모두 **기본 실행**(SQLite 파일 하나, 이미지도 DB 안, 내장 검색)입니다. 같은 코드를 환경변수로 운영 구성으로 돌릴 수 있습니다 — DB 는 PostgreSQL(`DATABASE_URL`), 서류 이미지는 비공개 S3(`BLOB_STORE=s3`), 검색은 Django 서비스 `ops/`(Elasticsearch 색인·검색 API·읽기 전용 운영 콘솔·통계, `SEARCH_API_URL`), 인프라는 AWS CDK `infra/`(RDS·S3·Elasticsearch EC2·Elastic Beanstalk web·ops·CloudFront·WAF). 화면에는 `/search`(병원 이름·병명·날짜로 찾아보기)가 더해졌고, ops 가 없으면 내장 검색이 같은 모양으로 답합니다.
+
+```bash
+npm run stack:up        # docker compose 로 PostgreSQL·Elasticsearch·S3 에뮬레이터·ops·web 을 한 번에 (처음 한 번 db:init·색인까지)
+npm run stack:down
+npm run test:pg         # 기존 시험 전체를 PostgreSQL 로 (DATABASE_URL 필요)
+npm run test:s3         # 기존 시험 전체를 S3 보관으로 (S3_ENDPOINT — 에뮬레이터)
+npm run db:init         # PostgreSQL 스키마와 시연 자료 (DATABASE_URL). db:reset 은 DB_ALLOW_RESET=1 일 때만
+npm run bundle:eb       # Elastic Beanstalk 소스 번들 deploy/eb/{web,ops}
+```
+
+구성 그림, 나눈 까닭, 환경변수 표, 직접 실행·compose 로 띄우는 법, 검증한 것과 못 한 것, 한계는 **[docs/STACK.md](docs/STACK.md)** 에 있습니다. 미리 밝혀 둘 것: **실제 AWS 배포는 하지 않았고**(템플릿 합성·검사와 로컬 실행까지), **한국어 형태소 분석기(nori)는 살아 있는 클러스터로 확인하지 못했습니다.** 도메인 접근은 동기 그대로라(질의마다 작업 스레드를 기다림) PostgreSQL 에서 화면당 지연이 늘고 인스턴스 하나의 처리량이 낮습니다 — 수치는 STACK.md.
+
 ## 한계
 
 자세한 목록은 [docs/REVIEW.md](docs/REVIEW.md) 7절 '남은 한계'에 있습니다. 큰 것만 적습니다.

@@ -1403,6 +1403,7 @@ scenario("I", "폭 360px · 글씨 130% — 없는 주소, 메뉴, 청구서 고
  * 서버가 쓰는 중이면 잠깐 기다린다(busy_timeout).
  */
 async function openTestDb() {
+  if (process.env.DATABASE_URL && process.env.E2E_PG_SCHEMA) return openTestPg();
   const file = process.env.E2E_DB_FILE;
   ok(file, "시험용 DB 파일을 알아야 한다 (run.mjs 가 E2E_DB_FILE 로 넘긴다 — E2E_BASE_URL 로 돌릴 때는 E2E_DB_PATH 도 주세요)");
   const { DatabaseSync } = await import("node:sqlite");
@@ -1411,16 +1412,36 @@ async function openTestDb() {
   return db;
 }
 
+/**
+ * DATABASE_URL 일 때(운영 구성): 서버와 같은 PostgreSQL 스키마를 연다. 시나리오가 쓰는 꼴(prepare(sql).get/run, close)만 — 모두 비동기라 await 한다.
+ * SQL 은 SQLite 방언 그대로 받아 ? → $n, 대소문자가 섞인 열 이름에 큰따옴표만 붙인다(여기서 쓰는 두 문장에 충분하다)
+ */
+async function openTestPg() {
+  const { default: pg } = await import("pg");
+  const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await c.connect();
+  await c.query(`SET search_path TO "${process.env.E2E_PG_SCHEMA}"`);
+  const pgSql = (sql) => { let n = 0; return sql.replace(/\?/g, () => `$${++n}`).replace(/\b(?=\w*[a-z])(?=\w*[A-Z])[A-Za-z_]\w*\b/g, (w) => `"${w}"`); };
+  return {
+    prepare: (sql) => ({
+      get: async (...p) => (await c.query(pgSql(sql), p)).rows[0],
+      run: async (...p) => ({ changes: (await c.query(pgSql(sql), p)).rowCount }),
+    }),
+    close: () => c.end(),
+  };
+}
+
 /** 우체국보험 접수 건의 시계를 sec 초 앞당긴다 — '접수하고 그만큼 지났다'와 같다 (가상 우체국보험의 심사 단계는 이 시계로 센다) */
 async function ageInsurerClaim(receiptNo, sec) {
   const db = await openTestDb();
   try {
-    const row = db.prepare("SELECT clockAt FROM ins_claims WHERE receiptNo = ?").get(receiptNo);
+    // PostgreSQL(openTestPg)은 비동기라 await — SQLite 의 값에는 await 가 그대로 값을 준다
+    const row = await db.prepare("SELECT clockAt FROM ins_claims WHERE receiptNo = ?").get(receiptNo);
     ok(row, `접수 건 ${receiptNo} 이 DB 에 있어야 한다`);
     const older = new Date(Date.parse(row.clockAt) - sec * 1000).toISOString();
-    db.prepare("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?").run(older, receiptNo);
+    await db.prepare("UPDATE ins_claims SET clockAt = ? WHERE receiptNo = ?").run(older, receiptNo);
   } finally {
-    db.close();
+    await db.close();
   }
 }
 
@@ -2642,3 +2663,166 @@ scenario("N", "6차 UI-3 — 혹시 ‘○○’인가요?·이름 한 번 누�
     }
   });
 }, { width: 360, height: 740, fontStep: 2 });
+
+// ───────────────────────── S. 찾아보기 (운영 구성 STACK-SPEC §7 · C05) ─────────────────────────
+
+/**
+ * 기본 실행에서는 내장 검색(engine builtin), SEARCH_API_URL·SEARCH_API_TOKEN 을 준 운영 구성에서는 ops(Elasticsearch)가 답해야 한다.
+ * 시험 쪽 환경변수는 run.mjs 가 서버에 그대로 넘기므로 같은 값을 본다. 대신한 검색(fallback)이 나오면 실패로 친다.
+ */
+const SEARCH_ENGINE = process.env.SEARCH_API_URL && process.env.SEARCH_API_TOKEN ? "elasticsearch" : "builtin";
+const searchApi = (c, q, extra = "") => c.api("GET", `/api/search?q=${encodeURIComponent(q)}${extra}`);
+/** 360px 에서 가로로 넘치지 않는가 (글씨 130%) */
+async function noSideScroll(c, what) {
+  const w = await c.page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth }));
+  ok(w.doc <= w.win, `${what}: 가로로 넘치면 안 된다 — 문서 폭 ${w.doc}px > 창 ${w.win}px`);
+}
+const searchBox = (c) => c.page.getByRole("searchbox", { name: "병원 이름, 병명, 날짜로 찾아보세요" });
+async function searchFor(c, q) {
+  await searchBox(c).fill(q);
+  await c.page.getByRole("search", { name: "찾아보기" }).getByRole("button", { name: "찾기" }).click();
+  await c.page.waitForURL((u) => new URL(u).pathname === "/search" && new URL(u).searchParams.get("q") === q, { timeout: 30_000 });
+  await c.settle();
+}
+
+scenario("S", `찾아보기 — 입구(처음·받을 돈 화면, 넓은 화면은 머리말 🔍) · 병원 이름·날짜·접수번호로 찾기 · 결과에서 기존 화면으로 · 없음·한 글자 · 지운 서류는 안 나옴 · 남의 것 안 나옴 (검색 ${SEARCH_ENGINE})`, (s) => {
+  s.step("준비: 시연 자료를 처음으로 되돌리고 김영자로 찾는다", async (c) => {
+    eq((await c.api("POST", "/api/demo/reset")).status, 200, "시연 자료 되돌리기");
+    await enterQuick(c, "김영자");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "동의하고 찾기");
+    c.state.kimCases = (await casesOf(c)).map((x) => x.id);
+  });
+
+  s.step("입구: 처음 화면·받을 돈 화면의 '찾아보기' 링크(360px 에서는 머리말 🔍 를 숨겨 머리말이 넘치지 않음, 420px 에서는 머리말에도) → 큰 입력칸 하나와 예시 단추", async (c) => {
+    const p = c.page;
+    const headerSearch = p.locator("header.top").getByRole("link", { name: "찾아보기" });
+    await c.go("/home");
+    eq(await headerSearch.count(), 0, "360px 머리말에는 찾아보기 🔍 가 없다(접근성 트리에서도)");
+    await noSideScroll(c, "360px 처음 화면");
+    await p.setViewportSize({ width: 420, height: 740 });
+    await c.go("/home");
+    ok(await headerSearch.isVisible(), "420px 머리말의 찾아보기 🔍");
+    await noSideScroll(c, "420px 처음 화면");
+    await p.setViewportSize({ width: 360, height: 740 });
+    await c.go("/gaps");
+    eq(await p.getByRole("main").getByRole("link", { name: /병원 이름·병명·날짜로 찾아보기/ }).count(), 1, "받을 돈 화면의 찾아보기 링크");
+    await c.go("/home");
+    await p.getByRole("main").getByRole("link", { name: /병원 이름·병명·날짜로 찾아보기/ }).click();
+    await p.waitForURL(/\/search$/, { timeout: 30_000 });
+    await c.settle();
+    await p.getByRole("heading", { name: "찾아보기", level: 1 }).waitFor();
+    await searchBox(c).waitFor();
+    await c.see("이렇게 찾아보세요");
+    ok((await p.getByRole("main").getByRole("link", { name: "약국" }).count()) + (await p.getByRole("main").getByRole("link", { name: /^\d+월$/ }).count()) > 0, "예시 단추(약국·○월)");
+    await noSideScroll(c, "빈 찾아보기 화면");
+    await c.shot("찾아보기 빈 화면");
+  });
+
+  s.step("'정형외과' → 받을 돈(진료)·병원·약국 묶음, 낱말 강조, 누르면 그 건 화면으로", async (c) => {
+    const p = c.page;
+    await searchFor(c, "정형외과");
+    const lead = await c.text(p.getByRole("status").filter({ hasText: "정형외과" }).first());
+    match(lead, /‘정형외과’ — \d+개 찾았어요/, "찾은 수");
+    const cases = p.getByRole("region", { name: /받을 돈 \(진료\) \d+개/ });
+    await cases.waitFor();
+    await p.getByRole("region", { name: /병원·약국 \d+개/ }).getByText("수성튼튼정형외과의원").first().waitFor();
+    ok(await p.locator("mark", { hasText: "정형외과" }).count() > 0, "찾은 낱말 강조");
+    await openAllDetails(c);
+    await noSideScroll(c, "결과 화면");
+    await c.shot("정형외과 결과");
+    const r = await searchApi(c, "정형외과");
+    eq(r.status, 200, "GET /api/search");
+    eq(r.json.engine, SEARCH_ENGINE, "검색 엔진");
+    eq(r.json.fallback, null, "대신한 검색 없음");
+    const k1 = r.json.hits.find((h) => h.type === "cases" && h.title === "수성튼튼정형외과의원" && h.fields.date === "2024-01-12");
+    ok(k1, "K1(수성튼튼정형외과의원 2024-01-12)이 결과에 있어야 한다");
+    eq(k1.href, `/gaps/${k1.id}`, "건 결과의 주소");
+    await cases.getByRole("link").filter({ hasText: "수성튼튼정형외과의원" }).filter({ hasText: "2024년 1월 12일" }).first().click();
+    await p.waitForURL(new RegExp(`/gaps/${k1.id}$`), { timeout: 30_000 });
+    await p.getByRole("heading", { name: "수성튼튼정형외과의원", level: 1 }).waitFor();
+    c.state.k1 = k1.id;
+  });
+
+  s.step("날짜로 찾기: '2026년 4월 16일' → 그날 진료(달구벌대학교병원)만, 병원·약국 묶음은 없음", async (c) => {
+    const p = c.page;
+    await c.go("/search");
+    await searchFor(c, "2026년 4월 16일");
+    await p.getByRole("region", { name: /받을 돈 \(진료\) \d+개/ }).getByRole("link").filter({ hasText: "달구벌대학교병원" }).first().waitFor();
+    eq(await p.getByRole("region", { name: /병원·약국/ }).count(), 0, "날짜만으로는 병원·약국을 찾지 않는다");
+    const r = await searchApi(c, "2026년 4월 16일");
+    const cs = r.json.hits.filter((h) => h.type === "cases");
+    ok(cs.length > 0 && cs.every((h) => h.fields.date === "2026-04-16" || h.fields.endDate === "2026-04-16"), `그날 진료만 — ${cs.map((h) => h.fields.date).join(",")}`);
+  });
+
+  s.step("찾은 것이 없을 때·한 글자·찾을 말이 없을 때: 다시 찾는 법과 받을 돈 목록으로 가는 길", async (c) => {
+    const p = c.page;
+    await c.go(`/search?q=${encodeURIComponent("없는병원이름이에요")}`);
+    await c.see("‘없는병원이름이에요’로 찾은 것이 없어요");
+    await p.getByRole("main").getByRole("link", { name: "받을 돈 목록 보기" }).waitFor();
+    await noSideScroll(c, "찾은 것이 없을 때");
+    await c.shot("찾은 것 없음");
+    await c.go(`/search?q=${encodeURIComponent("의")}`);
+    await c.see("한 글자로 찾으면 많이 나올 수 있어요");
+    await c.go(`/search?q=${encodeURIComponent("!!!")}`);
+    match(await c.text(p.getByRole("alert").filter({ hasText: "찾을 말" }).first()), /병원 이름, 병명, 날짜처럼 찾을 말을 넣어 주세요/, "찾을 말이 없을 때 안내");
+    eq((await searchApi(c, "")).status, 400, "빈 질의 400");
+  });
+
+  s.step("청구서: 보낸 청구서를 접수번호로 찾고, 누르면 청구서 화면으로", async (c) => {
+    const p = c.page;
+    const ready = (await casesOf(c)).find((x) => x.open && x.nextAction === "send" && !x.waitMate && x.route === "s24");
+    ok(ready, "바로 보낼 수 있는 건");
+    const made = await c.api("POST", "/api/claims", { caseIds: [ready.id] });
+    eq(made.status, 200, "청구서 만들기");
+    const sent = await c.api("POST", `/api/claims/${made.json.claim.id}/send`, { caseIds: [ready.id] });
+    eq(sent.json?.sent, true, "보내기");
+    const receiptNo = sent.json.receiptNo;
+    c.state.receiptNo = receiptNo;
+    await c.go(`/search?q=${encodeURIComponent(receiptNo)}`);
+    const claims = p.getByRole("region", { name: /청구서 \d+개/ });
+    await claims.getByText(`접수번호 ${receiptNo}`).first().waitFor();
+    await c.shot("접수번호로 찾기");
+    await claims.getByRole("link").first().click();
+    await p.waitForURL(new RegExp(`/claims/${made.json.claim.id}$`), { timeout: 30_000 });
+  });
+
+  s.step("서류: 올린 서류가 찾히고, 지우면 바로 결과에서 빠진다(색인이 늦어도 지운 것은 안 보임)", async (c) => {
+    const up = await c.api("POST", "/api/demo/photo", { caseId: c.state.k1, docType: "receipt", level: 0 });
+    eq(up.status, 200, "영수증 올리기(시연)");
+    const docId = up.json.doc.id;
+    let r = await searchApi(c, "수성튼튼", "&types=docs");
+    eq(r.status, 200, "서류 찾기");
+    eq(r.json.fallback, null, "대신한 검색 없음");
+    ok(r.json.hits.some((h) => h.type === "docs" && h.id === docId && h.href === `/gaps/${c.state.k1}`), `올린 서류(${docId})가 결과에 있고 그 건 화면으로 이어져야 한다`);
+    eq((await c.api("DELETE", `/api/docs/${docId}`)).status, 200, "서류 지우기");
+    r = await searchApi(c, "수성튼튼", "&types=docs");
+    ok(!r.json.hits.some((h) => h.id === docId), "지운 서류는 결과에 없어야 한다");
+  });
+
+  s.step("접근 통제: 로그인 없이 401 · 이순돌로는 김영자의 건·청구서가 어떤 말로도 나오지 않는다", async (c) => {
+    eq((await c.api("DELETE", "/api/session")).status, 200, "나가기");
+    eq((await searchApi(c, "정형외과")).status, 401, "로그인 없이");
+    await enterQuick(c, "이순돌");
+    eq((await c.api("POST", "/api/gaps", ALL_CONSENTS)).status, 200, "이순돌 찾기");
+    const kim = new Set(c.state.kimCases);
+    for (const q of ["의원", "정형외과", "2026년", "*", "' OR '1'='1", c.state.receiptNo, "김영자"]) {
+      const r = await searchApi(c, q);
+      if (r.status === 400) continue; // 찾을 낱말이 없는 질의
+      eq(r.status, 200, `이순돌 '${q}'`);
+      ok(!r.json.hits.some((h) => kim.has(h.id)), `이순돌의 '${q}' 결과에 김영자의 건이 있으면 안 된다`);
+      eq(r.json.hits.filter((h) => h.type === "claims" && h.fields.receiptNo === c.state.receiptNo).length, 0, `이순돌의 '${q}' 결과에 김영자의 청구서`);
+    }
+  });
+
+  s.step("/api/health 의 search 칸: 엔진과 ok", async (c) => {
+    const h = await c.api("GET", "/api/health");
+    eq(h.status, 200, "/api/health");
+    eq(h.json.search?.engine, SEARCH_ENGINE, "search.engine");
+    eq(h.json.search?.ok, true, "search.ok");
+  });
+}, { width: 360, height: 740, fontStep: 2 });
+
+/** main 의 접힌 칸을 모두 연다 (갈무리에 나머지 결과까지 담기게) */
+async function openAllDetails(c) {
+  await c.page.evaluate(() => document.querySelectorAll("main details").forEach((d) => { d.open = true; }));
+}

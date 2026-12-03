@@ -14,6 +14,7 @@ import { AppError, audit, getUser, type Ctx } from "../core";
 import { checkEditedName, noticeName, notify } from "./notice";
 import { refreshAnomalies, type IdEditRecord } from "./anomaly";
 import type { IdField } from "../ai/anomaly";
+import { blobDriver, discardObject, keepImage } from "../blob";
 import { today, tx } from "../db";
 import { renderDoc, simulatePhoto } from "../docs";
 import { fixJosa, josa, won } from "../format";
@@ -34,7 +35,7 @@ import {
 import { receivedConfirmBlock, reviewReceivedAgain } from "./claim";
 import {
   casesOfUser, deleteCase, docByTicket, docsOfUser, dropDocImage, failStaleUpload, getCase, getDoc, getDocImage, hasDocImage, holdsDocLease, inflightUploads,
-  insertCase, insertDoc, setDocImage, staleUploads, updateDoc,
+  insertCase, insertDoc, setDocImage, staleUploads, updateDoc, attachDocImage, getDocImageAsync,
   type CaseRow, type DocRow, type StoredParsed,
 } from "./store";
 import { caseDocView, caseView, type CaseDocView, type CaseView } from "./view";
@@ -822,6 +823,11 @@ export const TOO_MANY_TEXT = `지금 읽고 있는 서류가 ${MAX_PER_PERSON}�
 export const STALE_UPLOAD_TEXT = "읽는 중에 서버가 멈춰 이 사진을 읽지 못했어요. 사진을 다시 올려 주세요";
 const READING_TEXT = "서류를 읽는 중이에요";
 const SAME_PHOTO_TEXT = "이미 올린 서류예요 (같은 사진). 다시 올리지 않아도 돼요";
+/** S3 보관(BLOB_STORE=s3)에 사진을 쓰지 못했을 때 — 서류를 받지 않는다(판정을 저장하지 않는다). 검증 VDB-2 */
+export const STORE_FAILED_TEXT = "사진을 보관하지 못했어요. 잠시 뒤에 다시 올려 주세요";
+
+/** S3 보관: 받아들일 서류라는 것을 알았다 — 사진을 쓰기 전이라 이 트랜잭션을 되돌린다(readUpload) */
+class NeedsImage extends Error {}
 
 /** 판독이 끝난 올리기의 붙인 결과 — 표에 적어 진행표가 결과를 돌려줄 때 쓴다. lost: 리스를 잃어 결과를 쓰지 않았다(DB 의 기록을 본다) */
 type Outcome = { placed: { caseId: string | null; created: boolean; notice: string | null } } | { lost: true };
@@ -932,6 +938,7 @@ async function readUpload(job: {
     let kept: Buffer | null = null;
     let parsed: ParsedDoc | null = null;
     let failure: string | null = null;
+    const s3 = blobDriver() === "s3";
     try {
       // 동시에 읽는 사진 수를 제한한다 — 빈자리가 없으면 차례를 기다린다 (gate.ts). 받을 때 한도를 이미 보았다(admitted)
       const read = await withReadSlot(subject.id, ticket, async () => {
@@ -952,7 +959,17 @@ async function readUpload(job: {
       failure = "서류를 읽는 중에 문제가 생겼어요. 잠시 뒤에 다시 올려 주세요";
     }
 
-    const outcome: Outcome = tx((): Outcome => {
+    /**
+     * 판정해 저장한다. S3 보관이면 두 번에 나눈다(검증 VDB-2 — 전에는 판정을 저장한 뒤에 사진을 썼고, 쓰지 못해도 서류는 '받음'으로 남았다:
+     * 사진 없는 서류로 청구가 진행됐고, '확인 필요'였던 옛 서류는 이미 새 서류로 바뀌어 옛 사진까지 지워졌다):
+     *   ① image 없이 판정해 본다 — 받아들일 서류이면 NeedsImage 로 이 트랜잭션을 되돌린다(아무것도 저장하지 않음). 거부·실패는 그대로 저장한다
+     *   ② 사진을 쓴다(10초 제한, 트랜잭션 밖 — 쓰는 동안 쓰기 잠금을 쥐지 않는다. 거부된 사진은 S3 에 한 번도 쓰지 않는다)
+     *   ③ 다시 판정해 저장하고 같은 트랜잭션에서 가리킴을 붙인다. 쓰지 못했으면 '사진을 보관하지 못했어요 — 다시 올려 주세요'로 거부한다
+     *      (판정·건·옛 서류는 올리기 전 그대로). 그사이 서류가 거부됐거나(같은 사진) 리스를 잃었으면 쓴 객체를 지운다
+     */
+    let ref: Uint8Array | null = null;
+    let attached = false;
+    const save = (): Outcome => {
       // 멈춘 사이 다른 프로세스가 끝냈거나(리스가 끝남), 시연 자료를 처음으로 돌렸으면 쓰지 않는다
       if (!holdsDocLease(docId, owner)) return { lost: true };
       if (failure || !parsed || !kept) {
@@ -961,7 +978,7 @@ async function readUpload(job: {
           caseId: wanted?.id ?? null, docType: "unknown", status: "rejected", readState: "done",
           issues: [failure ?? "서류를 읽는 중에 문제가 생겼어요. 잠시 뒤에 다시 올려 주세요"], leaseOwner: null, leaseUntil: null,
         });
-        audit(ctx.me.id, subject.id, "doc.upload", `${docId} unknown rejected read-error`);
+        audit(ctx.me.id, subject.id, "doc.upload", `${docId} unknown rejected ${failure === STORE_FAILED_TEXT ? "store-error" : "read-error"}`);
         return { placed: { caseId: null, created: false, notice: null } };
       }
       const assessed = assessDoc(parsed);
@@ -975,11 +992,33 @@ async function readUpload(job: {
       // 고른 건이 그사이 청구서에 담겼을 수도 있으니 다시 읽는다
       const target = wanted ? getCase(wanted.id, subject.id) ?? null : null;
       const placed = settle(subject, docId, stored.docType, stored, j, target, null);
-      // 쓸 수 있는 서류만 이미지를 보관한다 (거부된 서류는 settle 이 판독 결과까지 지웠다)
-      if (getDoc(docId, subject.id)?.status !== "rejected") setDocImage(docId, subject.id, kept);
+      // 쓸 수 있는 서류만 이미지를 보관한다 (거부된 서류는 settle 이 판독 결과까지 지웠다).
+      // S3 보관이면 사진을 먼저 써야 한다 — 아직 쓰지 않았으면 이 트랜잭션을 되돌린다(위 ①)
+      if (getDoc(docId, subject.id)?.status !== "rejected") {
+        if (!s3) setDocImage(docId, subject.id, kept);
+        else if (!ref) throw new NeedsImage();
+        else attached = attachDocImage(docId, subject.id, ref);
+      }
       audit(ctx.me.id, subject.id, "doc.upload", `${docId} ${stored.docType} ${j.status} source=${source} conf=${parsed.confidence} case=${placed.caseId ?? "-"}${placed.created ? " new" : ""}`);
       return { placed };
-    });
+    };
+    let outcome: Outcome;
+    try {
+      outcome = tx(save);
+    } catch (e) {
+      if (!(e instanceof NeedsImage) || !kept) throw e;
+      try {
+        ref = await keepImage(subject.id, docId, kept, `image/${job.meta.format}`);
+      } catch (err) {
+        console.error("서류 이미지를 S3 에 보관하지 못했어요 — 다시 올려 달라고 알려요", docId, err instanceof Error ? err.message : err);
+        failure = STORE_FAILED_TEXT;
+      }
+      try {
+        outcome = tx(save);
+      } finally {
+        if (ref && !attached) await discardObject(ref);
+      }
+    }
     noteTicket(ticket, subject.id, outcome);
     return outcome;
   } catch (e) {
@@ -1592,13 +1631,35 @@ export function looseDocs(ctx: Ctx): DocDetail[] {
  * 지운·거부·중복 서류와 아직 읽는 중인 서류는 이미지를 보관하지 않아 404 (전에는 지운 서류의 이미지가 그대로 내려받아졌다)
  */
 export function docImage(ctx: Ctx, docId: string): { image: Buffer; mime: string } {
+  const id = imageDocId(ctx, docId);
+  return getDocImage(id, ctx.subject.id) ?? missingImage();
+}
+
+/** docImage 의 비동기판 — S3 보관(BLOB_STORE=s3)에서 읽는 동안 주 스레드를 멈추지 않는다. 이미지 API 가 쓴다. 권한·404 규칙은 같다 */
+export async function docImageAsync(ctx: Ctx, docId: string): Promise<{ image: Buffer; mime: string }> {
+  const id = imageDocId(ctx, docId);
+  return (await getDocImageAsync(id, ctx.subject.id)) ?? missingImage();
+}
+
+function imageDocId(ctx: Ctx, docId: string): string {
   const id = String(docId ?? "");
   const doc = getDoc(id, ctx.subject.id);
   if (!doc) throw new AppError("그 서류를 찾지 못했어요.", 404);
   if (doc.status === "rejected" || !hasDocImage(id, ctx.subject.id)) {
-    throw new AppError(doc.readState === "pending" ? "아직 읽는 중이라 사진을 보여 드릴 수 없어요." : "지웠거나 쓸 수 없는 서류라 사진을 보관하지 않았어요.", 404);
+    throw new AppError(
+      doc.readState === "pending" ? "아직 읽는 중이라 사진을 보여 드릴 수 없어요."
+        // S3 에 사진을 쓰지 못해 받지 않은 서류 — 사용자가 지운 것이 아니다 (검증 VDB-2)
+        : doc.issues[0] === STORE_FAILED_TEXT ? `${STORE_FAILED_TEXT}.`
+        : "지웠거나 쓸 수 없는 서류라 사진을 보관하지 않았어요.",
+      404,
+    );
   }
-  return getDocImage(id, ctx.subject.id)!;
+  return id;
+}
+
+/** 열에는 가리킴이 있는데 S3 에 객체가 없다(밖에서 지워짐) — 서버 오류가 아니라 '사진 없음' */
+function missingImage(): never {
+  throw new AppError("보관한 사진을 찾지 못했어요.", 404);
 }
 
 // ───────────────────────── 시연 편의 (실제 제도가 아님) ─────────────────────────

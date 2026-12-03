@@ -21,7 +21,7 @@ export const getUser = (id?: string | null) =>
   id ? get<User>("SELECT * FROM users WHERE id = ?", id) : undefined;
 
 export const age = (u: User) => ageOn(u.birth, today());
-export const policiesOf = (userId: string) => all<Policy>("SELECT * FROM policies WHERE userId = ?", userId);
+export const policiesOf = (userId: string) => all<Policy>("SELECT * FROM policies WHERE userId = ? ORDER BY rowid", userId);
 
 // ── 알림 · 감사 기록 ─────────────────────────────────────
 /** at: 알림에 적을 시각(시연 시계 ISO). 생략하면 지금 — 지급 알림처럼 일이 일어난 때를 적을 때만 준다 (6차 A04) */
@@ -105,7 +105,7 @@ const LIVE = "status = 'active' AND (expiresAt IS NULL OR expiresAt >= ?)";
 
 export function activeDelegation(seniorId: string, delegateId: string) {
   return get<Delegation>(
-    `SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND ${LIVE}`,
+    `SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND ${LIVE} ORDER BY rowid`,
     seniorId, delegateId, today(),
   );
 }
@@ -127,7 +127,7 @@ export function delegationsOf(userId: string): DelegationView[] {
        FROM delegations d LEFT JOIN users s ON s.id = d.seniorId JOIN users g ON g.id = d.delegateId
       WHERE (d.seniorId = ? OR d.delegateId = ?)
         AND (d.status = 'pending' OR (d.status = 'active' AND (d.expiresAt IS NULL OR d.expiresAt >= ?)))
-      ORDER BY d.requestedAt DESC`,
+      ORDER BY d.requestedAt DESC, d.rowid`,
     userId, userId, today(),
   );
   return rows.map(({ seniorPhone, ...d }) => {
@@ -152,7 +152,7 @@ export function requestDelegation(delegate: User, seniorPhone: string, relation:
   // 기한이 지난 연결이 '이미 연결된 가족'으로 막지 않게 먼저 정리한다 (쓰기 요청이라 여기서는 써도 된다)
   expireOld();
   const dup = get<Delegation>(
-    "SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND status IN ('pending','active')",
+    "SELECT * FROM delegations WHERE seniorId = ? AND delegateId = ? AND status IN ('pending','active') ORDER BY rowid",
     seniorId, delegate.id,
   );
   if (dup) throw new AppError("이미 요청했거나 연결된 가족이에요.");
@@ -261,7 +261,7 @@ export interface Ctx {
 
 /** 이 어르신에게 연결된(허락된) 가족들 */
 export const helpersOf = (seniorId: string) =>
-  all<Delegation>(`SELECT * FROM delegations WHERE seniorId = ? AND ${LIVE}`, seniorId, today());
+  all<Delegation>(`SELECT * FROM delegations WHERE seniorId = ? AND ${LIVE} ORDER BY rowid`, seniorId, today());
 
 /**
  * 계약자의 자료를 찾았다고 적는다(조회 동의 뒤 찾기). 본체(claims/find.ts)가 users 표를 직접 고치던 것을 대신할 공개 함수 (6차 A16 계약) —

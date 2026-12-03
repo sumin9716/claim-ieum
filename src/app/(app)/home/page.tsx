@@ -280,6 +280,7 @@ export default async function Home() {
         <Finder mode="again" name={s.name} third={third} blocked={null} />
       </section>
 
+      <Link href="/search" className="card linkcard">🔍 병원 이름·병명·날짜로 찾아보기 ›</Link>
       <Link href="/upload" className="card linkcard">📷 목록에 없는 진료가 있나요? 영수증 사진 올리기 ›</Link>
       {!third && <Link href="/assistant" className="card linkcard">💬 궁금한 것은 도우미에게 물어보세요 ›</Link>}
 

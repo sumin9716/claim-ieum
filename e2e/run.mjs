@@ -13,6 +13,8 @@
  *   E2E_PORT          포트 (기본 3217)
  *   E2E_DIST_DIR      산출물 폴더 (기본 .next-e2e — 개발 중인 .next 와 겹치지 않게)
  *   E2E_DB_PATH       시험용 DB 파일 (기본: 임시 폴더에 새로 만들고 끝나면 지운다)
+ *   DATABASE_URL      있으면 서버가 PostgreSQL 을 쓴다(운영 구성 — docs/STACK.md). 시험용 스키마 e2e_<pid> 를 새로 만들고 끝나면 지운다
+ *   E2E_DB_SCHEMA     DATABASE_URL 일 때 그 스키마를 쓴다(만들거나 지우지 않는다 — 이미 떠 있는 서버를 쓸 때)
  *   E2E_BASE_URL      이미 떠 있는 서버를 쓴다 (서버를 띄우지 않는다. 그 서버의 자료를 처음으로 되돌리니 주의)
  *   E2E_ONLY=A,C      고른 시나리오만 돌린다 (시험을 고칠 때)
  *   E2E_HEADED=1      브라우저 창을 보이게 한다
@@ -46,6 +48,21 @@ const log = (line) => console.log(line);
 // 시나리오가 시험용 DB 를 직접 열 때 쓴다 (J: 접수 시계를 앞당기기). 이미 떠 있는 서버(E2E_BASE_URL)면 E2E_DB_PATH 를 준 때만
 if (!EXTERNAL || env.E2E_DB_PATH) process.env.E2E_DB_FILE = DB_PATH;
 const rmDb = () => { for (const ext of ["", "-wal", "-shm", "-journal"]) fs.rmSync(DB_PATH + ext, { force: true }); };
+// DATABASE_URL 이면 SQLite 파일 대신 PostgreSQL 의 시험용 스키마 (서버·시나리오가 같은 것을 본다 — scenarios.mjs openTestDb)
+const PG_SCHEMA = env.DATABASE_URL ? (env.E2E_DB_SCHEMA || (EXTERNAL ? env.DATABASE_SCHEMA || "public" : `e2e_${process.pid}`)) : null;
+const OWN_SCHEMA = !!PG_SCHEMA && !env.E2E_DB_SCHEMA && !EXTERNAL;
+if (PG_SCHEMA) process.env.E2E_PG_SCHEMA = PG_SCHEMA;
+async function dropPgSchema() {
+  if (!OWN_SCHEMA) return;
+  const { default: pg } = await import("pg");
+  const c = new pg.Client({ connectionString: env.DATABASE_URL });
+  await c.connect();
+  try {
+    await c.query(`DROP SCHEMA IF EXISTS "${PG_SCHEMA}" CASCADE`);
+  } finally {
+    await c.end();
+  }
+}
 
 /** playwright 는 package.json 에 넣지 않았다(시험할 때만 쓴다). 프로젝트 → NODE_PATH → 전역 순으로 찾는다 */
 function loadPlaywright() {
@@ -88,7 +105,7 @@ function startServer() {
   // 서류 글꼴과 OCR 언어 데이터를 현재 폴더 기준으로 찾으므로 반드시 프로젝트 뿌리에서 띄운다
   const server = spawn(process.execPath, args, {
     cwd: ROOT,
-    env: { ...env, PORT: String(PORT), NEXT_DIST_DIR: DIST, DB_PATH, DEMO_TODAY, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...env, PORT: String(PORT), NEXT_DIST_DIR: DIST, DB_PATH, DEMO_TODAY, NEXT_TELEMETRY_DISABLED: "1", ...(PG_SCHEMA ? { DATABASE_SCHEMA: PG_SCHEMA } : {}) },
     stdio: ["ignore", out, out],
     // 자식(빌드 워커)까지 한꺼번에 끄려고 프로세스 묶음을 따로 만든다
     detached: process.platform !== "win32",
@@ -114,6 +131,7 @@ async function warmUp() {
     "/home", "/gaps", "/gaps/gc_00000", "/upload", "/claim", "/claim/cl_none", "/claims", "/claims/cl_none", "/family", "/alerts",
     "/hospital", "/hospital/37300015", "/silson24", "/insurer", "/insurer/EP-00000000-00000", "/api/docs/progress?ticket=warmup-ticket",
     "/api/gaps", "/api/claims", "/api/cases/gc_00000", "/api/docs/d_none", "/api/docs/d_none/image", "/api/delegations", "/api/notifications",
+    "/search", "/search?q=%EC%A0%95%ED%98%95%EC%99%B8%EA%B3%BC", "/api/search?q=%EC%A0%95%ED%98%95%EC%99%B8%EA%B3%BC",
   ];
   // 한꺼번에 열면 컴파일이 서로 밀려 오히려 느려져, 셋씩 나눠 연다
   for (let i = 0; i < paths.length; i += 3) {
@@ -143,7 +161,8 @@ async function main() {
       log(`이미 떠 있는 서버를 씁니다: ${BASE} (자료를 처음으로 되돌립니다)`);
     } else {
       rmDb();
-      log(`서버를 띄웁니다: next ${MODE}${MODE === "dev" && env.E2E_WEBPACK === "1" ? " --webpack" : ""} · 포트 ${PORT} · 산출물 ${DIST} · 기준일 ${DEMO_TODAY}`);
+      if (OWN_SCHEMA) await dropPgSchema();
+      log(`서버를 띄웁니다: next ${MODE}${MODE === "dev" && env.E2E_WEBPACK === "1" ? " --webpack" : ""} · 포트 ${PORT} · 산출물 ${DIST} · 기준일 ${DEMO_TODAY}${PG_SCHEMA ? ` · PostgreSQL 스키마 ${PG_SCHEMA}` : ""}`);
       server = startServer();
     }
     await waitForServer(server);
@@ -189,6 +208,7 @@ async function main() {
   } finally {
     await browser?.close().catch(() => {});
     cleanup();
+    await dropPgSchema().catch((e) => console.error(`시험용 PostgreSQL 스키마를 지우지 못했습니다: ${e?.message ?? e}`));
   }
   process.exit(code);
 }

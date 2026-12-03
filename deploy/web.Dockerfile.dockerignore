@@ -1,0 +1,18 @@
+# deploy/web.Dockerfile 전용 (BuildKit). 앱 빌드에 필요 없는 것과 비밀이 들 수 있는 파일을 뺀다.
+**/node_modules
+.next
+.next-*
+.data
+.env
+.env.*
+.git
+*.tsbuildinfo
+next-env.d.ts
+ops
+infra
+tests
+e2e
+deploy
+docs/*
+!docs/ocr-eval.json
+**/__pycache__

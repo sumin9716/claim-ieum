@@ -133,7 +133,7 @@ export function findGaps(ctx: Ctx): FindResult {
     // claimed_elsewhere 로 둔다(건 화면에서 되돌릴 수 있다). 쓴 표시는 지운다 — 이제 건이 그 표시를 갖는다. 맞는 건이 없으면(병원이 응답하지
     // 않아 이번에 빠짐 등) 다음 찾기를 위해 남긴다
     for (const m of all<{ rowid: number; visitId: string | null; cardPaymentId: string | null }>(
-      "SELECT rowid, visitId, cardPaymentId FROM ci_elsewhere WHERE userId = ?", subject.id,
+      "SELECT rowid, visitId, cardPaymentId FROM ci_elsewhere WHERE userId = ? ORDER BY rowid", subject.id,
     )) {
       const c = cases.find((x) => (m.visitId && x.visitId === m.visitId) || (m.cardPaymentId && x.cardPaymentId === m.cardPaymentId));
       if (!c) continue;

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import sharp from "sharp";
-import { docDetail, docImage } from "@/lib/claims";
+import { docDetail, docImageAsync } from "@/lib/claims";
 import { AppError } from "@/lib/core";
 import { handler } from "@/lib/http";
 // 판독 좌표계의 그림은 ocr 의 공개 함수 preprocessForView 로 만든다.
@@ -55,7 +55,8 @@ export async function GET(req: Request, p: P) {
   const res = await handler(async (ctx, r: Request, { params }: P) => {
     const { id } = await params;
     const url = new URL(r.url);
-    const { image, mime } = docImage(ctx, id);
+    // S3 보관이면 객체를 읽는 동안 주 스레드를 멈추지 않는다(docImageAsync). 공개·미리 서명한 주소 없이 권한을 본 뒤 여기서 내려 준다
+    const { image, mime } = await docImageAsync(ctx, id);
     const crop = url.searchParams.get("crop");
     if (crop !== null) {
       if (!/^[a-zA-Z]{2,20}$/.test(crop)) throw new AppError("자를 칸이 올바르지 않아요.");

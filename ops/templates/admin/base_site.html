@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}
+{% comment %}청구이음 운영 콘솔 (모의) — 모든 화면 머리말. 가상 자료임을 늘 밝힌다.{% endcomment %}
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | 청구이음 운영 콘솔 (모의){% endblock %}
+{% block branding %}
+<div id="site-name"><a href="{% url 'admin:index' %}">청구이음 운영 콘솔 (모의)</a></div>
+{% endblock %}
+{% block usertools %}
+{% if has_permission %}
+<div id="user-tools" style="line-height:1.6">
+  <a href="{% url 'ops-stats' %}">운영 통계</a> /
+  {% if user.is_active and user.is_staff %}<strong>{% firstof user.get_short_name user.get_username %}</strong> /{% endif %}
+  <form id="logout-form" method="post" action="{% url 'admin:logout' %}" style="display:inline">{% csrf_token %}<button type="submit">로그아웃</button></form>
+</div>
+{% endif %}
+{% endblock %}
+{% block messages %}
+<div style="background:#fff4d6;color:#5b4300;padding:8px 40px;border-bottom:1px solid #e6c97a;font-size:13px">
+  모의 운영 콘솔 — 모든 인물·기관·금액은 가상입니다. 실제 우체국보험·실손24·병원과 연결되지 않습니다. 이 콘솔은 읽기 전용입니다(추가·수정·삭제 없음).
+</div>
+{{ block.super }}
+{% endblock %}
+{% block nav-global %}{% endblock %}

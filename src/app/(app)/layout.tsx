@@ -4,6 +4,7 @@ import { Tabs } from "@/components/cases/Tabs";
 import { ChromeSize } from "@/components/ChromeSize";
 import { unreadCount } from "@/lib/core";
 import { requireCtx } from "@/lib/session";
+import "./search/entry.css";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
           <div className="row top-btns">
             <FontSize />
+            {/* 찾아보기 입구 (STACK-SPEC §7) — 어르신 화면에서만, 폭 400px 이상에서만(search/entry.css — 좁으면 처음·받을 돈 화면의 링크 카드) */}
+            {seniorView && (
+              <Link href="/search" className="btn ghost small search-btn">
+                <span aria-hidden>🔍</span><span className="sr">찾아보기</span>
+              </Link>
+            )}
             <Link href="/alerts" className="btn ghost small bell">
               <span aria-hidden>🔔</span>
               <span className="sr">{unread > 0 ? "알림, 안 읽은 것 " : "알림"}</span>

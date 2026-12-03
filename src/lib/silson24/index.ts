@@ -394,11 +394,13 @@ export interface VisitTransmission {
 export function transmissionsOfVisit(visitId: string): VisitTransmission[] {
   if (!visitId) return [];
   const rows = all<TransmissionRow>(
+    // 막힌 진료 목록(blocked)은 JSON.stringify 로 적은 [{visitId, reason}] 이라 '"visitId":"<id>"' 글자를 찾는다 — json_each 없이
+    // 두 방언(SQLite·PostgreSQL)에서 같은 뜻으로 돈다(STACK-SPEC §4). id 안의 %·_·\ 는 글자 그대로 찾게 ESCAPE. 정확한 짝은 아래에서 다시 본다
     `SELECT * FROM s24_transmissions t
       WHERE EXISTS (SELECT 1 FROM s24_transmission_docs d WHERE d.transmissionId = t.id AND d.visitId = ?)
-         OR EXISTS (SELECT 1 FROM json_each(t.blocked) b WHERE json_extract(b.value, '$.visitId') = ?)
+         OR t.blocked LIKE ? ESCAPE '\\'
       ORDER BY t.rowid DESC`,
-    visitId, visitId,
+    visitId, `%${JSON.stringify({ visitId }).slice(1, -1).replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
   );
   return rows.map((r) => {
     const transmission = toTransmission(r);
@@ -407,7 +409,7 @@ export function transmissionsOfVisit(visitId: string): VisitTransmission[] {
       item: transmission.items.find((i) => i.visitId === visitId) ?? null,
       blocked: transmission.blocked?.find((b) => b.visitId === visitId)?.reason ?? null,
     };
-  });
+  }).filter((v) => v.item || v.blocked); // LIKE 는 영문 대소문자를 가리지 않으므로 정확히 같은 id 만 남긴다
 }
 
 /** 전송이 끝난(성공한) 진료 건 id — 병원 수납 목록에 '전송됨'을 표시할 때 쓴다 */

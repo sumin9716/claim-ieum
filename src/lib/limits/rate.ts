@@ -22,9 +22,10 @@ export function takeToken(key: string, who: string, cfg: RateConfig, now: number
   try {
     const changed = Number(
       run(
+        // 지금 줄의 열은 표 이름을 붙여 적는다(rate_buckets.tokens) — PostgreSQL 은 붙이지 않으면 EXCLUDED 와 헷갈린다고 거부한다. SQLite 도 같은 뜻
         `INSERT INTO rate_buckets (k, tokens, at) VALUES (?1, ?2 - 1, ?3)
-         ON CONFLICT(k) DO UPDATE SET tokens = MIN(?2, tokens + MAX(0, ?3 - at) * ?4) - 1, at = ?3
-         WHERE MIN(?2, tokens + MAX(0, ?3 - at) * ?4) >= 1`,
+         ON CONFLICT(k) DO UPDATE SET tokens = MIN(?2, rate_buckets.tokens + MAX(0, ?3 - rate_buckets.at) * ?4) - 1, at = ?3
+         WHERE MIN(?2, rate_buckets.tokens + MAX(0, ?3 - rate_buckets.at) * ?4) >= 1`,
         k, cfg.burst, now, perMs,
       ).changes,
     );

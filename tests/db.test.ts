@@ -3,7 +3,8 @@
  * (v3 검토 money-8·flow-9: UTC 날짜라 한국 시각 0~9시에 하루 늦었다 / fidelity-11·ux-5: 번호와 시각의 날짜가 달랐다)
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { db, demoNow, kstDate, today } from "@/lib/db";
+import { db, demoNow, kstDate, resetDemo, today } from "@/lib/db";
+import { delegationsOf, getUser, requestDelegation } from "@/lib/core";
 import { createVisit, findHospitalByName } from "@/lib/hospital";
 
 const FIXED = process.env.DEMO_TODAY;
@@ -68,5 +69,15 @@ describe("demoNow() — 시연 시계", () => {
     realClock("2026-11-29T02:00:00Z");
     expect(demoNow().toISOString()).toBe("2026-11-29T02:00:00.000Z");
     expect(demoNow(new Date("2026-11-27T23:30:00Z")).toISOString()).toBe("2026-11-27T23:30:00.000Z");
+  });
+});
+
+describe("사용자 글의 NUL 문자 (검증 VDB-4 — 두 드라이버)", () => {
+  it("글에 NUL(\\u0000)이 있어도 저장이 실패하지 않는다 (PostgreSQL 은 TEXT 에 NUL 을 받지 않아 드라이버가 지운다)", () => {
+    resetDemo();
+    expect(() => requestDelegation(getUser("u_park")!, "010-0000-0001", "아\u0000들", "view")).not.toThrow();
+    const rel = delegationsOf("u_park").map((d) => d.relation).find((r) => r.startsWith("아"));
+    expect(rel).toBeDefined();
+    expect(rel).not.toContain("\u0000");
   });
 });

@@ -83,6 +83,17 @@ export function startupCheck(env: Env = process.env): StartupReport {
     if (!["RATE_LIMIT_UPLOAD", "RATE_LIMIT_ASSISTANT", "RATE_LIMIT_FIND"].includes(key)) warnings.push(`${key} 는 쓰지 않는 이름이에요 (UPLOAD·ASSISTANT·FIND).`);
   }
 
+  // 서류 이미지 보관 (src/lib/blob — STACK-SPEC §6): 틀리면 올리기·이미지 보기가 요청 때 실패하므로 시작에서 멈춘다
+  if (set("BLOB_STORE") && !["db", "s3"].includes(env.BLOB_STORE!.trim().toLowerCase())) errors.push(`BLOB_STORE 는 db 또는 s3 예요 (지금 '${env.BLOB_STORE}').`);
+  else if (env.BLOB_STORE?.trim().toLowerCase() === "s3" && !set("S3_BUCKET")) errors.push("BLOB_STORE=s3 에는 S3_BUCKET 이 필요해요.");
+
+  // 검색 (src/lib/search — STACK-SPEC §7): 둘 다 있어야 ops 를 쓴다. 하나만 있으면 내장 검색으로 돌고 알린다. 주소가 틀리면 요청마다 실패하니 멈춘다
+  if (set("SEARCH_API_URL") !== set("SEARCH_API_TOKEN")) {
+    warnings.push(`SEARCH_API_URL 과 SEARCH_API_TOKEN 은 함께 줘야 ops 검색을 써요 — 지금은 ${set("SEARCH_API_URL") ? "SEARCH_API_TOKEN" : "SEARCH_API_URL"} 이 없어 내장 검색으로 돌아요.`);
+  }
+  if (set("SEARCH_API_URL") && !/^https?:\/\/[^\s/]+/i.test(env.SEARCH_API_URL!.trim())) errors.push(`SEARCH_API_URL 은 http(s):// 로 시작하는 주소예요 (지금 '${env.SEARCH_API_URL}').`);
+  if (set("SEARCH_API_TOKEN") && env.SEARCH_API_TOKEN!.trim().length < 16) warnings.push("SEARCH_API_TOKEN 이 짧아요(16자 미만) — ops 의 OPS_SERVICE_TOKEN 과 같은 긴 값을 쓰세요.");
+
   if (set("DEMO_CONSOLES") && parseSwitch(env.DEMO_CONSOLES) === null) errors.push(`DEMO_CONSOLES 는 on 또는 off 예요 (지금 '${env.DEMO_CONSOLES}').`);
   if (env.NODE_ENV === "production" && parseSwitch(env.DEMO_CONSOLES) !== false) {
     warnings.push("운영 빌드인데 가상 기관·실험실·시연 도우미가 켜져 있어요(로그인 없음). 실제 배포라면 DEMO_CONSOLES=off.");

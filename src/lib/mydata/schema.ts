@@ -75,4 +75,6 @@ export const MYDATA_MODULE: DbModule = {
   tables: ["md_card_payments", "md_claim_history"],
   schema: SCHEMA,
   seed,
+  // 시드는 기준일 today() 에만 기댄다(시각·난수 없음 — 난수는 날짜로 씨를 정한다) → PostgreSQL 은 떠 둔 사본으로 되돌린다(db.ts DbModule)
+  seedByDay: true,
 };
