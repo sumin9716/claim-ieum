@@ -240,15 +240,15 @@ Host 를 `localhost` 로 바꿉니다(그 경로는 로그인·쓰기가 없습�
 
 수치는 각 담당의 마지막 실행과 묶음 담당이 직접 돌린 결과입니다(기준일 2026-11-27, 4코어 기계, 로컬 PostgreSQL 16·Elasticsearch 8.17.0·moto).
 표의 처음 네 줄(`tsc`·`vitest`·`test:pg`·`test:s3`·ops `pytest`)은 검증 뒤 고치기를 마치고 main(`c719a23`, 6차 마지막 고침)을 합친 브랜치에서
-다시 돌린 값입니다. infra 줄은 infra 의 검증 뒤 고치기 때 값(main 합치기는 infra 를 바꾸지 않음), 그 아래 전 구간 시험·CSP·리허설·평가·이미지 줄은
+다시 돌린 값입니다(`vitest`·`test:pg`·`test:s3` 는 그 뒤 되돌리기 비우기 경쟁을 고친 판). infra 줄은 infra 의 검증 뒤 고치기 때 값(main 합치기는 infra 를 바꾸지 않음), 그 아래 전 구간 시험·CSP·리허설·평가·이미지 줄은
 합치기 전 같은 구성에서 돌린 값입니다(main 이 더한 것은 도우미 문장 규칙과 그 시험뿐).
 '운영 구성'은 PostgreSQL + S3 에뮬레이터 + ops + Elasticsearch(대체 분석기)를 모두 켠 것입니다.
 
 | 무엇 | 결과 |
 |---|---|
-| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 102 파일 통과/4 건너뜀, 2,579 통과/51 건너뜀, 209초 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험과 원래부터 건너뛰는 2개) |
-| `npm run test:pg` | 103 파일 통과/2 건너뜀, 2,594 통과/30 건너뜀, 299초, 끝난 뒤 남은 임시 스키마 0 (SQLite 파일 전용 시험 1개만 뺌). 건너뜀 30 은 S3 에뮬레이터가 있어야 도는 시험(`blob.*`), ops 가 있어야 도는 시험(`search.ops`), 원래부터 건너뛰는 2개 |
-| S3 보관으로 전체 시험 (`test:s3`) | SQLite + S3 2,585 통과/45 건너뜀(227초) · PostgreSQL + S3 2,599 통과/24 건너뜀, **1 실패**(321초) — `tests/claims.send.stuck.test.ts` R2-2 가 가끔 판독 횟수 2(기대 4)로 실패: 그 파일만 PostgreSQL + S3 로 여덟 번 돌려 한 번 더 실패, PostgreSQL 만·SQLite + S3 로는 네 번씩 모두 통과. 원인은 아직 모름 |
+| 기본 실행 `tsc --noEmit` · `vitest run` | 오류 0 · 103 파일 통과/4 건너뜀, 2,581 통과/51 건너뜀, 186초 (건너뜀은 `DATABASE_URL`·S3·ops 가 있어야 도는 시험과 원래부터 건너뛰는 2개) |
+| `npm run test:pg` | 104 파일 통과/2 건너뜀, 2,596 통과/30 건너뜀, 251초, 끝난 뒤 남은 임시 스키마 0 (SQLite 파일 전용 시험 1개만 뺌). 건너뜀 30 은 S3 에뮬레이터가 있어야 도는 시험(`blob.*`), ops 가 있어야 도는 시험(`search.ops`), 원래부터 건너뛰는 2개 |
+| S3 보관으로 전체 시험 (`test:s3`) | SQLite + S3 103 파일 통과/4 건너뜀, 2,587 통과/45 건너뜀(193초) · PostgreSQL + S3 104 파일 통과/2 건너뜀, 2,602 통과/24 건너뜀(262초), 모두 실패 0. 전에 PostgreSQL + S3 에서만 가끔 실패하던 `tests/claims.send.stuck.test.ts`(16번에 3번)는 되돌리기 뒤의 객체 비우기가 보내는 중인 받은 서류 객체를 지우던 경쟁이었고(아래 '서류 이미지 보관·파기'), 고친 뒤 그 파일을 PostgreSQL + S3 로 90번(바쁜 기계 20번 포함) 돌려 실패 0. 순서를 강제하는 시험(`tests/review.s3-order.test.ts`)은 고치기 전 네 구성 모두 실패, 고친 뒤 모두 통과 |
 | ops `pytest` | 71 통과 (실제 PostgreSQL·Elasticsearch, 대체 분석기). 문서 B 2) 그대로 만든 가상환경에서 돌림 |
 | infra `pytest` · `cfn-lint` · `cdk synth` | 48 통과/4 건너뜀(`INFRA_PG_URL` 을 주면 52 통과 — `roles.sql` 을 실제 PostgreSQL 에) · 두 템플릿 0(W3005 만 무시 — 이유는 infra) · 자원 Edge 6 / 본 103. 묶음 번들을 만든 뒤 `-c requireBundles=true` 로 다시 합성: 성공, 경고 0, web·ops 번들 자산에 `Dockerfile`·`.platform` 이 들어 있고 ES Dockerfile 자산이 `deploy/elasticsearch.Dockerfile` 과 같음 |
 | 전 구간 시험 — 기본 실행 | 116/116 (107 + 검색 9) 개발 서버 8분 42초 · 빌드 서버(CSP 강제) 7분 23초 |
