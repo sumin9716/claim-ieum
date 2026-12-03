@@ -22,6 +22,9 @@ export interface StartupReport {
   warnings: string[];
 }
 
+/** OCR_JOB_TIMEOUT_MS 가 이보다 짧으면 경고한다 (모의 규칙, 밀리초). 기본값 30000 의 6분의 1 */
+export const OCR_JOB_TIMEOUT_WARN_BELOW = 5000;
+
 /** 달력에 있는 날짜인가 (2026-02-30 은 아니다) */
 function isDate(s: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
@@ -69,8 +72,13 @@ export function startupCheck(env: Env = process.env): StartupReport {
   }
   // 아래 둘은 src/lib/ocr/engine.ts 가 틀린 값을 조용히 고쳐 쓴다(숫자가 아니면 기본값, 범위 밖이면 끝값) — 그래서 경고만
   if (set("OCR_WORKERS") && !intIn(env.OCR_WORKERS!, 1, 4)) warnings.push(`OCR_WORKERS 는 1~4 예요 (지금 '${env.OCR_WORKERS}') — 숫자가 아니면 2, 범위 밖이면 가까운 끝값으로 돌아요.`);
+  // OCR_JOB_TIMEOUT_MS 는 인식 한 번의 시간 제한이고 워커가 준비된 뒤부터 센다(워커 시작은 엔진이 따로 넉넉히 막는다).
+  // 서류 한 장은 인식 수십 번이라, 한 번이 이 값을 두 번 넘기면 그 서류의 판독이 실패하고 넘길 때마다 워커를 새로 띄운다.
+  // 그래서 OCR_JOB_TIMEOUT_WARN_BELOW 보다 짧으면 받아 쓰되 경고한다 (모의 규칙 — 경고 기준일 뿐 엔진은 100 까지 그대로 쓴다)
   if (set("OCR_JOB_TIMEOUT_MS") && !intIn(env.OCR_JOB_TIMEOUT_MS!, 100, 3_600_000)) {
-    warnings.push(`OCR_JOB_TIMEOUT_MS 는 판독 한 줄의 최대 시간(밀리초, 기본 30000)이에요 (지금 '${env.OCR_JOB_TIMEOUT_MS}').`);
+    warnings.push(`OCR_JOB_TIMEOUT_MS 는 인식 한 번(잘라 낸 한 줄·한 칸)의 최대 시간이에요 — 밀리초, 기본 30000, 워커가 준비된 뒤부터 세요 (지금 '${env.OCR_JOB_TIMEOUT_MS}'). 숫자가 아니거나 0 이면 30000, 100 보다 작으면 100 으로 돌아요.`);
+  } else if (set("OCR_JOB_TIMEOUT_MS") && Number(env.OCR_JOB_TIMEOUT_MS) < OCR_JOB_TIMEOUT_WARN_BELOW) {
+    warnings.push(`OCR_JOB_TIMEOUT_MS=${env.OCR_JOB_TIMEOUT_MS} 은 짧아요 — 인식 한 번(워커가 준비된 뒤)이 이 시간을 넘으면 워커를 끄고 새로 띄워 다시 읽고, 두 번 넘으면 그 서류의 판독이 실패해요(자동 다시 읽기까지 실패하면 '읽지 못함'). 기계가 바쁘면 한 번이 길어지니 ${OCR_JOB_TIMEOUT_WARN_BELOW} 이상을 권해요. 워커 시작 시간은 이 값에 들지 않아요.`);
   }
   if (set("SETTLE_TICK_MS") && !intIn(env.SETTLE_TICK_MS!, 0, 86_400_000)) {
     errors.push(`SETTLE_TICK_MS 는 0(끔) 또는 밀리초 수예요 (지금 '${env.SETTLE_TICK_MS}').`);

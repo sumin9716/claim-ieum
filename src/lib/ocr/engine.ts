@@ -33,6 +33,7 @@ export interface Recognized {
 }
 
 interface Slot {
+  /** 준비된 워커. 시작이 WORKER_START_TIMEOUT_MS 를 넘거나 실패하면 WorkerStartError 로 거부된다 */
   worker: Promise<Worker>;
   /** 이 워커에 줄 서 있는 일 */
   queue: Promise<unknown>;
@@ -49,10 +50,21 @@ const MOVED: unique symbol = Symbol("moved");
 type Result = Awaited<ReturnType<Worker["recognize"]>>;
 
 /**
- * 한 번의 인식에 주는 시간. 칸 하나는 20~100ms, 장 전체도 10초 안쪽이다.
+ * 한 번의 인식(서류 한 장 또는 잘라 낸 한 줄·한 칸)에 주는 시간. 워커가 준비된 뒤부터 센다 — 워커 시작은 아래 WORKER_START_TIMEOUT_MS 가 따로 막는다.
+ * 칸 하나는 20~100ms, 장 전체도 10초 안쪽이다.
  * 죽은 워커는 답도 오류도 주지 않고 멈춰 있으므로(실측), 이 시간을 넘기면 죽은 것으로 보고 새 워커에서 다시 한다.
  */
 const jobTimeout = () => Math.max(100, Number(process.env.OCR_JOB_TIMEOUT_MS) || 30000);
+
+/**
+ * 워커 시작(작업 스레드·wasm·언어 데이터 읽기와 첫 설정)에 주는 시간 (모의 규칙).
+ * 실측 시작 시간은 한가한 4코어에서 0.2초 남짓, 코어를 모두 바쁘게 해도 0.3~0.5초라 넉넉히 잡았다.
+ * 이것을 넘기면 그 워커만 버리고(늦게라도 뜨면 그때 끈다) 그 워커를 기다리던 작업 하나만 실패로 끝낸다 — 같은 작업 안에서 워커를 또 만들지 않는다.
+ */
+export const WORKER_START_TIMEOUT_MS = 60_000;
+
+/** 워커가 시작하지 못함 (시작 제한을 넘김 또는 시작 중 오류). 같은 작업 안에서 다시 하지 않는다 */
+class WorkerStartError extends Error {}
 
 interface State {
   slots: Record<Lang, Slot[]>;
@@ -89,31 +101,50 @@ function langDir(): string {
   return dir;
 }
 
+/** 준비를 기다리되 WORKER_START_TIMEOUT_MS 를 넘기거나 시작이 실패하면 WorkerStartError 로 거부한다 */
+function withStartLimit(ready: Promise<Worker>): Promise<Worker> {
+  return new Promise<Worker>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new WorkerStartError(`인식 워커가 ${Math.round(WORKER_START_TIMEOUT_MS / 1000)}초 안에 준비되지 않았습니다`)),
+      WORKER_START_TIMEOUT_MS,
+    );
+    ready.then(
+      (w) => { clearTimeout(timer); resolve(w); },
+      (e) => { clearTimeout(timer); reject(new WorkerStartError(`인식 워커를 시작하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`)); },
+    );
+  });
+}
+
 function newSlot(lang: Lang): Slot {
+  const raw = createWorker(lang.split("+"), 1, {
+    langPath: langDir(),
+    gzip: true,
+    cacheMethod: "none",
+    // 워커 안에서 난 오류가 처리되지 않은 예외로 프로세스를 죽이지 않게 받아 둔다. 돌고 있던 일은 바로 실패로 끝내 다시 하게 한다
+    errorHandler: (e: unknown) => {
+      slot.dead = true;
+      slot.abort?.(new Error(`인식 워커 오류: ${e instanceof Error ? e.message : String(e)}`));
+    },
+  });
+  const ready = raw.then(async (w) => {
+    // 한글이 섞인 줄에서 칸 사이의 넓은 공백을 그대로 남겨야 단어가 칸 단위로 갈린다
+    // user_defined_dpi: 잘라 낸 칸은 해상도 정보가 없어 Tesseract 가 줄마다 경고("Invalid resolution")를 찍는다. 값을 정해 주면 조용하다
+    await w.setParameters({ preserve_interword_spaces: "1", user_defined_dpi: "300" });
+    return w;
+  });
   const slot: Slot = {
-    worker: createWorker(lang.split("+"), 1, {
-      langPath: langDir(),
-      gzip: true,
-      cacheMethod: "none",
-      // 워커 안에서 난 오류가 처리되지 않은 예외로 프로세스를 죽이지 않게 받아 둔다. 돌고 있던 일은 바로 실패로 끝내 다시 하게 한다
-      errorHandler: (e: unknown) => {
-        slot.dead = true;
-        slot.abort?.(new Error(`인식 워커 오류: ${e instanceof Error ? e.message : String(e)}`));
-      },
-    }).then(async (w) => {
-      // 한글이 섞인 줄에서 칸 사이의 넓은 공백을 그대로 남겨야 단어가 칸 단위로 갈린다
-      // user_defined_dpi: 잘라 낸 칸은 해상도 정보가 없어 Tesseract 가 줄마다 경고("Invalid resolution")를 찍는다. 값을 정해 주면 조용하다
-      await w.setParameters({ preserve_interword_spaces: "1", user_defined_dpi: "300" });
-      return w;
-    }),
+    worker: withStartLimit(ready),
     queue: Promise.resolve(),
     pending: 0,
     psm: null,
     dead: false,
     abort: null,
   };
-  // 만들다 실패한 워커는 다음 호출에서 다시 만든다
-  slot.worker.catch(() => { slot.dead = true; });
+  // 시작하지 못한 워커는 버린다(다음 호출이 새로 만든다). 늦게라도 뜨면 그때 끈다 — 이 워커에는 첫 설정 말고는 일을 보내지 않았다
+  slot.worker.catch(() => {
+    slot.dead = true;
+    raw.then((w) => w.terminate()).catch(() => undefined);
+  });
   return slot;
 }
 
@@ -133,8 +164,14 @@ function pickSlot(lang: Lang): Slot {
 
 const box = (b: { x0: number; y0: number; x1: number; y1: number }): BBox => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
 
-/** 워커 하나에서 인식 한 번. 시간을 넘기거나 워커가 오류를 내면 그 워커를 죽은 것으로 표시하고 실패한다 */
-function run(slot: Slot, image: Buffer, psm: Psm): Promise<Result> {
+/**
+ * 워커 하나에서 인식 한 번. 시간을 넘기거나 워커가 오류를 내면 그 워커를 죽은 것으로 표시하고 실패한다.
+ * 시간 제한은 워커가 준비된 뒤부터 센다 — 시작을 기다리는 동안은 WORKER_START_TIMEOUT_MS 만 본다(넘기면 WorkerStartError).
+ */
+async function run(slot: Slot, image: Buffer, psm: Psm): Promise<Result> {
+  const worker = await slot.worker;
+  // 시작을 기다리는 동안 워커가 오류를 냈으면 다른 워커에서 다시 하게 한다
+  if (slot.dead) throw new Error("인식 워커가 준비 중에 멈췄습니다");
   return new Promise((resolve, reject) => {
     let done = false;
     const fail = (e: Error) => {
@@ -148,15 +185,17 @@ function run(slot: Slot, image: Buffer, psm: Psm): Promise<Result> {
     const timer = setTimeout(() => fail(new Error("인식 워커가 응답하지 않습니다")), jobTimeout());
     slot.abort = fail;
     (async () => {
-      const worker = await slot.worker;
       if (slot.psm !== psm) {
         await worker.setParameters({ tessedit_pageseg_mode: psm as never });
+        // 이미 시간을 넘겨 끝난 일이면 이 워커에 더 보내지 않는다. 그 사이 워커를 껐을 수 있고, 끈 워커에 보낸 일은
+        // tesseract.js 가 답 없이 버리며 처리 안 된 거부(postMessage of null)를 남긴다 (끈 뒤에도 이미 보낸 일의 답은 늦게 올 수 있다)
+        if (done) return null;
         slot.psm = psm;
       }
       return worker.recognize(image, {}, { text: true, blocks: true });
     })().then(
       (r) => {
-        if (done) return;
+        if (done || !r) return;
         done = true;
         clearTimeout(timer);
         slot.abort = null;
@@ -183,9 +222,11 @@ export async function recognize(image: Buffer, o: { lang?: Lang; psm?: Psm } = {
   try {
     result = await job;
   } catch (e) {
-    // 워커가 죽었을 수 있다. 버리고 새 워커에서 한 번 더 한다
+    // 워커가 죽었을 수 있다. 버리고 새 워커에서 한 번 더 한다 (이 일이 끝났으므로 run 은 이 워커에 더 보내지 않는다)
     slot.dead = true;
     void slot.worker.then((w) => w.terminate()).catch(() => undefined);
+    // 워커가 시작 제한 안에 뜨지 못했으면 그 작업만 실패로 끝낸다 — 새 워커를 또 띄워 같은 시간을 다시 기다리지 않는다
+    if (e instanceof WorkerStartError) throw new Error(`글자 인식에 실패했습니다: ${e.message}`);
     if (attempt < 1) return recognize(image, o, attempt + 1);
     throw new Error(`글자 인식에 실패했습니다: ${e instanceof Error ? e.message : String(e)}`);
   } finally {
