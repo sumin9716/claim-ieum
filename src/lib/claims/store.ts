@@ -3,7 +3,7 @@
  * JSON 으로 넣어 둔 열을 풀어 계약의 모양(GapCase · CaseDoc · Claim)에 보조 값을 덧붙인 행으로 돌려준다.
  */
 import type { AnomalyKind } from "../ai/anomaly";
-import { blobDriver, forgetImage, MAX_REF_BYTES, readImage, readImageSync } from "../blob";
+import { blobDriver, forgetImage, MAX_REF_BYTES, markAttached, readImage, readImageSync } from "../blob";
 import { all, demoNow, get, run, tx } from "../db";
 import type {
   CaseDoc, CaseStage, Claim, DocType, FieldKey, GapCase, ItemTag, ParsedDoc, SkipReason,
@@ -219,6 +219,8 @@ export function insertDoc(d: NewDoc): DocRow {
     d.hospitalId, d.hospitalName, d.receiptNo, d.rxNo, d.chartNo, d.periodStart, d.periodEnd, d.claimId, d.transferSha256, d.readState,
     d.leaseOwner ?? null, d.leaseUntil ?? null, d.ticket ?? null,
   );
+  // S3 가리킴이면 이제 그 객체의 쓰임은 이 행이 말한다 (되돌리기의 비우기가 '쓰고 아직 붙이지 않은 객체'로 남기던 것을 푼다)
+  markAttached(d.image);
   return getDoc(id, d.userId)!;
 }
 
@@ -262,9 +264,11 @@ export function setDocImage(id: string, userId: string, image: Buffer): void {
  * 붙였으면 true. false 면 부르는 쪽이 객체를 지운다(blob.discardObject)
  */
 export function attachDocImage(id: string, userId: string, ref: Uint8Array): boolean {
-  return Number(run(
+  const ok = Number(run(
     "UPDATE ci_docs SET image = ? WHERE id = ? AND userId = ? AND status != 'rejected' AND length(image) = 0", ref, id, userId,
   ).changes) === 1;
+  if (ok) markAttached(ref);
+  return ok;
 }
 
 /** 열에 든 S3 가리킴 (이미지 바이트는 읽지 않는다 — 길이로 거른다). 없으면 null */

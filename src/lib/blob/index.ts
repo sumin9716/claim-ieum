@@ -81,7 +81,11 @@ export function parseImageKey(key: string, prefix: string): { userId: string; do
 
 // ───────────────────────── 작업 스레드 ─────────────────────────
 
-const g = globalThis as unknown as { __claimIeumS3?: S3Bridge; __claimIeumBlobJobs?: Set<Promise<void>> };
+const g = globalThis as unknown as {
+  __claimIeumS3?: S3Bridge;
+  __claimIeumBlobJobs?: Set<Promise<void>>;
+  __claimIeumBlobUnattached?: Map<string, number>;
+};
 
 /** S3 다리 — 프로세스에 하나(개발 서버가 모듈을 다시 읽어도). 설정이 바뀌면(시험이 접두사를 바꿈) 새로 연다 */
 function bridge(): S3Bridge {
@@ -101,6 +105,33 @@ export function closeBlob(): void {
 
 const jobs = (): Set<Promise<void>> => (g.__claimIeumBlobJobs ??= new Set());
 
+// ───────────────────────── 쓰고 아직 행에 붙이지 않은 객체 ─────────────────────────
+//
+// 객체는 먼저 쓰고(keepImage) 가리킴은 그 뒤에 행에 넣는다(받은 서류는 행째 새로 넣는다). 그 사이의 객체는 '행이 없는 객체'로
+// 보이지만 고아가 아니다. 시연 되돌리기의 뒤에서 도는 비우기(resetBlobs)가 그 틈에 나열하면 방금 쓴 받은 서류의 객체를 지웠다 —
+// 그 서류는 판독 없이 '이미지가 없어요'로 끝나 자동 다시 읽기도 돌지 않고, 다시 읽기로도 되살릴 수 없었다.
+// 그래서 이 프로세스가 쓰기 시작한 키를 행에 붙을 때까지(또는 지울 때까지) 적어 두고 비우기는 그 키를 남긴다.
+// 붙지 못한 채 남은 객체는 고아 정리(sweepOrphans — 1시간 여유)가 줍는다. 다른 프로세스가 쓰는 중인 객체는 모른다(남은 한계).
+
+/** 적어 둔 키를 믿는 시간 — 부르는 쪽이 붙이지도 지우지도 못하고 멈췄을 때 표가 커지지 않게 (모의 규칙: 쓰기 제한 10초보다 넉넉히) */
+const UNATTACHED_TTL_MS = 10 * 60_000;
+const unattached = (): Map<string, number> => (g.__claimIeumBlobUnattached ??= new Map());
+
+/** 이 프로세스가 쓰고(쓰는 중이고) 아직 행에 붙이지 않은 객체 키인가 */
+function isUnattached(key: string, now = Date.now()): boolean {
+  const at = unattached().get(key);
+  if (at === undefined) return false;
+  if (now - at <= UNATTACHED_TTL_MS) return true;
+  unattached().delete(key);
+  return false;
+}
+
+/** 가리킴을 서류 행에 넣었다(또는 그 객체를 버린다) — 이제 그 객체의 쓰임은 행이 말한다 (claims/store 의 insertDoc·attachDocImage) */
+export function markAttached(col: Uint8Array | null | undefined): void {
+  const key = keyOfRef(col);
+  if (key) unattached().delete(key);
+}
+
 // ───────────────────────── 열 값 ↔ 이미지 ─────────────────────────
 
 /**
@@ -112,10 +143,13 @@ export async function keepImage(userId: string, docId: string, image: Uint8Array
   if (blobDriver() === "db") return image;
   const key = imageKey(userId, docId);
   const b = bridge();
+  // 쓰기를 보내기 전에 적는다 — 쓰는 사이에 비우기가 나열해도 남긴다
+  unattached().set(key, Date.now());
   try {
     await b.callAsync({ op: "put", key, body: image, contentType: mime }, PUT_WAIT_MS);
   } catch (e) {
     // 가리킴은 아무 행에도 붙지 않았다 — 남았을지 모를 객체를 지운다(실패하면 고아 정리가 줍는다)
+    unattached().delete(key);
     forgetImage(refOf(key), () => false);
     throw e instanceof BlobError ? e : new BlobError(e instanceof Error ? e.message : String(e), "S3");
   }
@@ -161,6 +195,7 @@ export function forgetImage(col: Uint8Array | null | undefined, stillUsed: () =>
 export async function discardObject(col: Uint8Array): Promise<void> {
   const key = keyOfRef(col);
   if (!key) return;
+  unattached().delete(key);
   try {
     await bridge().callAsync({ op: "del", key });
   } catch (e) {
@@ -184,6 +219,7 @@ let lastCleanup: { at: number; ok: boolean } | null = null;
  * 이제 DB 되돌리기는 그대로 성공하고, 객체 비우기는 뒤에서 돈다. 실패는 기록하고(남은 객체는 npm run blob:sweep 이 줍는다)
  * /api/health 의 blob.cleanup: "failed" 로 따로 알린다.
  * 뒤에서 도는 사이에 새로 올린 서류의 객체를 지우지 않게, 그 서류 행이 있는 키는 남긴다(행이 없는 키·꼴이 다른 키만 지운다).
+ * 쓰고 아직 행에 붙이지 않은 키(보내기의 받은 서류 — 객체를 쓴 뒤에 행을 넣는다)도 남긴다(markAttached).
  * 돌려주는 Promise 는 실패해도 거부되지 않는다(지운 수, 실패면 0). db 면 할 일이 없다(행과 함께 사라졌다)
  */
 export function resetBlobs(): Promise<number> {
@@ -205,9 +241,11 @@ export function resetBlobs(): Promise<number> {
     let token: string | null = null;
     do {
       const page = await b.callAsync({ op: "list", prefix, token });
+      // 고르기와 지우기 요청 사이에는 기다림이 없다 — 그사이 새로 쓰기 시작한 키는 나열에 없던 키다(서류 번호는 무작위)
       const doomed = (page.items ?? []).filter((o) => {
         const who = parseImageKey(o.key, prefix);
-        return !who || docImageRefState(who.docId, who.userId, refOf(o.key)) === "none";
+        if (!who) return true;
+        return !isUnattached(o.key) && docImageRefState(who.docId, who.userId, refOf(o.key)) === "none";
       }).map((o) => o.key);
       if (doomed.length) deleted += (await b.callAsync({ op: "delMany", keys: doomed })).deleted ?? 0;
       token = page.next ?? null;
